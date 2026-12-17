@@ -1,7 +1,8 @@
 # Sandy Bus — Project Status
 
 **Last updated:** 2026-12-17  
-**Repository:** `johnlange123-byte/sandy-bus`
+**Repository:** `johnlange123-byte/sandy-bus`  
+**Public PWA:** `https://johnlange123-byte.github.io/sandy-bus/`
 
 ## Current Inventory
 - **Sand Engine:** `160×124` mineral-textured cellular automata (`7` colors including Cream `#EFE4CA`), sunlit dune-crest highlights, `36` grains/frame localized sweep vacuuming with curved mineral grain streams.

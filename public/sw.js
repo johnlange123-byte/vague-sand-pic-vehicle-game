@@ -1,8 +1,15 @@
-const CACHE_NAME = 'sandy-bus-v1';
+const CACHE_NAME = 'sandy-bus-v2';
+
+function scopedUrls() {
+  const base = self.registration.scope;
+  return ['./', './index.html', './manifest.webmanifest', './icon.svg'].map(
+    (rel) => new URL(rel, base).href
+  );
+}
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => cache.addAll(['/', '/index.html', '/manifest.webmanifest', '/icon.svg']))
+    caches.open(CACHE_NAME).then((cache) => cache.addAll(scopedUrls()))
   );
   self.skipWaiting();
 });
@@ -22,6 +29,29 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
 
+  const isHtmlNav =
+    req.mode === 'navigate' ||
+    (req.headers.get('accept') || '').includes('text/html');
+
+  // Network-first for HTML navigations so deploys update immediately without stale bundle hashes
+  if (isHtmlNav) {
+    event.respondWith(
+      fetch(req)
+        .then((res) => {
+          if (res && res.status === 200) {
+            const clone = res.clone();
+            caches.open(CACHE_NAME).then((cache) => cache.put(req, clone));
+          }
+          return res;
+        })
+        .catch(() =>
+          caches.match(req).then((hit) => hit || caches.match(new URL('./index.html', self.registration.scope).href))
+        )
+    );
+    return;
+  }
+
+  // Cache-first for hashed JS/CSS assets and static icons/manifest
   event.respondWith(
     caches.match(req).then((cached) => {
       if (cached) return cached;

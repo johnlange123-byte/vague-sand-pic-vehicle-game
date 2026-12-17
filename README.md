@@ -2,6 +2,8 @@
 
 Paywall-free, ad-free, haptic-feedback-only mobile web puzzle game built with Vite, TypeScript, and HTML5 Canvas.
 
+**Play online (GitHub Pages PWA):** https://johnlange123-byte.github.io/sandy-bus/
+
 ## Features
 - **Fine `160×124` Mineral Sand Physics:** Edge-to-edge layered sand paintings (`19,840` grains) with horizontal strata, sunlit dune-crest highlights, and realistic diagonal avalanching as lower layers drain.
 - **1:1 Top-Down Traffic & Looping Road:** Tap unblocked `car`, `pickup`, or `bus` vehicles to drive them off-screen around smooth rounded exits onto a two-lane horizontal road. Vehicles collect matching sand directly beneath them, display live `%` fill gauges, wrap seamlessly if partially full, and merge into the passing lane with a `✓` when complete.
