@@ -1,0 +1,20 @@
+# Sandy Bus — Engineering & Design Decisions
+
+Dated log of key architecture and gameplay choices so future sessions do not regress settled behavior.
+
+## 2026-12-17 — Core Architecture & UX
+- **Silent Haptics Only (No Audio):** Vibration feedback only (`navigator.vibrate` in `src/game/haptics.ts`). Never add Web Audio or sound files.
+- **Sunlit Boardwalk `unslop` Aesthetic:** Warm parchment/sandstone surfaces (`#EAE4D9` desk, `#F6F3EC` shell, `#DDD6C8` tarmac), terracotta primary accent (`#C85A32`), single stroke-`1.75` SVG icon set, zero emojis, tabular figures, and sentence-case copy.
+- **Zero-Booster Solvability Invariant:** Unlike commercial clones that force deadlocks for booster purchases, every stage is constructed from simulated bottom-up drain chunks and verified winnable with 5 road slots and 0 boosters via `verifyLevelSolvable`.
+
+## 2026-12-17 — Authentic Looping Road & Top-Down 1:1 Vehicles
+- **Drive-Off -> Looping Horizontal Road:** Replaced static dock boxes with a two-lane horizontal asphalt road and centered `N/5` (`+`) pill. Vehicles drive off-screen along their exit arrows (`'N'` uses a smooth arc-length quarter-turn onto the top apron) before entering the left side of the road, sweep left-to-right vacuuming matching sand directly underneath (`popReachableGrainsNearX`), wrap around if partially full, and merge smoothly into the lower passing lane upon reaching `100%` (`✓`).
+- **100% Top-Down, Wheel-Free, 1:1 Scale:** Removed side-profile road art, wheels, vertical bobbing/stretch, and translucent suction cones. Both lot and road vehicles share `drawVehicleCentered` at exact `cellSize` dimensions, enabling `12×9` Mega Lots (`34–42` vehicles) cleanly on mobile screens.
+
+## 2026-12-17 — High-Res `160×124` Full-Frame Sand & Cream Palette
+- **Packed `160×124` Grids (`19,840` grains):** Doubled logical sand resolution from `108×84` and added Color `7` (`Cream` `#EFE4CA` with dark-tinted windshields). Filling every cell edge-to-edge prevents artworks like *Great Wave* from slumping at `0%`.
+- **Fast Zero-Allocation Solver Helpers:** Added `popReachableGrainsFast`, `settleVerticalThenSlide`, topological peel probe, and cycle-breaker repair in `generateAcyclicLayout` so massive `12×9` lots generate and verify within Vitest's `5000ms` per-chapter budget.
+
+## 2026-12-17 — Self-Hosting & Public Repo Separation
+- **Project-Local Tooling:** Kept all build and deployment tooling self-contained inside this repo.
+- **Isolated Static PWA Server + Gitignored Deploy Config:** Hosted `dist/` via zero-dependency `deploy/server.py` on loopback `:8097` (`sandy-bus.service`) exposed over a dedicated Tailscale HTTPS port (`:8443`), keeping personal hostnames and co-hosted service checks in gitignored `.deploy.local.json`.

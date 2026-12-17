@@ -1,0 +1,15 @@
+[Unit]
+Description=Sandy Bus Static PWA Service
+After=network.target
+
+[Service]
+Type=simple
+User=__USER__
+WorkingDirectory=__WORKDIR__
+Environment=PORT=__PORT__
+ExecStart=/usr/bin/python3 __WORKDIR__/server.py
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target
