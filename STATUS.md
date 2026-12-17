@@ -4,8 +4,8 @@
 **Repository:** `johnlange123-byte/sandy-bus`
 
 ## Current Inventory
-- **Sand Engine:** `160×124` mineral-textured cellular automata (`7` colors including Cream `#EFE4CA`), sunlit dune-crest highlights, `36` grains/frame localized sweep vacuuming.
-- **Vehicle & Road System:** `1:1` top-down wheel-free `car`, `pickup`, and `bus` silhouettes; arc-length `'N'` corner turns; smooth convoy wrapping & passing-lane `✓` merge; Mystery `?` vehicles (`#8+`) with uncover pop + Undo restoration.
+- **Sand Engine:** `160×124` mineral-textured cellular automata (`7` colors including Cream `#EFE4CA`), sunlit dune-crest highlights, `36` grains/frame localized sweep vacuuming with curved mineral grain streams.
+- **Vehicle & Road System:** Responsive `14–38px` `1:1` top-down wheel-free `car`, `pickup` (ribbed open bed), and `bus` (twin roof hatches / articulated hopper) silhouettes; length-aware jam-proof convoy spacing; scaled `%`/`✓` cargo badges; smooth `displayFilled` hopper tweening; C1-smooth shared arc-length `'N'` corner turns with tailpipe-aligned exhaust; subtle passing-lane merge yaw; Mystery `?` tarp-slide reveal + Undo restoration; staggered wave Shuffle animation.
 - **Campaign (36 Handcrafted Stages across 4 × 3×3 Chapters):**
   - `Coastal` (`#1–#9`, `7×5` to `8×6`, `12–18` vehicles)
   - `Nature & Play` (`#10–#18`, `8×6` to `10×7`, `18–26` vehicles)

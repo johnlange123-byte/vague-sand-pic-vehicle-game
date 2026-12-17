@@ -40,9 +40,10 @@ export interface ExitingVehicle {
 export interface RoadVehicle {
   id: string;
   bus: Bus;
-  roadX: number; // normalized road coordinate (-0.14..1.24; 0..1 spans sand basin)
+  roadX: number; // normalized road coordinate (0..1 spans sand basin)
   speed: number; // road widths per second
   filled: number;
+  displayFilled: number; // smoothly tweened fill for fluid hopper & % gauge
   completed: boolean;
   laneProgress: number; // 0 = upper sand lane, 1 = lower passing lane
   vacuumTimer: number;
@@ -53,7 +54,7 @@ export interface RoadVehicle {
 export interface ExhaustPuff {
   space: 'lot' | 'road';
   x: number; // lot grid x OR roadX
-  y: number; // lot grid y OR road vertical offset
+  y: number; // lot grid y OR normalized road vertical fraction (0..1)
   vx: number;
   vy: number;
   age: number;
@@ -70,6 +71,8 @@ export interface GrainParticle {
   duration: number;
   color: number;
   size: number;
+  arcOffset: number; // horizontal curve offset in px
+  shadeDelta: number; // subtle per-grain mineral tone variation
 }
 
 export interface CelebrationParticle {
@@ -95,12 +98,22 @@ export interface BlockedBump {
 export interface BlockerNudge {
   busId: string;
   dir: Dir;
+  delay: number;
   elapsed: number;
   duration: number;
 }
 
 export interface RevealPop {
   busId: string;
+  elapsed: number;
+  duration: number;
+}
+
+export interface ShuffleTween {
+  busId: string;
+  fromColor: number;
+  fromKind: VehicleKind;
+  delay: number;
   elapsed: number;
   duration: number;
 }

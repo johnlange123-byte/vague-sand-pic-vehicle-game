@@ -4,7 +4,11 @@ import { HapticsEngine } from './game/haptics';
 import { CAMPAIGN_LEVEL_COUNT, getLevel, listCampaignMeta } from './game/levels';
 import { getColorDef } from './game/palette';
 import { imageDataToSandLevel, type PhotoDifficulty } from './game/photoToLevel';
-import { GameRenderer } from './game/renderer';
+import {
+  computeStageExitPads,
+  computeStageLayout,
+  GameRenderer,
+} from './game/renderer';
 import { SAND_HEIGHT, SAND_WIDTH } from './game/sandGrid';
 import type { LevelDef, SaveData } from './game/types';
 import { ICONS } from './ui/icons';
@@ -222,6 +226,24 @@ let cssW = 390;
 let cssH = 680;
 let dpr = Math.min(2, window.devicePixelRatio || 1);
 
+function syncStageMetrics(): void {
+  const canAddSlot = engine.boosters.extraSlot > 0 && engine.maxRoadSlots < 6;
+  const layout = computeStageLayout(
+    cssW,
+    cssH,
+    engine.level.config.cols,
+    engine.level.config.rows,
+    canAddSlot
+  );
+  const roadCellNorm = layout.cellSize / Math.max(160, layout.sandInner.w);
+  const exitPads = computeStageExitPads(
+    layout,
+    engine.level.config.cols,
+    engine.level.config.rows
+  );
+  engine.setStageMetrics(roadCellNorm, exitPads);
+}
+
 function resizeCanvas(): void {
   const rect = stageWrap.getBoundingClientRect();
   if (rect.width < 10 || rect.height < 10) return;
@@ -230,6 +252,7 @@ function resizeCanvas(): void {
   dpr = Math.min(2, window.devicePixelRatio || 1);
   canvas.width = Math.round(cssW * dpr);
   canvas.height = Math.round(cssH * dpr);
+  syncStageMetrics();
 }
 
 const ro = new ResizeObserver(resizeCanvas);
@@ -292,6 +315,7 @@ function syncHud(): void {
 function loadAndStartLevel(def: LevelDef): void {
   winRecordedForRun = false;
   engine.loadLevel(def);
+  syncStageMetrics();
   syncHud();
 }
 

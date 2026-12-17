@@ -1,9 +1,16 @@
 import { describe, expect, it } from 'vitest';
 import { GameEngine } from '../engine';
+import {
+  computeExitPathMetrics,
+  easeExitProgress,
+  sampleExitPose,
+  sampleExitTailpipe,
+} from '../exitKinematics';
 import { HapticsEngine } from '../haptics';
 import { CAMPAIGN_LEVEL_COUNT, getLevel } from '../levels';
 import { checkBusPath, peelParkingLot } from '../parkingLot';
 import { imageDataToSandLevel } from '../photoToLevel';
+import { computeStageExitPads, computeStageLayout } from '../renderer';
 import { SAND_HEIGHT, SAND_WIDTH, SandGrid } from '../sandGrid';
 import { verifyLevelSolvable } from '../solver';
 import type { Bus } from '../types';
@@ -291,5 +298,197 @@ describe('GameEngine animations, mystery vehicles, and full sweep win', () => {
     expect(engine.sand.totalGrains()).toBe(0);
     expect(engine.status).toBe('won');
     expect(engine.celebrationParticles.length).toBeGreaterThan(0);
+  });
+
+  it('scales lot cellSize cleanly across viewports without overflowing lotFrame or clipping road lanes', () => {
+    const cases = [
+      { w: 390, h: 724, cols: 7, rows: 5 },
+      { w: 390, h: 724, cols: 12, rows: 9 },
+      { w: 360, h: 520, cols: 12, rows: 9 },
+      { w: 360, h: 440, cols: 12, rows: 9 },
+      { w: 440, h: 740, cols: 7, rows: 5 },
+    ];
+
+    const layouts = cases.map((c) => computeStageLayout(c.w, c.h, c.cols, c.rows, true));
+    // Early 7x5 lot scales substantially larger than 12x9 Mega Lot on the same phone viewport
+    expect(layouts[0]!.cellSize).toBeGreaterThanOrEqual(36);
+    expect(layouts[0]!.cellSize).toBeGreaterThan(layouts[1]!.cellSize);
+
+    for (let i = 0; i < cases.length; i++) {
+      const c = cases[i]!;
+      const l = layouts[i]!;
+      const vehThick = Math.max(12, l.cellSize - l.gutter);
+      const midRoadY = l.roadZone.y + l.roadZone.h * 0.5;
+
+      // Grid stays strictly inside lotFrame
+      expect(l.lotGridOrigin.x).toBeGreaterThanOrEqual(l.lotFrame.x);
+      expect(l.lotGridOrigin.x + c.cols * l.cellSize).toBeLessThanOrEqual(
+        l.lotFrame.x + l.lotFrame.w
+      );
+      expect(l.lotGridOrigin.y).toBeGreaterThanOrEqual(l.lotFrame.y);
+      expect(l.lotGridOrigin.y + c.rows * l.cellSize).toBeLessThanOrEqual(
+        l.lotFrame.y + l.lotFrame.h
+      );
+
+      // Upper and lower road lanes stay cleanly between curbs and center dashed divider
+      expect(l.upperLaneY - vehThick * 0.5).toBeGreaterThanOrEqual(l.roadZone.y + l.roadCurbH);
+      expect(l.upperLaneY + vehThick * 0.5).toBeLessThanOrEqual(midRoadY);
+      expect(l.lowerLaneY - vehThick * 0.5).toBeGreaterThanOrEqual(midRoadY);
+      expect(l.lowerLaneY + vehThick * 0.5).toBeLessThanOrEqual(
+        l.roadZone.y + l.roadZone.h - l.roadCurbH
+      );
+
+      // Road count pill never overlaps vehicles in the lower passing lane
+      expect(l.roadPillRect.y).toBeGreaterThanOrEqual(l.lowerLaneY + vehThick * 0.5);
+    }
+  });
+
+  it('keeps North row-0 exits continuous with zero downward snap and exact tailpipe alignment', () => {
+    expect(easeExitProgress(0)).toBe(0);
+    expect(easeExitProgress(1)).toBe(1);
+    // C1 slope continuity across t0 = 0.30
+    const eps = 1e-4;
+    const slopeLeft = (easeExitProgress(0.30) - easeExitProgress(0.30 - eps)) / eps;
+    const slopeRight = (easeExitProgress(0.30 + eps) - easeExitProgress(0.30)) / eps;
+    expect(Math.abs(slopeLeft - slopeRight)).toBeLessThan(0.01);
+
+    const gridCases = [
+      { w: 390, h: 724, cols: 7, rows: 5 },
+      { w: 360, h: 440, cols: 12, rows: 9 },
+    ];
+
+    for (const gc of gridCases) {
+      const layout = computeStageLayout(gc.w, gc.h, gc.cols, gc.rows, false);
+      const pads = computeStageExitPads(layout, gc.cols, gc.rows);
+
+      for (const length of [2, 3] as const) {
+        const bus: Bus = {
+          id: `n-row0-${length}`,
+          x: 0,
+          y: 0,
+          length,
+          dir: 'N',
+          color: 1,
+          capacity: 200,
+          kind: length === 3 ? 'bus' : 'car',
+        };
+        const metrics = computeExitPathMetrics(bus, gc.cols, gc.rows, pads);
+        expect(metrics.d1).toBeGreaterThan(0);
+
+        const p0 = sampleExitPose(bus, 0, gc.cols, gc.rows, pads);
+        expect(p0.gx).toBeCloseTo(metrics.startGx, 6);
+        expect(p0.gy).toBeCloseTo(metrics.startGy, 6);
+        expect(p0.angle).toBeCloseTo(0, 6);
+
+        let prev = p0;
+        for (let step = 1; step <= 100; step++) {
+          const t = step / 100;
+          const cur = sampleExitPose(bus, t, gc.cols, gc.rows, pads);
+          // Never snaps downward (gy must be non-increasing) and never moves right
+          expect(cur.gy).toBeLessThanOrEqual(prev.gy + 1e-6);
+          expect(cur.gx).toBeLessThanOrEqual(prev.gx + 1e-6);
+
+          // Tailpipe stays locked exactly length * 0.48 cells behind vehicle center
+          const tail = sampleExitTailpipe(bus, t, gc.cols, gc.rows, pads);
+          const dist = Math.hypot(tail.gx - cur.gx, tail.gy - cur.gy);
+          expect(dist).toBeCloseTo(length * 0.48, 5);
+          prev = cur;
+        }
+      }
+    }
+  });
+
+  it('maintains length-aware zero-overlap spacing and smooth wrapping for 6 full-length buses', () => {
+    const level = getLevel(1);
+    const engine = new GameEngine(level, new HapticsEngine(false));
+    const layout = computeStageLayout(390, 724, 7, 5, true);
+    engine.setStageMetrics(
+      layout.cellSize / Math.max(160, layout.sandInner.w),
+      computeStageExitPads(layout, 7, 5)
+    );
+    engine.useExtraSlot();
+    expect(engine.maxRoadSlots).toBe(6);
+
+    // Pick a sand color present in the upper sky (not reachable at the bottom yet)
+    // so all 6 buses loop continuously without auto-completing
+    const reachable = engine.sand.getReachableColors();
+    const presentCounts = engine.sand.countByColor();
+    const nonReachableColor =
+      Number(Object.keys(presentCounts).find((c) => !reachable.has(Number(c)))) || 1;
+    expect(presentCounts[nonReachableColor]).toBeGreaterThan(0);
+    expect(reachable.has(nonReachableColor)).toBe(false);
+
+    // Inject 6 non-matching 3-cell buses so all 6 loop continuously without completing
+    engine.roadVehicles = [];
+    for (let i = 0; i < 6; i++) {
+      const bus: Bus = {
+        id: `big-bus-${i}`,
+        x: 0,
+        y: 0,
+        length: 3,
+        dir: 'E',
+        color: nonReachableColor,
+        capacity: 500,
+        kind: 'bus',
+      };
+      const gap = engine.getMinPairGap(bus, bus);
+      engine.roadVehicles.push({
+        id: bus.id,
+        bus,
+        roadX: -0.25 - i * gap,
+        speed: 0.42,
+        filled: 0,
+        displayFilled: 0,
+        completed: false,
+        laneProgress: 0,
+        vacuumTimer: 0,
+        completePopTimer: 0,
+        turboPuffTimer: 0,
+      });
+    }
+
+    let wrapCount = 0;
+    let prevFirstX = engine.roadVehicles[0]!.roadX;
+
+    for (let f = 0; f < 600; f++) {
+      engine.update(0.03, f * 30);
+      const active = engine.roadVehicles.filter((v) => !v.completed);
+      expect(active).toHaveLength(6);
+
+      const firstX = active[0]!.roadX;
+      if (firstX < prevFirstX - 0.5) wrapCount++;
+      prevFirstX = firstX;
+
+      for (let i = 0; i < active.length; i++) {
+        for (let j = i + 1; j < active.length; j++) {
+          const minReq = engine.getMinPairGap(active[i]!.bus, active[j]!.bus);
+          const dist = Math.abs(active[i]!.roadX - active[j]!.roadX);
+          expect(dist).toBeGreaterThanOrEqual(minReq - 1e-4);
+        }
+      }
+    }
+
+    // Convoy wraps smoothly across multiple full laps without stalling
+    expect(wrapCount).toBeGreaterThanOrEqual(2);
+  });
+
+  it('triggers staggered shuffleTweens and restores cleanly on Undo', () => {
+    const level = getLevel(4);
+    const engine = new GameEngine(level, new HapticsEngine(false));
+    const beforeColors = engine.parkedBuses.map((b) => b.color);
+
+    expect(engine.useShuffle()).toBe(true);
+    expect(engine.shuffleTweens).toHaveLength(engine.parkedBuses.length);
+
+    // Advance midway through wave, then finish
+    for (let f = 0; f < 25; f++) {
+      engine.update(0.03, f * 30);
+    }
+    expect(engine.shuffleTweens).toHaveLength(0);
+
+    // Undo restores pre-shuffle colors and clears any active tweens
+    expect(engine.undo()).toBe(true);
+    expect(engine.parkedBuses.map((b) => b.color)).toEqual(beforeColors);
+    expect(engine.shuffleTweens).toHaveLength(0);
   });
 });
