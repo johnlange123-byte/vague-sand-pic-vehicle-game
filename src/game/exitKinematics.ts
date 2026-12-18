@@ -35,15 +35,17 @@ export const DEFAULT_EXIT_PADS: ExitPads = {
   apronGy: -0.32,
 };
 
+export const EXIT_EASE_KNEE = 0.18;
+
 /**
  * C1-smooth acceleration ramp from rest into constant cruise speed.
- * Satisfies e(0) = 0, e'(0) = 0, e(1) = 1, and continuous velocity across t0.
+ * Satisfies e(0) = 0, e'(0) = 0, e(1) = 1, and continuous velocity across EXIT_EASE_KNEE.
  */
 export function easeExitProgress(tRaw: number): number {
   if (tRaw <= 0) return 0;
   if (tRaw >= 1) return 1;
   const t = tRaw;
-  const t0 = 0.30;
+  const t0 = EXIT_EASE_KNEE;
   const accel = 1 / (t0 * (2 - t0));
   if (t <= t0) {
     return accel * t * t;

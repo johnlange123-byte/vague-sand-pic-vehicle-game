@@ -578,6 +578,77 @@ button {
   color: var(--ink-primary);
 }
 
+.stat-value.is-perfect {
+  color: #2f9e66;
+}
+
+.win-score-card {
+  background: var(--bg-shell);
+  border: 1px solid var(--hairline);
+  border-radius: 12px;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.win-score-main {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.win-score-label {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--ink-secondary);
+}
+
+.win-score-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.win-score-num {
+  font-family: var(--font-mono);
+  font-size: 22px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-primary);
+}
+
+.perfect-pill {
+  display: inline-flex;
+  align-items: center;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 6px;
+  background: #e6f4ec;
+  border: 1px solid rgba(47, 158, 102, 0.28);
+  color: #217a4d;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.perfect-pill[hidden] {
+  display: none;
+}
+
+.perfect-pill.is-compact {
+  height: 20px;
+  padding: 0 6px;
+  font-size: 10.5px;
+}
+
+.win-score-note {
+  font-size: 12px;
+  color: var(--ink-muted);
+}
+
 .btn-row {
   display: flex;
   flex-direction: column;
@@ -694,12 +765,32 @@ button {
   white-space: nowrap;
 }
 
+.score-row-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
 .score-row-metrics {
   font-family: var(--font-mono);
   font-size: 12px;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
   color: var(--ink-secondary);
+  white-space: nowrap;
+}
+
+.score-pts-badge {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-secondary);
+  background: var(--bg-card);
+  border: 1px solid var(--hairline);
+  border-radius: 6px;
+  padding: 2px 6px;
   white-space: nowrap;
 }
 
@@ -868,7 +959,8 @@ button {
   color: var(--ink-secondary);
 }
 
-.level-tile-done {
+.level-tile-done,
+.level-tile-perfect {
   color: #2f9e66;
   display: inline-flex;
 }

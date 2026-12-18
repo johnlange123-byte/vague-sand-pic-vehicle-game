@@ -72,7 +72,7 @@ app.innerHTML = `
         <span class="booster-name">Lift</span>
       </button>
       <button type="button" class="booster-btn" id="btn-slot">
-        <span class="booster-count" id="count-slot">1</span>
+        <span class="booster-count" id="count-slot">2</span>
         ${ICONS.plusSlot}
         <span class="booster-name">+1 Slot</span>
       </button>
@@ -90,7 +90,7 @@ app.innerHTML = `
           <h1 class="menu-title">Vague Sand Pic Vehicle Game</h1>
           <p class="menu-tagline">Falling-sand traffic puzzle</p>
         </div>
-        <div class="menu-progress-chip" id="menu-progress-chip">0 / 36</div>
+        <div class="menu-progress-chip" id="menu-progress-chip">0 / 45</div>
       </div>
 
       <div class="menu-stage-card">
@@ -141,6 +141,16 @@ app.innerHTML = `
           <h2 class="modal-title" id="win-title">Level cleared</h2>
         </div>
         <p class="modal-subtitle" id="win-subtitle">Sunset Bands</p>
+        <div class="win-score-card">
+          <div class="win-score-main">
+            <span class="win-score-label">Stage score</span>
+            <div class="win-score-row">
+              <span class="win-score-num" id="win-score-val">100</span>
+              <span class="perfect-pill" id="win-perfect-pill">Perfect</span>
+            </div>
+          </div>
+          <span class="win-score-note" id="win-score-note">0 extra slots added</span>
+        </div>
         <div class="stats-row">
           <div class="stat-box">
             <span class="stat-label">Dispatches</span>
@@ -184,7 +194,7 @@ app.innerHTML = `
             ${ICONS.close}
           </button>
         </div>
-        <p class="modal-subtitle" id="levels-subtitle">Cleared 0 of 36 stages. Every stage is winnable without boosters.</p>
+        <p class="modal-subtitle" id="levels-subtitle">Cleared 0 of 45 stages. Every stage is winnable without boosters.</p>
         <div class="chapter-list" id="level-grid"></div>
         <button type="button" class="btn-secondary" id="btn-endless-next">Play endless mosaic</button>
       </div>
@@ -199,18 +209,19 @@ app.innerHTML = `
             ${ICONS.close}
           </button>
         </div>
+        <p class="modal-subtitle" id="scores-subtitle" hidden></p>
         <div class="stats-row">
           <div class="stat-box">
             <span class="stat-label">Campaign cleared</span>
-            <span class="stat-value" id="score-campaign">0 / 36</span>
+            <span class="stat-value" id="score-campaign">0 / 45</span>
           </div>
           <div class="stat-box">
-            <span class="stat-label">Total clears</span>
-            <span class="stat-value" id="score-total">0</span>
+            <span class="stat-label">Perfect clears</span>
+            <span class="stat-value" id="score-perfect">0</span>
           </div>
           <div class="stat-box">
-            <span class="stat-label">Best endless</span>
-            <span class="stat-value" id="score-endless">None</span>
+            <span class="stat-label">Total score</span>
+            <span class="stat-value" id="score-total-pts">0</span>
           </div>
           <div class="stat-box">
             <span class="stat-label">Fastest clear</span>
@@ -346,6 +357,9 @@ const btnMenuExit = document.getElementById('btn-menu-exit') as HTMLButtonElemen
 // Win & Gridlock modals
 const modalWin = document.getElementById('modal-win') as HTMLElement;
 const winSubtitle = document.getElementById('win-subtitle') as HTMLElement;
+const winScoreVal = document.getElementById('win-score-val') as HTMLElement;
+const winPerfectPill = document.getElementById('win-perfect-pill') as HTMLElement;
+const winScoreNote = document.getElementById('win-score-note') as HTMLElement;
 const winMoves = document.getElementById('win-moves') as HTMLElement;
 const winTime = document.getElementById('win-time') as HTMLElement;
 const btnNextLevel = document.getElementById('btn-next-level') as HTMLButtonElement;
@@ -368,9 +382,10 @@ const btnEndlessNext = document.getElementById('btn-endless-next') as HTMLButton
 // Scores modal
 const modalScores = document.getElementById('modal-scores') as HTMLElement;
 const btnCloseScores = document.getElementById('btn-close-scores') as HTMLButtonElement;
+const scoresSubtitle = document.getElementById('scores-subtitle') as HTMLElement;
 const scoreCampaign = document.getElementById('score-campaign') as HTMLElement;
-const scoreTotal = document.getElementById('score-total') as HTMLElement;
-const scoreEndless = document.getElementById('score-endless') as HTMLElement;
+const scorePerfect = document.getElementById('score-perfect') as HTMLElement;
+const scoreTotalPts = document.getElementById('score-total-pts') as HTMLElement;
 const scoreFastest = document.getElementById('score-fastest') as HTMLElement;
 const scoresList = document.getElementById('scores-list') as HTMLElement;
 
@@ -411,7 +426,7 @@ let cssH = 680;
 let dpr = Math.min(2, window.devicePixelRatio || 1);
 
 function syncStageMetrics(): void {
-  const canAddSlot = engine.boosters.extraSlot > 0 && engine.maxRoadSlots < 6;
+  const canAddSlot = engine.canAddExtraSlot();
   const layout = computeStageLayout(
     cssW,
     cssH,
@@ -531,15 +546,28 @@ function renderScoresModal(): void {
   const clearedCampaign = save.completedLevels.filter(
     (id) => id >= 1 && id <= CAMPAIGN_LEVEL_COUNT
   ).length;
+  const perfectCampaign = save.perfectLevels.filter(
+    (id) => id >= 1 && id <= CAMPAIGN_LEVEL_COUNT
+  ).length;
+  const totalScore = Object.values(save.bestScoreByLevel).reduce((sum, v) => sum + v, 0);
+
   scoreCampaign.textContent = `${clearedCampaign} / ${CAMPAIGN_LEVEL_COUNT}`;
-  scoreTotal.textContent = String(save.totalLevelsCleared);
-  scoreEndless.textContent =
-    save.highestEndlessCleared > CAMPAIGN_LEVEL_COUNT
-      ? `#${save.highestEndlessCleared}`
-      : 'None';
+  scorePerfect.textContent = String(perfectCampaign);
+  scorePerfect.classList.toggle('is-perfect', perfectCampaign > 0);
+  scoreTotalPts.textContent = String(totalScore);
 
   const times = Object.values(save.bestTimeByLevel).filter((t) => t > 0);
   scoreFastest.textContent = times.length > 0 ? `${Math.min(...times)}s` : '—';
+
+  if (save.highestEndlessCleared > CAMPAIGN_LEVEL_COUNT) {
+    scoresSubtitle.textContent = `Best endless mosaic: #${save.highestEndlessCleared} · Total clears: ${save.totalLevelsCleared}`;
+    scoresSubtitle.hidden = false;
+  } else if (save.totalLevelsCleared > 0) {
+    scoresSubtitle.textContent = `Total clears: ${save.totalLevelsCleared}`;
+    scoresSubtitle.hidden = false;
+  } else {
+    scoresSubtitle.hidden = true;
+  }
 
   scoresList.innerHTML = '';
   const metaMap = new Map(listCampaignMeta().map((m) => [m.id, m.name]));
@@ -548,6 +576,7 @@ function renderScoresModal(): void {
       ...save.completedLevels,
       ...Object.keys(save.bestMovesByLevel).map(Number),
       ...Object.keys(save.bestTimeByLevel).map(Number),
+      ...Object.keys(save.bestScoreByLevel).map(Number),
     ])
   )
     .filter((id) => Number.isInteger(id) && id >= 1)
@@ -556,7 +585,7 @@ function renderScoresModal(): void {
   if (recordedIds.length === 0) {
     const empty = document.createElement('div');
     empty.className = 'scores-empty';
-    empty.textContent = 'Clear a stage to record your best dispatches and times.';
+    empty.textContent = 'Clear a stage with 0 extra road slots for a 100 Perfect score.';
     scoresList.appendChild(empty);
     return;
   }
@@ -568,16 +597,27 @@ function renderScoresModal(): void {
     const name = metaMap.get(id) ?? `Endless Mosaic #${id}`;
     const bestMoves = save.bestMovesByLevel[id];
     const bestTime = save.bestTimeByLevel[id];
+    const bestScore = save.bestScoreByLevel[id];
+    const isPerfect = save.perfectLevels.includes(id) || (bestScore !== undefined && bestScore >= 100);
     const metricParts: string[] = [];
-    if (bestMoves !== undefined) metricParts.push(`${bestMoves} moves`);
+    if (bestMoves !== undefined) metricParts.push(`${bestMoves}m`);
     if (bestTime !== undefined) metricParts.push(`${bestTime}s`);
+
+    const scoreBadge = isPerfect
+      ? `<span class="perfect-pill is-compact">100 · Perfect</span>`
+      : bestScore !== undefined
+        ? `<span class="score-pts-badge">${bestScore} pts</span>`
+        : '';
 
     row.innerHTML = `
       <span class="score-row-left">
         <span class="score-row-id">#${id}</span>
         <span class="score-row-name">${name}</span>
       </span>
-      <span class="score-row-metrics">${metricParts.join(' · ') || 'Cleared'}</span>
+      <span class="score-row-right">
+        <span class="score-row-metrics">${metricParts.join(' · ') || 'Cleared'}</span>
+        ${scoreBadge}
+      </span>
     `;
     row.addEventListener('click', () => {
       loadAndStartLevel(getLevel(id));
@@ -600,12 +640,13 @@ function syncHud(): void {
   btnUndo.disabled = engine.undoStack.length === 0;
   btnLift.disabled = engine.boosters.lift <= 0 && !engine.liftMode;
   btnLift.classList.toggle('is-active', engine.liftMode);
-  btnSlot.disabled = engine.boosters.extraSlot <= 0 || engine.maxRoadSlots >= 6;
+  btnSlot.disabled = !engine.canAddExtraSlot();
   btnShuffle.disabled =
     engine.boosters.shuffle <= 0 || engine.parkedBuses.length <= 1;
 
   if (engine.status === 'won') {
     const clearSec = Math.max(1, Math.round(engine.elapsedSeconds));
+    const levelScore = engine.getLevelScore();
     if (!winRecordedForRun) {
       winRecordedForRun = true;
       save.totalLevelsCleared++;
@@ -627,10 +668,23 @@ function syncHud(): void {
         if (prevBestTime === undefined || clearSec < prevBestTime) {
           save.bestTimeByLevel[engine.level.id] = clearSec;
         }
+        const prevBestScore = save.bestScoreByLevel[engine.level.id];
+        if (prevBestScore === undefined || levelScore.score > prevBestScore) {
+          save.bestScoreByLevel[engine.level.id] = levelScore.score;
+        }
+        if (levelScore.perfect && !save.perfectLevels.includes(engine.level.id)) {
+          save.perfectLevels.push(engine.level.id);
+          save.perfectLevels.sort((a, b) => a - b);
+        }
       }
       writeSaveData(save);
     }
     winSubtitle.textContent = title;
+    winScoreVal.textContent = String(levelScore.score);
+    winPerfectPill.hidden = !levelScore.perfect;
+    winScoreNote.textContent = levelScore.perfect
+      ? 'Cleared without adding extra slots'
+      : `${levelScore.extraSlotsUsed} extra ${levelScore.extraSlotsUsed === 1 ? 'slot' : 'slots'} added · -${levelScore.extraSlotsUsed * 25} pts`;
     winMoves.textContent = String(engine.moves);
     winTime.textContent = `${clearSec}s`;
     if (!menuOpen) {
@@ -641,7 +695,7 @@ function syncHud(): void {
     if (!menuOpen) {
       modalGridlock.hidden = false;
       btnLockUndo.disabled = engine.undoStack.length === 0;
-      btnLockSlot.hidden = engine.boosters.extraSlot <= 0 || engine.maxRoadSlots >= 6;
+      btnLockSlot.hidden = !engine.canAddExtraSlot();
     }
   } else {
     modalWin.hidden = true;
@@ -668,7 +722,7 @@ function renderLevelGrid(): void {
   levelsSubtitle.textContent = `Cleared ${clearedCampaign} of ${CAMPAIGN_LEVEL_COUNT} stages. Every stage is winnable without boosters.`;
 
   levelGrid.innerHTML = '';
-  const chapters = ['Coastal', 'Nature & Play', 'Gallery', 'Mega Lots'] as const;
+  const chapters = ['Coastal', 'Nature & Play', 'Gallery', 'Mega Lots', 'Master Lots'] as const;
 
   for (const chapter of chapters) {
     const items = meta.filter((m) => m.chapter === chapter);
@@ -689,13 +743,22 @@ function renderLevelGrid(): void {
       const btn = document.createElement('button');
       btn.type = 'button';
       const isCurrent = !engine.level.isCustom && engine.level.id === m.id;
+      const isPerfect = save.perfectLevels.includes(m.id);
       const isDone = save.completedLevels.includes(m.id);
       btn.className = `level-tile${isCurrent ? ' is-current' : ''}`;
-      const metaBadge = m.mysteryCount > 0 ? `${m.colorCount}c · ?` : `${m.colorCount}c`;
+      const badgeParts = [`${m.colorCount}c`];
+      if (m.maxDockSlots < 5) badgeParts.push(`${m.maxDockSlots}s`);
+      if (m.mysteryCount > 0) badgeParts.push('?');
+      const metaBadge = badgeParts.join('·');
+      const statusIcon = isPerfect
+        ? `<span class="level-tile-perfect" title="Perfect">${ICONS.star}</span>`
+        : isDone
+          ? `<span class="level-tile-done">${ICONS.check}</span>`
+          : `<span>${metaBadge}</span>`;
       btn.innerHTML = `
         <span class="level-tile-top">
           <span>#${m.id}</span>
-          ${isDone ? `<span class="level-tile-done">${ICONS.check}</span>` : `<span>${metaBadge}</span>`}
+          ${statusIcon}
         </span>
         <span class="level-tile-name">${m.name}</span>
       `;
@@ -740,7 +803,7 @@ canvas.addEventListener('pointerdown', (e) => {
 
   if (renderer.hitTestExtraSlotPill(x, y)) {
     if (engine.useExtraSlot()) {
-      showToast('Expanded road to 6 vehicles');
+      showToast(`Expanded road to ${engine.maxRoadSlots} vehicles (-25 score)`);
       syncHud();
     }
     return;
@@ -898,7 +961,7 @@ btnLift.addEventListener('click', () => {
 });
 btnSlot.addEventListener('click', () => {
   if (engine.useExtraSlot()) {
-    showToast('Expanded road to 6 vehicles');
+    showToast(`Expanded road to ${engine.maxRoadSlots} vehicles (-25 score)`);
     syncHud();
   }
 });

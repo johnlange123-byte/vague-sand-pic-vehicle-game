@@ -7,7 +7,9 @@ export class SandGrid {
   readonly height: number;
   cells: Uint8Array;
   shade: Int8Array;
+  recentMoved: Uint8Array;
   lastMovedCount = 0;
+  private hasRecentMoved = false;
   private tickCount = 0;
   private rngState: number;
 
@@ -22,6 +24,7 @@ export class SandGrid {
     const len = width * height;
     this.cells = new Uint8Array(len);
     this.shade = new Int8Array(len);
+    this.recentMoved = new Uint8Array(len);
     this.rngState = seed >>> 0 || 1;
 
     if (initialCells) {
@@ -53,6 +56,8 @@ export class SandGrid {
   loadCells(source: Uint8Array, seed = 1337): void {
     this.cells.fill(0);
     this.cells.set(source.subarray(0, this.cells.length));
+    this.recentMoved.fill(0);
+    this.hasRecentMoved = false;
     this.rngState = seed >>> 0 || 1;
     this.lastMovedCount = 0;
     this.tickCount = 0;
@@ -69,10 +74,12 @@ export class SandGrid {
   restoreState(cells: Uint8Array, shade: Int8Array): void {
     this.cells.set(cells);
     this.shade.set(shade);
+    this.recentMoved.fill(0);
+    this.hasRecentMoved = false;
     this.lastMovedCount = 0;
   }
 
-  private swap(a: number, b: number): void {
+  private swap(a: number, b: number, markMoved = false): void {
     const tmpCell = this.cells[a]!;
     this.cells[a] = this.cells[b]!;
     this.cells[b] = tmpCell;
@@ -80,6 +87,17 @@ export class SandGrid {
     const tmpShade = this.shade[a]!;
     this.shade[a] = this.shade[b]!;
     this.shade[b] = tmpShade;
+
+    if (markMoved) {
+      if (this.cells[b] !== 0) {
+        this.recentMoved[b] = 3;
+        this.hasRecentMoved = true;
+      }
+      if (this.cells[a] !== 0) {
+        this.recentMoved[a] = 3;
+        this.hasRecentMoved = true;
+      }
+    }
   }
 
   /**
@@ -89,7 +107,21 @@ export class SandGrid {
   stepPhysics(substeps = 2): number {
     const w = this.width;
     const h = this.height;
+    const trackGlint = substeps >= 2;
     let totalMoved = 0;
+
+    if (trackGlint && this.hasRecentMoved) {
+      let any = false;
+      for (let i = 0; i < this.recentMoved.length; i++) {
+        const v = this.recentMoved[i]!;
+        if (v > 0) {
+          const nv = v - 1;
+          this.recentMoved[i] = nv;
+          if (nv > 0) any = true;
+        }
+      }
+      this.hasRecentMoved = any;
+    }
 
     for (let s = 0; s < substeps; s++) {
       this.tickCount++;
@@ -107,7 +139,7 @@ export class SandGrid {
 
           const belowIdx = belowOffset + x;
           if (this.cells[belowIdx] === 0) {
-            this.swap(idx, belowIdx);
+            this.swap(idx, belowIdx, trackGlint);
             moved++;
             continue;
           }
@@ -117,13 +149,13 @@ export class SandGrid {
 
           if (canLeft && canRight) {
             const goLeft = this.nextRand() < 0.5;
-            this.swap(idx, belowOffset + x + (goLeft ? -1 : 1));
+            this.swap(idx, belowOffset + x + (goLeft ? -1 : 1), trackGlint);
             moved++;
           } else if (canLeft) {
-            this.swap(idx, belowOffset + x - 1);
+            this.swap(idx, belowOffset + x - 1, trackGlint);
             moved++;
           } else if (canRight) {
-            this.swap(idx, belowOffset + x + 1);
+            this.swap(idx, belowOffset + x + 1, trackGlint);
             moved++;
           } else if (substeps >= 2) {
             // Gentle shallow-slope relaxation (~32 deg natural dune repose) without breaking 0% stability
@@ -137,11 +169,11 @@ export class SandGrid {
               this.cells[belowOffset + x + 2] === 0;
             if ((rollLeft || rollRight) && this.nextRand() < 0.42) {
               if (rollLeft && rollRight) {
-                this.swap(idx, rowOffset + x + (this.nextRand() < 0.5 ? -1 : 1));
+                this.swap(idx, rowOffset + x + (this.nextRand() < 0.5 ? -1 : 1), trackGlint);
               } else if (rollLeft) {
-                this.swap(idx, rowOffset + x - 1);
+                this.swap(idx, rowOffset + x - 1, trackGlint);
               } else {
-                this.swap(idx, rowOffset + x + 1);
+                this.swap(idx, rowOffset + x + 1, trackGlint);
               }
               moved++;
             }

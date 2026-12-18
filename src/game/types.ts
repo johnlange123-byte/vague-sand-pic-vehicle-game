@@ -4,7 +4,12 @@ export type VehicleKind = 'car' | 'pickup' | 'bus';
 
 export type GameStatus = 'playing' | 'won' | 'gridlocked';
 
-export type ChapterName = 'Coastal' | 'Nature & Play' | 'Gallery' | 'Mega Lots';
+export type ChapterName =
+  | 'Coastal'
+  | 'Nature & Play'
+  | 'Gallery'
+  | 'Mega Lots'
+  | 'Master Lots';
 
 export interface ColorDef {
   id: number; // 1..6
@@ -133,6 +138,36 @@ export interface ShuffleTween {
   duration: number;
 }
 
+export interface UnblockPulse {
+  busId: string;
+  elapsed: number;
+  duration: number;
+}
+
+export interface VacatedBay {
+  x: number;
+  y: number;
+  length: 2 | 3;
+  dir: Dir;
+  color: number;
+  elapsed: number;
+  duration: number;
+}
+
+export interface CompletionFlash {
+  roadX: number;
+  laneProgress: number;
+  color: number;
+  elapsed: number;
+  duration: number;
+}
+
+export interface LevelScoreResult {
+  score: number;
+  perfect: boolean;
+  extraSlotsUsed: number;
+}
+
 export interface LevelConfig {
   cols: number;
   rows: number;
@@ -166,6 +201,7 @@ export interface GameSnapshot {
   roadVehicles: RoadVehicle[];
   boosters: BoosterCounts;
   maxRoadSlots: number;
+  extraSlotsUsed: number;
   moves: number;
   elapsedSeconds: number;
   liftMode: boolean;
@@ -174,11 +210,13 @@ export interface GameSnapshot {
 export interface SaveData {
   highestUnlocked: number;
   completedLevels: number[];
+  perfectLevels: number[];
   hapticsEnabled: boolean;
   iosHapticsEnabled: boolean;
   reducedMotion: boolean;
   bestMovesByLevel: Record<number, number>;
   bestTimeByLevel: Record<number, number>;
+  bestScoreByLevel: Record<number, number>;
   totalLevelsCleared: number;
   highestEndlessCleared: number;
 }

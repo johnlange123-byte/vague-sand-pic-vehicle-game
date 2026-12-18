@@ -549,7 +549,7 @@ function applyMysteryFlags(
 }
 
 /**
- * Generates a provably solvable parking lot for any sand mosaic (0 boosters, 5 dock slots).
+ * Generates a provably solvable parking lot for any sand mosaic (0 boosters, `maxDockSlots` slots).
  */
 export function generateSolvableParkingLot(
   sandCells: Uint8Array,
@@ -559,7 +559,8 @@ export function generateSolvableParkingLot(
   rows: number,
   seed: number,
   desiredBusCount?: number,
-  mysteryCount = 0
+  mysteryCount = 0,
+  maxDockSlots = 5
 ): Bus[] {
   const rand = createRng(seed);
   const maxFit = Math.floor((cols * rows * 0.78) / 2);
@@ -607,7 +608,10 @@ export function generateSolvableParkingLot(
       const orderIndices = chunks.map((_, i) => i);
       if (swapPass === 0 && chunks.length >= 4) {
         // Swap 1-2 pairs within distance 2 so players have real parking decisions
-        const swaps = Math.min(3, Math.floor(chunks.length / 4));
+        const swaps =
+          maxDockSlots <= 4
+            ? Math.min(2, Math.floor(chunks.length / 6))
+            : Math.min(3, Math.floor(chunks.length / 4));
         for (let s = 0; s < swaps; s++) {
           const i = Math.floor(rand() * (orderIndices.length - 1));
           const j = Math.min(orderIndices.length - 1, i + 1 + (rand() < 0.4 ? 1 : 0));
@@ -647,7 +651,7 @@ export function generateSolvableParkingLot(
         buses,
         cols,
         rows,
-        5,
+        maxDockSlots,
         swapPass === 0 ? 24 : 80
       );
       if (res.solvable) {

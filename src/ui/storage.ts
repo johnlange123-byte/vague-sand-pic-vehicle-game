@@ -6,11 +6,13 @@ export function createDefaultSaveData(): SaveData {
   return {
     highestUnlocked: 1,
     completedLevels: [],
+    perfectLevels: [],
     hapticsEnabled: true,
     iosHapticsEnabled: true,
     reducedMotion: false,
     bestMovesByLevel: {},
     bestTimeByLevel: {},
+    bestScoreByLevel: {},
     totalLevelsCleared: 0,
     highestEndlessCleared: 0,
   };
@@ -34,15 +36,27 @@ export function parseSaveData(raw: string | null): SaveData {
   try {
     const parsed = JSON.parse(raw) as Partial<SaveData>;
     const completedLevels = Array.isArray(parsed.completedLevels)
-      ? Array.from(new Set(parsed.completedLevels.filter((n): n is number => typeof n === 'number' && n >= 1)))
+      ? Array.from(
+          new Set(parsed.completedLevels.filter((n): n is number => typeof n === 'number' && n >= 1))
+        )
       : [];
-    const inferredEndless = completedLevels.reduce((m, id) => (id > 36 && id > m ? id : m), 0);
+    const bestScoreByLevel = sanitizeNumberRecord(parsed.bestScoreByLevel);
+    const rawPerfect = Array.isArray(parsed.perfectLevels)
+      ? parsed.perfectLevels.filter((n): n is number => typeof n === 'number' && n >= 1)
+      : [];
+    for (const [idStr, sc] of Object.entries(bestScoreByLevel)) {
+      if (sc >= 100) rawPerfect.push(Number(idStr));
+    }
+    const perfectLevels = Array.from(new Set(rawPerfect)).sort((a, b) => a - b);
+    const inferredEndless = completedLevels.reduce((m, id) => (id > 45 && id > m ? id : m), 0);
+
     return {
       highestUnlocked:
         typeof parsed.highestUnlocked === 'number' && parsed.highestUnlocked >= 1
           ? Math.floor(parsed.highestUnlocked)
           : 1,
       completedLevels,
+      perfectLevels,
       hapticsEnabled:
         typeof parsed.hapticsEnabled === 'boolean' ? parsed.hapticsEnabled : def.hapticsEnabled,
       iosHapticsEnabled:
@@ -53,12 +67,15 @@ export function parseSaveData(raw: string | null): SaveData {
         typeof parsed.reducedMotion === 'boolean' ? parsed.reducedMotion : def.reducedMotion,
       bestMovesByLevel: sanitizeNumberRecord(parsed.bestMovesByLevel),
       bestTimeByLevel: sanitizeNumberRecord(parsed.bestTimeByLevel),
+      bestScoreByLevel,
       totalLevelsCleared:
-        typeof parsed.totalLevelsCleared === 'number' && parsed.totalLevelsCleared >= completedLevels.length
+        typeof parsed.totalLevelsCleared === 'number' &&
+        parsed.totalLevelsCleared >= completedLevels.length
           ? Math.floor(parsed.totalLevelsCleared)
           : completedLevels.length,
       highestEndlessCleared:
-        typeof parsed.highestEndlessCleared === 'number' && parsed.highestEndlessCleared >= inferredEndless
+        typeof parsed.highestEndlessCleared === 'number' &&
+        parsed.highestEndlessCleared >= inferredEndless
           ? Math.floor(parsed.highestEndlessCleared)
           : inferredEndless,
     };

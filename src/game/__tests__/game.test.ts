@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { parseSaveData } from '../../ui/storage';
-import { GameEngine } from '../engine';
+import { computeLevelScore, GameEngine } from '../engine';
 import {
   computeExitPathMetrics,
   easeExitProgress,
+  EXIT_EASE_KNEE,
   sampleExitPose,
   sampleExitTailpipe,
 } from '../exitKinematics';
@@ -109,6 +110,10 @@ function assertLevelRangeSolvable(startId: number, endId: number): void {
   for (let id = startId; id <= endId; id++) {
     const level = getLevel(id);
     const grid = new SandGrid(level.width, level.height, level.sandCells, 1);
+    expect(grid.totalGrains(), `Level ${id} must be packed full-frame`).toBe(
+      SAND_WIDTH * SAND_HEIGHT
+    );
+    expect(grid.stepPhysics(4), `Level ${id} must have 0% slump at start`).toBe(0);
     const sandCounts = grid.countByColor();
 
     const busCounts: Record<number, number> = {};
@@ -127,28 +132,31 @@ function assertLevelRangeSolvable(startId: number, endId: number): void {
       level.buses,
       level.config.cols,
       level.config.rows,
-      5,
+      level.config.maxDockSlots,
       300
     );
-    expect(res.solvable, `Level ${id} (${level.name}) must be solvable`).toBe(true);
+    expect(
+      res.solvable,
+      `Level ${id} (${level.name}) must be solvable in ${level.config.maxDockSlots} slots`
+    ).toBe(true);
   }
 }
 
 describe('Campaign, endless, and Photo Mode 0-booster solvability', () => {
-  it('verifies Coastal chapter (levels 1..9) 0-booster 5-slot solvability', () => {
-    expect(CAMPAIGN_LEVEL_COUNT).toBe(36);
+  it('verifies Coastal chapter (levels 1..9) 0-booster solvability', () => {
+    expect(CAMPAIGN_LEVEL_COUNT).toBe(45);
     assertLevelRangeSolvable(1, 9);
   });
 
-  it('verifies Nature & Play chapter (levels 10..18) 0-booster 5-slot solvability', () => {
+  it('verifies Nature & Play chapter (levels 10..18) 0-booster solvability', () => {
     assertLevelRangeSolvable(10, 18);
   });
 
-  it('verifies Gallery chapter (levels 19..27) 0-booster 5-slot solvability', () => {
+  it('verifies Gallery chapter (levels 19..27) 0-booster solvability', () => {
     assertLevelRangeSolvable(19, 27);
   });
 
-  it('verifies Mega Lots chapter (levels 28..36, up to 12x9) 0-booster 5-slot solvability', () => {
+  it('verifies Mega Lots chapter (levels 28..36, up to 12x9) 0-booster solvability', () => {
     assertLevelRangeSolvable(28, 36);
     const finale = getLevel(36);
     expect(finale.config.cols).toBe(12);
@@ -156,8 +164,24 @@ describe('Campaign, endless, and Photo Mode 0-booster solvability', () => {
     expect(finale.buses.length).toBeGreaterThanOrEqual(28);
   });
 
-  it('verifies Endless Mega Lot levels (37..41) 0-booster 5-slot solvability', () => {
-    assertLevelRangeSolvable(37, 41);
+  it(
+    'verifies Master Lots chapter (levels 37..45, including 4-slot challenges) 0-booster solvability',
+    () => {
+      assertLevelRangeSolvable(37, 45);
+      for (const id of [37, 39, 41, 44, 45]) {
+        expect(getLevel(id).config.maxDockSlots).toBe(4);
+      }
+      const finale = getLevel(45);
+      expect(finale.config.cols).toBe(13);
+      expect(finale.config.rows).toBe(10);
+      expect(finale.config.colorCount).toBe(7);
+    },
+    15000
+  );
+
+  it('verifies Endless Master Lot levels (46..50, including 4-slot rounds) 0-booster solvability', () => {
+    assertLevelRangeSolvable(46, 50);
+    expect(getLevel(48).config.maxDockSlots).toBe(4);
   });
 
   it('converts a synthetic photo ImageData into a solvable level', () => {
@@ -305,7 +329,8 @@ describe('GameEngine animations, mystery vehicles, and full sweep win', () => {
     const cases = [
       { w: 390, h: 724, cols: 7, rows: 5 },
       { w: 390, h: 724, cols: 12, rows: 9 },
-      { w: 360, h: 520, cols: 12, rows: 9 },
+      { w: 390, h: 724, cols: 13, rows: 10 },
+      { w: 360, h: 520, cols: 13, rows: 10 },
       { w: 360, h: 440, cols: 12, rows: 9 },
       { w: 440, h: 740, cols: 7, rows: 5 },
     ];
@@ -347,10 +372,12 @@ describe('GameEngine animations, mystery vehicles, and full sweep win', () => {
   it('keeps North row-0 exits continuous with zero downward snap and exact tailpipe alignment', () => {
     expect(easeExitProgress(0)).toBe(0);
     expect(easeExitProgress(1)).toBe(1);
-    // C1 slope continuity across t0 = 0.30
+    // C1 slope continuity across EXIT_EASE_KNEE
     const eps = 1e-4;
-    const slopeLeft = (easeExitProgress(0.30) - easeExitProgress(0.30 - eps)) / eps;
-    const slopeRight = (easeExitProgress(0.30 + eps) - easeExitProgress(0.30)) / eps;
+    const slopeLeft =
+      (easeExitProgress(EXIT_EASE_KNEE) - easeExitProgress(EXIT_EASE_KNEE - eps)) / eps;
+    const slopeRight =
+      (easeExitProgress(EXIT_EASE_KNEE + eps) - easeExitProgress(EXIT_EASE_KNEE)) / eps;
     expect(Math.abs(slopeLeft - slopeRight)).toBeLessThan(0.01);
 
     const gridCases = [
@@ -531,36 +558,95 @@ describe('GameEngine animations, mystery vehicles, and full sweep win', () => {
 
     let sawPour = false;
     let sawSplash = false;
+    let sawGlint = false;
     for (let f = 0; f < 160; f++) {
       engine.update(0.03, f * 30);
       if (engine.roadVehicles.some((v) => v.pourStrength > 0.2)) sawPour = true;
       if (engine.hopperSplashes.length > 0) sawSplash = true;
+      if (engine.sand.recentMoved.some((v) => v > 0)) sawGlint = true;
     }
     expect(sawPour).toBe(true);
     expect(sawSplash).toBe(true);
+    expect(sawGlint).toBe(true);
+    // Glint fades back down cleanly once grains settle
+    for (let f = 0; f < 40; f++) {
+      engine.sand.stepPhysics(4);
+    }
+    expect(engine.sand.recentMoved.every((v) => v === 0)).toBe(true);
+  });
+
+  it('scores 100 Perfect with 0 added slots, deducts 25 per slot up to 2 slots, and restores on Undo', () => {
+    expect(computeLevelScore(0)).toEqual({ score: 100, perfect: true, extraSlotsUsed: 0 });
+    expect(computeLevelScore(1)).toEqual({ score: 75, perfect: false, extraSlotsUsed: 1 });
+    expect(computeLevelScore(2)).toEqual({ score: 50, perfect: false, extraSlotsUsed: 2 });
+
+    // Standard 5-slot level: 5 -> 6 -> 7 max
+    const lv1 = getLevel(1);
+    const engine = new GameEngine(lv1, new HapticsEngine(false));
+    expect(engine.maxRoadSlots).toBe(5);
+    expect(engine.getLevelScore()).toEqual({ score: 100, perfect: true, extraSlotsUsed: 0 });
+
+    expect(engine.useExtraSlot()).toBe(true);
+    expect(engine.maxRoadSlots).toBe(6);
+    expect(engine.getLevelScore()).toEqual({ score: 75, perfect: false, extraSlotsUsed: 1 });
+
+    expect(engine.useExtraSlot()).toBe(true);
+    expect(engine.maxRoadSlots).toBe(7);
+    expect(engine.getLevelScore()).toEqual({ score: 50, perfect: false, extraSlotsUsed: 2 });
+    expect(engine.useExtraSlot()).toBe(false);
+
+    // Undo restores both slots and Perfect eligibility
+    expect(engine.undo()).toBe(true);
+    expect(engine.maxRoadSlots).toBe(6);
+    expect(engine.getLevelScore()).toEqual({ score: 75, perfect: false, extraSlotsUsed: 1 });
+    expect(engine.undo()).toBe(true);
+    expect(engine.maxRoadSlots).toBe(5);
+    expect(engine.getLevelScore()).toEqual({ score: 100, perfect: true, extraSlotsUsed: 0 });
+
+    // 4-slot Master stage expands 4 -> 5 -> 6 max and triggers snap animations on tap
+    const lv37 = getLevel(37);
+    const masterEngine = new GameEngine(lv37, new HapticsEngine(false));
+    expect(masterEngine.maxRoadSlots).toBe(4);
+    expect(masterEngine.useExtraSlot()).toBe(true);
+    expect(masterEngine.maxRoadSlots).toBe(5);
+    expect(masterEngine.useExtraSlot()).toBe(true);
+    expect(masterEngine.maxRoadSlots).toBe(6);
+    expect(masterEngine.useExtraSlot()).toBe(false);
+
+    const clearBus = masterEngine.parkedBuses.find(
+      (b) => checkBusPath(b, masterEngine.parkedBuses, lv37.config.cols, lv37.config.rows).unblocked
+    );
+    expect(clearBus).toBeDefined();
+    expect(masterEngine.tapBus(clearBus!.id).ok).toBe(true);
+    expect(masterEngine.vacatedBays).toHaveLength(1);
+    expect(masterEngine.exhaustPuffs.length).toBeGreaterThanOrEqual(1);
   });
 
   it('migrates legacy v1 save payloads cleanly with defaults for Scores & Settings', () => {
     const legacyJson = JSON.stringify({
       highestUnlocked: 8,
-      completedLevels: [1, 2, 3, 37],
+      completedLevels: [1, 2, 3, 46],
       hapticsEnabled: false,
       bestMovesByLevel: { 1: 12, 2: 14 },
+      bestScoreByLevel: { 1: 100, 2: 75 },
     });
     const migrated = parseSaveData(legacyJson);
     expect(migrated.highestUnlocked).toBe(8);
-    expect(migrated.completedLevels).toEqual([1, 2, 3, 37]);
+    expect(migrated.completedLevels).toEqual([1, 2, 3, 46]);
+    expect(migrated.perfectLevels).toEqual([1]);
     expect(migrated.hapticsEnabled).toBe(false);
     expect(migrated.iosHapticsEnabled).toBe(true);
     expect(migrated.reducedMotion).toBe(false);
     expect(migrated.bestMovesByLevel).toEqual({ 1: 12, 2: 14 });
     expect(migrated.bestTimeByLevel).toEqual({});
+    expect(migrated.bestScoreByLevel).toEqual({ 1: 100, 2: 75 });
     expect(migrated.totalLevelsCleared).toBe(4);
-    expect(migrated.highestEndlessCleared).toBe(37);
+    expect(migrated.highestEndlessCleared).toBe(46);
 
     // Corrupted JSON falls back cleanly to defaults
     const fallback = parseSaveData('{not-json');
     expect(fallback.highestUnlocked).toBe(1);
     expect(fallback.completedLevels).toEqual([]);
+    expect(fallback.perfectLevels).toEqual([]);
   });
 });

@@ -1008,6 +1008,266 @@ const BLUEPRINTS: CampaignBlueprint[] = [
       fillStar(set, cx, cy, 13, 6, 5, 3);
     },
   },
+
+  // Chapter 5: Master Lots (37..45)
+  {
+    id: 37,
+    name: 'Origami Phoenix',
+    chapter: 'Master Lots',
+    mysteryCount: 7,
+    config: { cols: 12, rows: 9, colorCount: 7, maxDockSlots: 4 },
+    seed: 3737,
+    desiredBuses: 42,
+    paint: (set, w, h) => {
+      fillBg(set, w, h, 2); // Cobalt night dusk
+      fillRect(set, 0, 0, w, 34, 5); // Plum upper dusk
+      fillCircle(set, 80, 58, 44, 6); // Teal halo
+      fillCircle(set, 80, 58, 34, 7); // Cream crest
+      // Crimson & marigold folded origami wings
+      fillTriangle(set, 12, 34, 76, 58, 36, 86, 1);
+      fillTriangle(set, 148, 34, 84, 58, 124, 86, 1);
+      fillTriangle(set, 26, 22, 74, 50, 44, 56, 3);
+      fillTriangle(set, 134, 22, 86, 50, 116, 56, 3);
+      // Central body, head & streaming tail feathers
+      fillQuad(set, 70, 44, 90, 44, 86, 92, 74, 92, 1);
+      fillTriangle(set, 72, 44, 88, 44, 80, 22, 3);
+      fillTriangle(set, 64, 92, 96, 92, 80, 120, 3);
+      fillTriangle(set, 50, 124, 70, 92, 62, 124, 4);
+      fillTriangle(set, 110, 124, 90, 92, 98, 124, 4);
+      fillCircle(set, 80, 38, 6, 7);
+    },
+  },
+  {
+    id: 38,
+    name: 'Volcano Caldera',
+    chapter: 'Master Lots',
+    mysteryCount: 7,
+    config: { cols: 12, rows: 9, colorCount: 7, maxDockSlots: 5 },
+    seed: 3838,
+    desiredBuses: 44,
+    paint: (set, w, h) => {
+      fillBg(set, w, h, 5); // Plum night sky
+      fillRect(set, 0, 32, w, 46, 2); // Deep cobalt horizon
+      fillCircle(set, 26, 22, 9, 7); // Crescent glow moon
+      // Ash plume & fiery eruption
+      fillCircle(set, 80, 24, 20, 7);
+      fillCircle(set, 64, 30, 13, 3);
+      fillCircle(set, 96, 30, 13, 1);
+      // Terraced teal & emerald volcanic slopes
+      fillTriangle(set, 0, h, 160, h, 80, 44, 6);
+      fillTriangle(set, 18, h, 142, h, 80, 52, 4);
+      // Caldera rim & cascading lava rivers
+      fillQuad(set, 62, 48, 98, 48, 108, 64, 52, 64, 1);
+      fillStrokeLine(set, 80, 52, 54, 114, 5, 1);
+      fillStrokeLine(set, 80, 52, 106, 114, 5, 3);
+      fillStrokeLine(set, 80, 56, 80, 118, 4, 3);
+      fillRect(set, 0, 112, w, h - 112, 2);
+    },
+  },
+  {
+    id: 39,
+    name: 'Tidal Clockwork',
+    chapter: 'Master Lots',
+    mysteryCount: 7,
+    config: { cols: 12, rows: 9, colorCount: 7, maxDockSlots: 4 },
+    seed: 3939,
+    desiredBuses: 44,
+    paint: (set, w, h) => {
+      fillBg(set, w, h, 2);
+      const drawGear = (cx: number, cy: number, rOuter: number, rInner: number, teeth: number, cBody: number, cCore: number) => {
+        for (let t = 0; t < teeth; t++) {
+          const ang = (t * 2 * Math.PI) / teeth;
+          fillCircle(set, cx + Math.cos(ang) * rOuter, cy + Math.sin(ang) * rOuter, 5.5, cBody);
+        }
+        fillCircle(set, cx, cy, rOuter - 2, cBody);
+        fillCircle(set, cx, cy, rInner, cCore);
+      };
+      // Interlocking radial gears cycling all 7 palette colors
+      drawGear(42, 42, 26, 12, 8, 6, 7);
+      drawGear(118, 42, 26, 12, 8, 4, 5);
+      drawGear(42, 92, 22, 10, 8, 5, 1);
+      drawGear(118, 92, 22, 10, 8, 1, 3);
+      drawGear(80, 62, 30, 15, 10, 3, 7);
+      fillCircle(set, 80, 62, 7, 1);
+    },
+  },
+  {
+    id: 40,
+    name: 'Desert Oasis',
+    chapter: 'Master Lots',
+    mysteryCount: 8,
+    config: { cols: 13, rows: 9, colorCount: 7, maxDockSlots: 5 },
+    seed: 4040,
+    desiredBuses: 45,
+    paint: (set, w, h) => {
+      fillBg(set, w, h, 5); // Plum twilight sky
+      fillRect(set, 0, 28, w, 34, 1); // Coral dusk band
+      fillCrescent(set, 128, 22, 12, -5, -2, 7);
+      // Sweeping golden dunes
+      for (let x = 0; x < w; x++) {
+        const yDune = 56 + Math.sin(x * 0.05) * 8;
+        fillRect(set, x, yDune, 1, h - yDune, 3);
+      }
+      // Turquoise oasis basin & cream shoreline
+      fillEllipse(set, 80, 96, 52, 20, 7);
+      fillEllipse(set, 80, 96, 44, 15, 6);
+      fillEllipse(set, 80, 98, 28, 8, 2);
+      // Twin palms + patterned nomad tent
+      fillStrokeLine(set, 32, 94, 24, 46, 3.5, 5);
+      fillEllipse(set, 16, 44, 14, 5, 4);
+      fillEllipse(set, 34, 42, 14, 5, 4);
+      fillTriangle(set, 112, 90, 148, 90, 130, 56, 1);
+      fillTriangle(set, 124, 90, 136, 90, 130, 68, 7);
+    },
+  },
+  {
+    id: 41,
+    name: 'Astral Compass',
+    chapter: 'Master Lots',
+    mysteryCount: 8,
+    config: { cols: 13, rows: 9, colorCount: 7, maxDockSlots: 4 },
+    seed: 4141,
+    desiredBuses: 46,
+    paint: (set, w, h) => {
+      fillBg(set, w, h, 2);
+      const cx = w * 0.5;
+      const cy = h * 0.5;
+      // Concentric star-chart rings
+      fillCircle(set, cx, cy, 56, 5);
+      fillCircle(set, cx, cy, 46, 6);
+      fillCircle(set, cx, cy, 36, 7);
+      fillCircle(set, cx, cy, 24, 2);
+      // Corner constellation badges
+      fillStar(set, 20, 20, 8, 3.5, 4, 3);
+      fillStar(set, 140, 20, 8, 3.5, 4, 1);
+      fillStar(set, 20, 104, 8, 3.5, 4, 4);
+      fillStar(set, 140, 104, 8, 3.5, 4, 7);
+      // 8-point compass rose
+      fillStar(set, cx, cy, 50, 14, 4, 1);
+      fillStar(set, cx, cy, 34, 11, 4, 3);
+      fillCircle(set, cx, cy, 9, 4);
+      fillCircle(set, cx, cy, 4, 7);
+    },
+  },
+  {
+    id: 42,
+    name: 'Koi Lanterns',
+    chapter: 'Master Lots',
+    mysteryCount: 8,
+    config: { cols: 13, rows: 9, colorCount: 7, maxDockSlots: 5 },
+    seed: 4242,
+    desiredBuses: 47,
+    paint: (set, w, h) => {
+      fillBg(set, w, h, 5); // Twilight sky
+      fillRect(set, 0, 56, w, h - 56, 2); // Deep reflection pond
+      fillRect(set, 0, 56, w, 12, 6); // Shimmering surface
+      // Hanging festival lanterns
+      fillRect(set, 0, 14, w, 3, 7);
+      for (const [lx, lc] of [
+        [32, 1],
+        [80, 3],
+        [128, 1],
+      ] as const) {
+        fillStrokeLine(set, lx, 15, lx, 28, 1.5, 7);
+        fillEllipse(set, lx, 38, 13, 15, lc);
+        fillRect(set, lx - 6, 24, 12, 4, 7);
+        fillRect(set, lx - 6, 51, 12, 4, 7);
+        // Water reflection streak
+        fillEllipse(set, lx, 74, 10, 8, lc);
+      }
+      // Lilypads & twin koi
+      fillCircle(set, 26, 104, 14, 4);
+      fillCircle(set, 134, 104, 14, 4);
+      fillEllipse(set, 64, 100, 18, 9, 3);
+      fillEllipse(set, 100, 96, 18, 9, 7);
+    },
+  },
+  {
+    id: 43,
+    name: 'Prism Labyrinth',
+    chapter: 'Master Lots',
+    mysteryCount: 9,
+    config: { cols: 13, rows: 10, colorCount: 7, maxDockSlots: 5 },
+    seed: 4343,
+    desiredBuses: 48,
+    paint: (set, w, h) => {
+      fillBg(set, w, h, 7);
+      // Nested stepped concentric maze bands cycling all 7 colors
+      const bands = [1, 2, 3, 4, 5, 6, 7];
+      for (let b = 0; b < 7; b++) {
+        const padX = b * 11;
+        const padY = b * 8;
+        const rw = w - padX * 2;
+        const rh = h - padY * 2;
+        if (rw <= 8 || rh <= 8) break;
+        fillRect(set, padX, padY, rw, rh, bands[b]!);
+      }
+      // Clean labyrinth gate cutouts
+      fillRect(set, 74, 0, 12, 54, 7);
+      fillRect(set, 0, 56, 58, 12, 3);
+      fillRect(set, 102, 56, 58, 12, 6);
+      fillRect(set, 74, 72, 12, 52, 2);
+      // Center jewel
+      fillCircle(set, 80, 62, 14, 1);
+      fillStar(set, 80, 62, 10, 4.5, 4, 3);
+    },
+  },
+  {
+    id: 44,
+    name: 'Coral Citadel',
+    chapter: 'Master Lots',
+    mysteryCount: 9,
+    config: { cols: 13, rows: 10, colorCount: 7, maxDockSlots: 4 },
+    seed: 4444,
+    desiredBuses: 48,
+    paint: (set, w, h) => {
+      fillBg(set, w, h, 2); // Deep sea blue
+      fillRect(set, 0, 0, w, 18, 6); // Sunlit surface
+      fillRect(set, 0, 104, w, h - 104, 7); // Seafloor sand
+      // Palace towers & domed citadel
+      fillRect(set, 26, 46, 24, 58, 5);
+      fillTriangle(set, 22, 46, 54, 46, 38, 24, 1);
+      fillRect(set, 110, 46, 24, 58, 5);
+      fillTriangle(set, 106, 46, 138, 46, 122, 24, 1);
+      fillRect(set, 50, 56, 60, 48, 6);
+      fillCircle(set, 80, 56, 22, 3);
+      fillRect(set, 68, 76, 24, 28, 7);
+      // Foreground coral reefs & bubbles
+      fillCircle(set, 16, 98, 12, 4);
+      fillCircle(set, 144, 98, 12, 4);
+      fillCircle(set, 44, 20, 4, 7);
+      fillCircle(set, 114, 20, 4, 7);
+    },
+  },
+  {
+    id: 45,
+    name: 'Grand Kaleidoscope',
+    chapter: 'Master Lots',
+    mysteryCount: 9,
+    config: { cols: 13, rows: 10, colorCount: 7, maxDockSlots: 4 },
+    seed: 4545,
+    desiredBuses: 50,
+    paint: (set, w, h) => {
+      fillBg(set, w, h, 7);
+      const cx = w * 0.5;
+      const cy = h * 0.5;
+      for (let y = 0; y < h; y++) {
+        for (let x = 0; x < w; x++) {
+          const dx = x - cx;
+          const dy = y - cy;
+          const d = Math.hypot(dx, dy);
+          const ang = Math.atan2(dy, dx) + Math.PI;
+          const sector = Math.floor((ang / (Math.PI * 2)) * 16);
+          const diamond = Math.floor((Math.abs(dx) + Math.abs(dy)) / 15);
+          const ring = Math.floor(d / 16);
+          set(x, y, 1 + ((sector + diamond + ring) % 7));
+        }
+      }
+      fillCircle(set, cx, cy, 18, 2);
+      fillStar(set, cx, cy, 15, 6.5, 8, 3);
+      fillCircle(set, cx, cy, 5, 7);
+    },
+  },
 ];
 
 export const CAMPAIGN_LEVEL_COUNT = BLUEPRINTS.length;
@@ -1035,7 +1295,8 @@ export function getLevel(levelId: number): LevelDef {
       blueprint.config.rows,
       blueprint.seed,
       blueprint.desiredBuses,
-      blueprint.mysteryCount
+      blueprint.mysteryCount,
+      blueprint.config.maxDockSlots
     );
     const def: LevelDef = {
       id: blueprint.id,
@@ -1055,11 +1316,20 @@ export function getLevel(levelId: number): LevelDef {
     };
   }
 
-  // Endless deterministic massive levels (37+)
-  const colorCount = Math.min(7, 5 + ((levelId - 1) % 3));
-  const cols = 12;
-  const rows = 9;
+  // Endless deterministic escalating Master/Mega stages (46+)
+  const endlessIndex = Math.max(0, levelId - CAMPAIGN_LEVEL_COUNT - 1);
+  const colorCount = Math.min(7, 6 + (levelId % 2));
+  const dims = [
+    { cols: 12, rows: 9 },
+    { cols: 13, rows: 9 },
+    { cols: 13, rows: 10 },
+  ][endlessIndex % 3]!;
+  const { cols, rows } = dims;
+  const maxDockSlots = levelId % 3 === 0 ? 4 : 5;
+  const mysteryCount = 6 + (endlessIndex % 4);
+  const desiredBuses = 40 + (endlessIndex % 9);
   const seed = levelId * 9973 + 42;
+
   const sandCells = buildMosaic((set, w, h) => {
     fillBg(set, w, h, 7);
     let s = seed >>> 0;
@@ -1067,18 +1337,70 @@ export function getLevel(levelId: number): LevelDef {
       s = (Math.imul(s, 1664525) + 1013904223) >>> 0;
       return s / 4294967296;
     };
-    const shapes = 12 + (levelId % 6);
-    for (let i = 0; i < shapes; i++) {
-      const color = 1 + (i % colorCount);
-      const cx = 16 + rnd() * (w - 32);
-      const cy = 14 + rnd() * (h - 28);
-      if (rnd() < 0.55) {
-        fillCircle(set, cx, cy, 14 + rnd() * 16, color);
-      } else {
-        const rw = 24 + rnd() * 30;
-        const rh = 18 + rnd() * 24;
-        fillRect(set, cx - rw * 0.5, cy - rh * 0.5, rw, rh, color);
+    const mode = endlessIndex % 5;
+    const cx = w * 0.5;
+    const cy = h * 0.5;
+
+    if (mode === 0) {
+      // Kaleidoscope wedges & concentric rings
+      const wedges = 10 + (endlessIndex % 3) * 2;
+      for (let y = 0; y < h; y++) {
+        for (let x = 0; x < w; x++) {
+          const d = Math.hypot(x - cx, y - cy);
+          const ang = Math.atan2(y - cy, x - cx) + Math.PI;
+          const idx = Math.floor(d / 15) + Math.floor((ang / (Math.PI * 2)) * wedges);
+          set(x, y, 1 + (idx % colorCount));
+        }
       }
+      fillStar(set, cx, cy, 18, 8, 6, 3);
+    } else if (mode === 1) {
+      // Diagonal tartan quilt + center medallion
+      for (let y = 0; y < h; y++) {
+        for (let x = 0; x < w; x++) {
+          const u = Math.floor((x + y) / 18);
+          const v = Math.floor((x - y + 200) / 18);
+          set(x, y, 1 + ((u * 2 + v) % colorCount));
+        }
+      }
+      fillCircle(set, cx, cy, 20, 7);
+      fillCircle(set, cx, cy, 12, 1);
+    } else if (mode === 2) {
+      // Layered horizon mountain bands + sun/moon
+      const skyColor = 2 + (endlessIndex % 2) * 3;
+      fillBg(set, w, h, skyColor);
+      fillCircle(set, 28 + rnd() * (w - 56), 24, 13, 3);
+      for (let band = 0; band < 4; band++) {
+        const baseY = 48 + band * 18;
+        const c = 1 + ((band + endlessIndex) % colorCount);
+        const freq = 0.045 + band * 0.012;
+        const phase = rnd() * Math.PI * 2;
+        for (let x = 0; x < w; x++) {
+          const yTop = Math.round(baseY + Math.sin(x * freq + phase) * 9);
+          fillRect(set, x, yTop, 1, h - yTop, c);
+        }
+      }
+    } else if (mode === 3) {
+      // Concentric ripple bullseye + floating circles
+      for (let y = 0; y < h; y++) {
+        for (let x = 0; x < w; x++) {
+          const d = Math.hypot(x - cx, y - cy);
+          set(x, y, 1 + (Math.floor(d / 11) % colorCount));
+        }
+      }
+      for (let i = 0; i < 6; i++) {
+        fillCircle(set, 20 + rnd() * (w - 40), 18 + rnd() * (h - 36), 9, 1 + ((i + 3) % colorCount));
+      }
+    } else {
+      // Dual spiral mosaic
+      for (let y = 0; y < h; y++) {
+        for (let x = 0; x < w; x++) {
+          const d = Math.hypot(x - cx, y - cy);
+          const ang = Math.atan2(y - cy, x - cx) + Math.PI;
+          const swirl = Math.floor((ang / (Math.PI * 2)) * colorCount + d * 0.075);
+          set(x, y, 1 + (swirl % colorCount));
+        }
+      }
+      fillCircle(set, cx, cy, 13, 7);
     }
   });
 
@@ -1089,8 +1411,9 @@ export function getLevel(levelId: number): LevelDef {
     cols,
     rows,
     seed,
-    34 + (levelId % 7),
-    5
+    desiredBuses,
+    mysteryCount,
+    maxDockSlots
   );
 
   const def: LevelDef = {
@@ -1100,7 +1423,7 @@ export function getLevel(levelId: number): LevelDef {
     height: SAND_HEIGHT,
     sandCells,
     buses,
-    config: { cols, rows, colorCount, maxDockSlots: 5 },
+    config: { cols, rows, colorCount, maxDockSlots },
   };
   levelCache.set(levelId, def);
   return {
@@ -1116,6 +1439,7 @@ export function listCampaignMeta(): Array<{
   colorCount: number;
   chapter: ChapterName;
   mysteryCount: number;
+  maxDockSlots: number;
 }> {
   return BLUEPRINTS.map((b) => ({
     id: b.id,
@@ -1123,5 +1447,6 @@ export function listCampaignMeta(): Array<{
     colorCount: b.config.colorCount,
     chapter: b.chapter,
     mysteryCount: b.mysteryCount,
+    maxDockSlots: b.config.maxDockSlots,
   }));
 }

@@ -16,6 +16,48 @@ function hashBusId(id: string): number {
   return h >>> 0;
 }
 
+function writeMineralSandPixels(
+  data: Uint8ClampedArray,
+  cells: Uint8Array,
+  shade: Int8Array,
+  sw: number,
+  sh: number,
+  recentMoved?: Uint8Array
+): void {
+  for (let y = 0; y < sh; y++) {
+    const row = y * sw;
+    for (let x = 0; x < sw; x++) {
+      const i = row + x;
+      const p = i * 4;
+      const c = cells[i]!;
+      if (c === 0) {
+        data[p] = 236;
+        data[p + 1] = 231;
+        data[p + 2] = 220;
+        data[p + 3] = 255;
+      } else {
+        const def = getColorDef(c);
+        const s = shade[i] ?? 0;
+        const above = y > 0 ? cells[i - sw]! : c;
+        const left = x > 0 ? cells[i - 1]! : c;
+        const below = y < sh - 1 ? cells[i + sw]! : c;
+        const right = x < sw - 1 ? cells[i + 1]! : c;
+
+        const crest = y > 0 && above === 0 ? 12 : 0;
+        const hiEdge = (above > 0 && above !== c) || (left > 0 && left !== c) ? 4 : 0;
+        const loEdge = (below > 0 && below !== c) || (right > 0 && right !== c) ? -5 : 0;
+        const glint = recentMoved && recentMoved[i]! > 0 ? 9 : 0;
+        const delta = s + crest + hiEdge + loEdge + glint;
+
+        data[p] = clampByte(def.rgb[0] + delta);
+        data[p + 1] = clampByte(def.rgb[1] + delta);
+        data[p + 2] = clampByte(def.rgb[2] + delta);
+        data[p + 3] = 255;
+      }
+    }
+  }
+}
+
 /**
  * Renders a mineral-shaded 160x124 sand preview onto a canvas (used by Home Menu & Photo preview).
  */
@@ -33,27 +75,7 @@ export function renderSandPreview(
 
   const grid = new SandGrid(width, height, cells, seed);
   const img = ctx.createImageData(width, height);
-  const data = img.data;
-  const shade = grid.shade;
-
-  for (let i = 0; i < cells.length; i++) {
-    const p = i * 4;
-    const c = cells[i]!;
-    if (c === 0) {
-      data[p] = 236;
-      data[p + 1] = 231;
-      data[p + 2] = 220;
-      data[p + 3] = 255;
-    } else {
-      const def = getColorDef(c);
-      const s = shade[i] ?? 0;
-      const crest = i >= width && cells[i - width] === 0 ? 12 : 0;
-      data[p] = clampByte(def.rgb[0] + s + crest);
-      data[p + 1] = clampByte(def.rgb[1] + s + crest);
-      data[p + 2] = clampByte(def.rgb[2] + s + crest);
-      data[p + 3] = 255;
-    }
-  }
+  writeMineralSandPixels(img.data, cells, grid.shade, width, height);
   ctx.putImageData(img, 0, 0);
 }
 
@@ -185,11 +207,17 @@ export function computeStageLayout(
   }
 
   const sandFrame: Rect = { x: padX, y: topPad, w: usableW, h: sandH };
-  let innerW = sandFrame.w - innerPad * 2;
+  const availInnerW = sandFrame.w - innerPad * 2;
+  const availInnerH = Math.max(60, sandFrame.h - innerPad * 2);
+  let innerW = availInnerW;
   let innerH = Math.round(innerW / sandAspect);
-  if (innerH > sandFrame.h - innerPad * 2) {
-    innerH = Math.max(60, sandFrame.h - innerPad * 2);
+  if (innerH > availInnerH) {
+    innerH = availInnerH;
     innerW = Math.round(innerH * sandAspect);
+  }
+  if (availInnerW >= SAND_WIDTH * 2 && availInnerH >= SAND_HEIGHT * 2) {
+    innerW = SAND_WIDTH * 2;
+    innerH = SAND_HEIGHT * 2;
   }
   const sandInner: Rect = {
     x: Math.round(sandFrame.x + (sandFrame.w - innerW) * 0.5),
@@ -368,7 +396,7 @@ export class GameRenderer {
     engine: GameEngine,
     nowMs: number
   ): void {
-    const canAddSlot = engine.boosters.extraSlot > 0 && engine.maxRoadSlots < 6;
+    const canAddSlot = engine.canAddExtraSlot();
     const layout = computeStageLayout(
       cssW,
       cssH,
@@ -383,7 +411,7 @@ export class GameRenderer {
     ctx.clearRect(0, 0, cssW, cssH);
 
     this.drawSandBasin(ctx, layout, engine);
-    this.drawRoadZone(ctx, layout, engine);
+    this.drawRoadZone(ctx, layout, engine, nowMs);
     this.drawParkingLot(ctx, layout, engine, nowMs);
     this.drawExhaustPuffs(ctx, layout, engine);
     this.drawExitingVehicles(ctx, layout, engine);
@@ -425,28 +453,14 @@ export class GameRenderer {
       this.sandImgData = this.sandCtx.createImageData(sw, sh);
     }
 
-    const data = this.sandImgData.data;
-    const cells = engine.sand.cells;
-    const shade = engine.sand.shade;
-
-    for (let i = 0; i < cells.length; i++) {
-      const p = i * 4;
-      const c = cells[i]!;
-      if (c === 0) {
-        data[p] = 236;
-        data[p + 1] = 231;
-        data[p + 2] = 220;
-        data[p + 3] = 255;
-      } else {
-        const def = getColorDef(c);
-        const s = shade[i] ?? 0;
-        const crest = i >= sw && cells[i - sw] === 0 ? 12 : 0;
-        data[p] = clampByte(def.rgb[0] + s + crest);
-        data[p + 1] = clampByte(def.rgb[1] + s + crest);
-        data[p + 2] = clampByte(def.rgb[2] + s + crest);
-        data[p + 3] = 255;
-      }
-    }
+    writeMineralSandPixels(
+      this.sandImgData.data,
+      engine.sand.cells,
+      engine.sand.shade,
+      sw,
+      sh,
+      engine.sand.recentMoved
+    );
 
     this.sandCtx.putImageData(this.sandImgData, 0, 0);
 
@@ -469,7 +483,8 @@ export class GameRenderer {
   private drawRoadZone(
     ctx: CanvasRenderingContext2D,
     layout: StageLayout,
-    engine: GameEngine
+    engine: GameEngine,
+    nowMs: number
   ): void {
     const { roadZone, roadCurbH } = layout;
 
@@ -509,7 +524,7 @@ export class GameRenderer {
     ctx.clip();
 
     for (const rv of engine.roadVehicles) {
-      this.drawRoadVehicle(ctx, layout, rv);
+      this.drawRoadVehicle(ctx, layout, rv, engine, nowMs);
     }
 
     ctx.restore();
@@ -524,11 +539,17 @@ export class GameRenderer {
   private drawRoadVehicle(
     ctx: CanvasRenderingContext2D,
     layout: StageLayout,
-    rv: RoadVehicle
+    rv: RoadVehicle,
+    engine: GameEngine,
+    nowMs: number
   ): void {
     const { cellSize, gutter } = layout;
     const cx = this.getRoadVehicleCenterX(layout, rv.roadX);
-    const cy = this.getRoadVehicleCenterY(layout, rv);
+    let cy = this.getRoadVehicleCenterY(layout, rv);
+    if (!rv.completed && rv.pourStrength > 0.25 && !engine.reducedMotion) {
+      cy += Math.sin(nowMs * 0.085 + hashBusId(rv.bus.id)) * 0.45 * rv.pourStrength;
+    }
+
     const fillRatio = Math.max(
       0,
       Math.min(1, rv.displayFilled / Math.max(1, rv.bus.capacity))
@@ -539,6 +560,27 @@ export class GameRenderer {
     const localW = Math.max(12, cellSize - gutter);
     const localH = rv.bus.length * cellSize - gutter;
     const mergeYaw = rv.completed ? Math.sin(rv.laneProgress * Math.PI) * 0.15 : 0;
+
+    // Subtle passing-lane air-draft speed wisps trailing behind accelerating completed vehicles
+    if (rv.completed && !engine.reducedMotion && rv.laneProgress > 0.1) {
+      const rearX = cx - localH * 0.52;
+      const alpha = Math.min(0.36, rv.laneProgress * 0.36);
+      ctx.save();
+      ctx.strokeStyle = `rgba(252, 251, 248, ${alpha.toFixed(3)})`;
+      ctx.lineWidth = 1.2;
+      ctx.lineCap = 'round';
+      for (const [dy, len, gap] of [
+        [-localW * 0.26, 12, 3],
+        [0, 16, 5],
+        [localW * 0.26, 10, 4],
+      ] as const) {
+        ctx.beginPath();
+        ctx.moveTo(rearX - gap, cy + dy);
+        ctx.lineTo(rearX - gap - len, cy + dy);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
 
     this.drawVehicleCentered(
       ctx,
@@ -623,6 +665,25 @@ export class GameRenderer {
         ctx.textBaseline = 'middle';
         ctx.fillText(`${pct}%`, 0, 0.5);
       }
+      ctx.restore();
+    }
+
+    // Crisp emerald completion ring flash when vehicles reach 100%
+    for (const cf of engine.completionFlashes) {
+      const p = Math.min(1, cf.elapsed / cf.duration);
+      const fx = this.getRoadVehicleCenterX(layout, cf.roadX);
+      const smoothLane = cf.laneProgress * cf.laneProgress * (3 - 2 * cf.laneProgress);
+      const fy = layout.upperLaneY + (layout.lowerLaneY - layout.upperLaneY) * smoothLane;
+      const radius = 8 + p * 16;
+      const alpha = Math.max(0, 1 - p);
+
+      ctx.save();
+      ctx.strokeStyle = '#2F9E66';
+      ctx.globalAlpha = alpha * 0.85;
+      ctx.lineWidth = Math.max(0.6, 1.8 - p * 1.2);
+      ctx.beginPath();
+      ctx.arc(fx, fy, radius, 0, Math.PI * 2);
+      ctx.stroke();
       ctx.restore();
     }
 
@@ -714,6 +775,20 @@ export class GameRenderer {
       ctx.stroke();
     }
 
+    // Brief warm highlight pulse on bays vacated by launching vehicles
+    for (const vb of engine.vacatedBays) {
+      const p = Math.min(1, vb.elapsed / vb.duration);
+      const vertical = vb.dir === 'N' || vb.dir === 'S';
+      const bx = lotGridOrigin.x + vb.x * cellSize + 2;
+      const by = lotGridOrigin.y + vb.y * cellSize + 2;
+      const bw = (vertical ? 1 : vb.length) * cellSize - 4;
+      const bh = (vertical ? vb.length : 1) * cellSize - 4;
+      const alpha = (1 - p) * 0.28;
+      roundRectPath(ctx, bx, by, bw, bh, 6);
+      ctx.fillStyle = `rgba(252, 251, 248, ${alpha.toFixed(3)})`;
+      ctx.fill();
+    }
+
     if (engine.liftMode) {
       ctx.fillStyle = '#C85A32';
       ctx.font = '600 11px "Plus Jakarta Sans", sans-serif';
@@ -771,6 +846,16 @@ export class GameRenderer {
         tarpAlpha = Math.max(0, 1 - p / 0.58);
       }
 
+      // Crisp path-cleared unblock settle pulse on newly freed vehicles
+      const unblock = engine.unblockPulses.find((u) => u.busId === bus.id);
+      let unblockRimAlpha = 0;
+      if (unblock) {
+        const p = Math.min(1, unblock.elapsed / unblock.duration);
+        const wave = Math.sin(p * Math.PI);
+        scale *= 1 + wave * 0.045;
+        unblockRimAlpha = wave * 0.72;
+      }
+
       // Smooth diagonal wave lift & color swap on Shuffle
       let renderBus = bus;
       let liftOffset = 0;
@@ -813,7 +898,8 @@ export class GameRenderer {
         liftOffset <= 0.2,
         undefined,
         0,
-        tarpAlpha
+        tarpAlpha,
+        unblockRimAlpha
       );
     }
   }
@@ -837,7 +923,8 @@ export class GameRenderer {
     drawShadow = true,
     fillRatio?: number,
     vacuumPulse = 0,
-    tarpAlpha = 0
+    tarpAlpha = 0,
+    unblockRimAlpha = 0
   ): void {
     const isCar = bus.kind === 'car';
     const isPickup = bus.kind === 'pickup';
@@ -1127,6 +1214,11 @@ export class GameRenderer {
       ctx.strokeStyle = `rgba(200, 90, 50, ${(0.55 + liftHighlight * 0.4).toFixed(3)})`;
       ctx.lineWidth = 1.6;
       ctx.stroke();
+    } else if (!onRoad && unblockRimAlpha > 0.02) {
+      roundRectPath(ctx, x - 1, y - 1, vw + 2, vh + 2, radius + 1);
+      ctx.strokeStyle = `rgba(252, 251, 248, ${unblockRimAlpha.toFixed(3)})`;
+      ctx.lineWidth = 1.4;
+      ctx.stroke();
     }
 
     ctx.restore();
@@ -1386,8 +1478,15 @@ export class GameRenderer {
       ctx.clip();
 
       const pose = sampleExitPose(bus, t, cols, rows, pads);
-      const cx = lotGridOrigin.x + pose.gx * cellSize;
-      const cy = lotGridOrigin.y + pose.gy * cellSize;
+      let cx = lotGridOrigin.x + pose.gx * cellSize;
+      let cy = lotGridOrigin.y + pose.gy * cellSize;
+
+      // Rigid tap-launch micro-kick backward before snapping forward along the exit curve
+      if (t < 0.09 && !engine.reducedMotion) {
+        const kick = Math.sin((t / 0.09) * Math.PI) * 2.2;
+        cx += -Math.sin(pose.angle) * kick;
+        cy += Math.cos(pose.angle) * kick;
+      }
 
       this.drawVehicleCentered(
         ctx,

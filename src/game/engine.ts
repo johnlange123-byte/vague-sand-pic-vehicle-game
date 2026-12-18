@@ -13,6 +13,7 @@ import type {
   BoosterCounts,
   Bus,
   CelebrationParticle,
+  CompletionFlash,
   ExhaustPuff,
   ExitingVehicle,
   GameSnapshot,
@@ -20,11 +21,23 @@ import type {
   GrainParticle,
   HopperSplash,
   LevelDef,
+  LevelScoreResult,
   RevealPop,
   RoadVehicle,
   ShuffleTween,
+  UnblockPulse,
+  VacatedBay,
   VehicleKind,
 } from './types';
+
+export function computeLevelScore(extraSlotsUsed: number): LevelScoreResult {
+  const used = Math.max(0, Math.floor(extraSlotsUsed));
+  return {
+    score: Math.max(25, 100 - used * 25),
+    perfect: used === 0,
+    extraSlotsUsed: used,
+  };
+}
 
 export function getHopperBackFraction(kind: VehicleKind): number {
   if (kind === 'pickup') return 0.24;
@@ -45,8 +58,8 @@ export type DispatchResult =
   | { ok: false; reason: 'not_playing' | 'not_found' | 'road_full' | 'blocked' };
 
 const ROAD_BASE_SPEED = 0.42; // road widths per second
-const ROAD_EXIT_SPEED = 1.02;
-const EXIT_CRUISE_CELLS_PER_SEC = 15.5;
+const ROAD_EXIT_SPEED = 1.24;
+const EXIT_CRUISE_CELLS_PER_SEC = 18.0;
 
 export class GameEngine {
   level!: LevelDef;
@@ -62,10 +75,15 @@ export class GameEngine {
   blockerNudges: BlockerNudge[] = [];
   revealPops: RevealPop[] = [];
   shuffleTweens: ShuffleTween[] = [];
+  unblockPulses: UnblockPulse[] = [];
+  vacatedBays: VacatedBay[] = [];
+  completionFlashes: CompletionFlash[] = [];
   undoStack: GameSnapshot[] = [];
 
-  boosters: BoosterCounts = { lift: 2, extraSlot: 1, shuffle: 2 };
+  boosters: BoosterCounts = { lift: 2, extraSlot: 2, shuffle: 2 };
+  baseRoadSlots = 5;
   maxRoadSlots = 5;
+  extraSlotsUsed = 0;
   liftMode = false;
   reducedMotion = false;
   status: GameStatus = 'playing';
@@ -151,15 +169,32 @@ export class GameEngine {
     this.blockerNudges = [];
     this.revealPops = [];
     this.shuffleTweens = [];
+    this.unblockPulses = [];
+    this.vacatedBays = [];
+    this.completionFlashes = [];
     this.undoStack = [];
 
-    this.boosters = { lift: 2, extraSlot: 1, shuffle: 2 };
-    this.maxRoadSlots = this.level.config.maxDockSlots;
+    this.boosters = { lift: 2, extraSlot: 2, shuffle: 2 };
+    this.baseRoadSlots = this.level.config.maxDockSlots;
+    this.maxRoadSlots = this.baseRoadSlots;
+    this.extraSlotsUsed = 0;
     this.liftMode = false;
     this.status = 'playing';
     this.moves = 0;
     this.elapsedSeconds = 0;
     this.idleSettleTimer = 0;
+  }
+
+  canAddExtraSlot(): boolean {
+    return (
+      this.boosters.extraSlot > 0 &&
+      this.maxRoadSlots < this.baseRoadSlots + 2 &&
+      this.status !== 'won'
+    );
+  }
+
+  getLevelScore(): LevelScoreResult {
+    return computeLevelScore(this.extraSlotsUsed);
   }
 
   restartLevel(): void {
@@ -229,6 +264,7 @@ export class GameEngine {
       roadVehicles: this.roadVehicles.map((v) => ({ ...v, bus: { ...v.bus } })),
       boosters: { ...this.boosters },
       maxRoadSlots: this.maxRoadSlots,
+      extraSlotsUsed: this.extraSlotsUsed,
       moves: this.moves,
       elapsedSeconds: this.elapsedSeconds,
       liftMode: false,
@@ -308,27 +344,56 @@ export class GameEngine {
       this.haptics.tapDispatch();
     }
 
+    const { cols, rows } = this.level.config;
+    const wasBlocked = new Set<string>();
+    for (const b of this.parkedBuses) {
+      if (b.id !== bus.id && !checkBusPath(b, this.parkedBuses, cols, rows).unblocked) {
+        wasBlocked.add(b.id);
+      }
+    }
+
     const dispatchedBus: Bus = { ...bus, hidden: false };
     this.parkedBuses.splice(idx, 1);
+
+    this.vacatedBays.push({
+      x: bus.x,
+      y: bus.y,
+      length: bus.length,
+      dir: bus.dir,
+      color: bus.color,
+      elapsed: 0,
+      duration: 0.22,
+    });
+
+    for (const b of this.parkedBuses) {
+      if (wasBlocked.has(b.id) && !b.hidden && checkBusPath(b, this.parkedBuses, cols, rows).unblocked) {
+        this.unblockPulses = this.unblockPulses.filter((p) => p.busId !== b.id);
+        this.unblockPulses.push({ busId: b.id, elapsed: 0, duration: 0.28 });
+      }
+    }
+
     this.revealNewlyUnblockedBuses(true);
     this.moves++;
     this.idleSettleTimer = 0;
 
-    const { cols, rows } = this.level.config;
     const metrics = computeExitPathMetrics(dispatchedBus, cols, rows, this.exitPads);
     const driveDuration = Math.max(
-      0.26,
-      Math.min(0.75, metrics.totalDistCells / EXIT_CRUISE_CELLS_PER_SEC)
+      0.20,
+      Math.min(0.62, metrics.totalDistCells / EXIT_CRUISE_CELLS_PER_SEC)
     );
 
-    this.exitingVehicles.push({
+    const ex: ExitingVehicle = {
       bus: dispatchedBus,
       mode: usedLift ? 'lift' : 'drive',
       progress: 0,
       duration: usedLift ? 0.36 : driveDuration,
       distanceCells: metrics.totalDistCells,
-      lastPuffProgress: -0.2,
-    });
+      lastPuffProgress: 0,
+    };
+    this.exitingVehicles.push(ex);
+    if (ex.mode === 'drive') {
+      this.spawnLotExhaustPuff(ex);
+    }
 
     return { ok: true };
   }
@@ -343,6 +408,7 @@ export class GameEngine {
     this.roadVehicles = snap.roadVehicles.map((v) => ({ ...v, bus: { ...v.bus } }));
     this.boosters = { ...snap.boosters };
     this.maxRoadSlots = snap.maxRoadSlots;
+    this.extraSlotsUsed = snap.extraSlotsUsed;
     this.moves = snap.moves;
     this.elapsedSeconds = snap.elapsedSeconds;
     this.liftMode = false;
@@ -354,6 +420,9 @@ export class GameEngine {
     this.blockerNudges = [];
     this.revealPops = [];
     this.shuffleTweens = [];
+    this.unblockPulses = [];
+    this.vacatedBays = [];
+    this.completionFlashes = [];
     this.status = 'playing';
     this.idleSettleTimer = 0;
     this.haptics.tapDispatch();
@@ -370,13 +439,12 @@ export class GameEngine {
   }
 
   useExtraSlot(): boolean {
-    if (this.boosters.extraSlot <= 0) return false;
-    if (this.maxRoadSlots >= 6) return false;
-    if (this.status === 'won') return false;
+    if (!this.canAddExtraSlot()) return false;
 
     this.pushUndoSnapshot();
     this.boosters.extraSlot--;
     this.maxRoadSlots++;
+    this.extraSlotsUsed++;
     this.status = 'playing';
     this.idleSettleTimer = 0;
     this.haptics.boosterUse();
@@ -512,6 +580,13 @@ export class GameEngine {
     v.pourStrength = 0;
     v.completePopTimer = 0.30;
     v.turboPuffTimer = 0;
+    this.completionFlashes.push({
+      roadX: v.roadX,
+      laneProgress: v.laneProgress,
+      color: v.bus.color,
+      elapsed: 0,
+      duration: 0.28,
+    });
     this.spawnVehiclePopBurst(v.roadX, v.bus.color);
     this.haptics.busFull();
   }
@@ -548,6 +623,21 @@ export class GameEngine {
       st.elapsed += dt;
       if (st.elapsed >= st.delay + st.duration) this.shuffleTweens.splice(i, 1);
     }
+    for (let i = this.unblockPulses.length - 1; i >= 0; i--) {
+      const up = this.unblockPulses[i]!;
+      up.elapsed += dt;
+      if (up.elapsed >= up.duration) this.unblockPulses.splice(i, 1);
+    }
+    for (let i = this.vacatedBays.length - 1; i >= 0; i--) {
+      const vb = this.vacatedBays[i]!;
+      vb.elapsed += dt;
+      if (vb.elapsed >= vb.duration) this.vacatedBays.splice(i, 1);
+    }
+    for (let i = this.completionFlashes.length - 1; i >= 0; i--) {
+      const cf = this.completionFlashes[i]!;
+      cf.elapsed += dt;
+      if (cf.elapsed >= cf.duration) this.completionFlashes.splice(i, 1);
+    }
 
     // Advance celebration confetti particles
     for (let i = this.celebrationParticles.length - 1; i >= 0; i--) {
@@ -562,8 +652,8 @@ export class GameEngine {
       }
     }
 
-    // Step falling sand physics (3 passes/frame for responsive fine-grain cascades)
-    this.sand.stepPhysics(3);
+    // Step falling sand physics (4 passes/frame for silky cascades)
+    this.sand.stepPhysics(4);
 
     // Advance exhaust puffs
     for (let i = this.exhaustPuffs.length - 1; i >= 0; i--) {
@@ -651,8 +741,8 @@ export class GameEngine {
     for (let i = this.roadVehicles.length - 1; i >= 0; i--) {
       const v = this.roadVehicles[i]!;
       if (!v.completed) continue;
-      v.speed += (ROAD_EXIT_SPEED - v.speed) * Math.min(1, dt * 7);
-      v.laneProgress = Math.min(1, v.laneProgress + dt / 0.28);
+      v.speed += (ROAD_EXIT_SPEED - v.speed) * Math.min(1, dt * 11);
+      v.laneProgress = Math.min(1, v.laneProgress + dt / 0.24);
       v.displayFilled += (v.bus.capacity - v.displayFilled) * Math.min(1, dt * 22);
       v.roadX += v.speed * dt;
       v.completePopTimer = Math.max(0, v.completePopTimer - dt);
