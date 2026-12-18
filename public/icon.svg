@@ -1,11 +1,33 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" fill="none">
-  <rect width="128" height="128" rx="28" fill="#F6F3EC" />
-  <rect x="20" y="18" width="88" height="40" rx="10" fill="#E5DFD3" />
-  <path d="M24 54 L46 30 L68 42 L90 26 L104 54 Z" fill="#E8AD25" />
-  <path d="M24 54 L54 44 L84 54 Z" fill="#C85A32" />
-  <rect x="26" y="72" width="76" height="34" rx="10" fill="#C85A32" />
-  <rect x="74" y="78" width="20" height="14" rx="4" fill="#FCFBF8" />
-  <rect x="34" y="78" width="32" height="14" rx="4" fill="#A44422" />
-  <circle cx="44" cy="108" r="8" fill="#1F1C18" />
-  <circle cx="84" cy="108" r="8" fill="#1F1C18" />
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 180 180" fill="none">
+  <rect width="180" height="180" rx="38" fill="#F6F3EC" />
+  <!-- Sunlit sand basin card -->
+  <rect x="22" y="20" width="136" height="66" rx="14" fill="#E5DFD3" />
+  <clipPath id="basin">
+    <rect x="28" y="26" width="124" height="54" rx="9" />
+  </clipPath>
+  <g clip-path="url(#basin)">
+    <rect x="28" y="26" width="124" height="54" fill="#2E74C0" />
+    <path d="M28 52 Q62 34 94 48 T152 40 L152 80 L28 80 Z" fill="#E8AD25" />
+    <path d="M28 66 Q66 52 104 62 T152 56 L152 80 L28 80 Z" fill="#E0524B" />
+    <path d="M28 74 Q74 66 116 74 T152 70 L152 80 L28 80 Z" fill="#EFE4CA" />
+  </g>
+  <!-- Road strip -->
+  <rect x="22" y="96" width="136" height="62" rx="14" fill="#7D7770" />
+  <line x1="34" y1="127" x2="146" y2="127" stroke="#F6F3EC" stroke-opacity="0.65" stroke-width="3" stroke-dasharray="10 9" />
+  <!-- Top-down wheel-free terracotta coach bus -->
+  <rect x="44" y="104" width="92" height="32" rx="8" fill="#C85A32" stroke="#A44422" stroke-width="2.5" />
+  <!-- Panoramic front windshield (right side) -->
+  <rect x="122" y="109" width="9" height="22" rx="3" fill="#FCFBF8" fill-opacity="0.92" />
+  <!-- Open sand hopper filled with marigold/coral sand -->
+  <rect x="54" y="109" width="60" height="22" rx="4" fill="#5D2614" fill-opacity="0.45" />
+  <rect x="56" y="111" width="42" height="18" rx="3" fill="#E8AD25" />
+  <rect x="96" y="111" width="3" height="18" rx="1" fill="#FCFBF8" fill-opacity="0.45" />
+  <!-- Rear window strip -->
+  <rect x="47" y="110" width="3.5" height="20" rx="1.5" fill="#FCFBF8" fill-opacity="0.55" />
+  <!-- Granular falling sand stream from basin into open hopper -->
+  <rect x="78" y="82" width="14" height="30" rx="4" fill="#E8AD25" fill-opacity="0.88" />
+  <rect x="81" y="86" width="3" height="3" fill="#F3C555" />
+  <rect x="86" y="93" width="3" height="3" fill="#B98412" />
+  <rect x="80" y="101" width="3" height="3" fill="#F3C555" />
+  <rect x="87" y="105" width="3" height="3" fill="#F3C555" />
 </svg>

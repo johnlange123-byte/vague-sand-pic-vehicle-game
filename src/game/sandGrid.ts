@@ -125,6 +125,26 @@ export class SandGrid {
           } else if (canRight) {
             this.swap(idx, belowOffset + x + 1);
             moved++;
+          } else if (substeps >= 2) {
+            // Gentle shallow-slope relaxation (~32 deg natural dune repose) without breaking 0% stability
+            const rollLeft =
+              x >= 2 &&
+              this.cells[rowOffset + x - 1] === 0 &&
+              this.cells[belowOffset + x - 2] === 0;
+            const rollRight =
+              x <= w - 3 &&
+              this.cells[rowOffset + x + 1] === 0 &&
+              this.cells[belowOffset + x + 2] === 0;
+            if ((rollLeft || rollRight) && this.nextRand() < 0.42) {
+              if (rollLeft && rollRight) {
+                this.swap(idx, rowOffset + x + (this.nextRand() < 0.5 ? -1 : 1));
+              } else if (rollLeft) {
+                this.swap(idx, rowOffset + x - 1);
+              } else {
+                this.swap(idx, rowOffset + x + 1);
+              }
+              moved++;
+            }
           }
         }
       }
@@ -290,7 +310,8 @@ export class SandGrid {
       for (let x = minX; x <= maxX; x++) {
         const idx = row + x;
         if (this.cells[idx] === color) {
-          const score = (h - 1 - y) * 3.5 + Math.abs(x - centerX) * 0.35;
+          // Balanced funnel score carves a natural hourglass dimple directly over the open hopper
+          const score = (h - 1 - y) * 1.45 + Math.abs(x - centerX) * 0.95;
           candidates.push({ idx, x, y, score });
         }
       }

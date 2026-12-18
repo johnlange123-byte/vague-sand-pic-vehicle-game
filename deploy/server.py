@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Minimal zero-dependency static PWA server for Sandy Bus."""
+"""Minimal zero-dependency static PWA server for Vague Sand Pic Vehicle Game."""
 
 from __future__ import annotations
 
@@ -17,7 +17,7 @@ mimetypes.add_type("application/manifest+json", ".webmanifest")
 mimetypes.add_type("image/svg+xml", ".svg")
 
 
-class SandyBusHandler(SimpleHTTPRequestHandler):
+class StaticPwaHandler(SimpleHTTPRequestHandler):
     def __init__(self, *args, **kwargs) -> None:
         super().__init__(*args, directory=str(DIST_DIR), **kwargs)
 
@@ -33,7 +33,7 @@ class SandyBusHandler(SimpleHTTPRequestHandler):
     def do_GET(self) -> None:
         clean_path = self.path.split("?", 1)[0]
         if clean_path == "/health":
-            payload = json.dumps({"ok": True, "service": "sandy-bus"}).encode("utf-8")
+            payload = json.dumps({"ok": True, "service": "vspvg"}).encode("utf-8")
             self.send_response(200)
             self.send_header("Content-Type", "application/json; charset=utf-8")
             self.send_header("Content-Length", str(len(payload)))
@@ -48,8 +48,8 @@ class SandyBusHandler(SimpleHTTPRequestHandler):
 
 
 def main() -> None:
-    server = ThreadingHTTPServer((HOST, PORT), SandyBusHandler)
-    print(f"Sandy Bus serving {DIST_DIR} on http://{HOST}:{PORT}", flush=True)
+    server = ThreadingHTTPServer((HOST, PORT), StaticPwaHandler)
+    print(f"Serving {DIST_DIR} on http://{HOST}:{PORT}", flush=True)
     server.serve_forever()
 
 

@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { parseSaveData } from '../../ui/storage';
 import { GameEngine } from '../engine';
 import {
   computeExitPathMetrics,
@@ -442,6 +443,8 @@ describe('GameEngine animations, mystery vehicles, and full sweep win', () => {
         completed: false,
         laneProgress: 0,
         vacuumTimer: 0,
+        pourStrength: 0,
+        pourOffsetX: 0,
         completePopTimer: 0,
         turboPuffTimer: 0,
       });
@@ -490,5 +493,74 @@ describe('GameEngine animations, mystery vehicles, and full sweep win', () => {
     expect(engine.undo()).toBe(true);
     expect(engine.parkedBuses.map((b) => b.color)).toEqual(beforeColors);
     expect(engine.shuffleTweens).toHaveLength(0);
+  });
+
+  it('activates vertical funnel pourStrength & hopperSplashes over matching sand and relaxes slopes cleanly to rest', () => {
+    // Verify shallow-slope relaxation conserves grains and settles to exact 0 moved without oscillation
+    const pile = new Uint8Array(SAND_WIDTH * SAND_HEIGHT);
+    for (let y = SAND_HEIGHT - 30; y < SAND_HEIGHT; y++) {
+      for (let x = 70; x < 90; x++) pile[y * SAND_WIDTH + x] = 1;
+    }
+    const grid = new SandGrid(SAND_WIDTH, SAND_HEIGHT, pile, 99);
+    const total = grid.totalGrains();
+    let settled = false;
+    for (let i = 0; i < 200; i++) {
+      if (grid.stepPhysics(3) === 0) {
+        settled = true;
+        break;
+      }
+    }
+    expect(settled).toBe(true);
+    expect(grid.totalGrains()).toBe(total);
+
+    // Verify full-frame Level 1 still has 0 movement even with substeps=3 shallow-slope rule
+    const lv1 = getLevel(1);
+    const fullGrid = new SandGrid(lv1.width, lv1.height, lv1.sandCells, 1);
+    expect(fullGrid.stepPhysics(3)).toBe(0);
+
+    // Verify pouring activates pourStrength, particles, and landing hopperSplashes on matching vehicle
+    const engine = new GameEngine(lv1, new HapticsEngine(false));
+    const reachable = engine.sand.getReachableColors();
+    const matchBus = engine.parkedBuses.find(
+      (b) =>
+        reachable.has(b.color) &&
+        checkBusPath(b, engine.parkedBuses, lv1.config.cols, lv1.config.rows).unblocked
+    );
+    expect(matchBus).toBeDefined();
+    expect(engine.tapBus(matchBus!.id).ok).toBe(true);
+
+    let sawPour = false;
+    let sawSplash = false;
+    for (let f = 0; f < 160; f++) {
+      engine.update(0.03, f * 30);
+      if (engine.roadVehicles.some((v) => v.pourStrength > 0.2)) sawPour = true;
+      if (engine.hopperSplashes.length > 0) sawSplash = true;
+    }
+    expect(sawPour).toBe(true);
+    expect(sawSplash).toBe(true);
+  });
+
+  it('migrates legacy v1 save payloads cleanly with defaults for Scores & Settings', () => {
+    const legacyJson = JSON.stringify({
+      highestUnlocked: 8,
+      completedLevels: [1, 2, 3, 37],
+      hapticsEnabled: false,
+      bestMovesByLevel: { 1: 12, 2: 14 },
+    });
+    const migrated = parseSaveData(legacyJson);
+    expect(migrated.highestUnlocked).toBe(8);
+    expect(migrated.completedLevels).toEqual([1, 2, 3, 37]);
+    expect(migrated.hapticsEnabled).toBe(false);
+    expect(migrated.iosHapticsEnabled).toBe(true);
+    expect(migrated.reducedMotion).toBe(false);
+    expect(migrated.bestMovesByLevel).toEqual({ 1: 12, 2: 14 });
+    expect(migrated.bestTimeByLevel).toEqual({});
+    expect(migrated.totalLevelsCleared).toBe(4);
+    expect(migrated.highestEndlessCleared).toBe(37);
+
+    // Corrupted JSON falls back cleanly to defaults
+    const fallback = parseSaveData('{not-json');
+    expect(fallback.highestUnlocked).toBe(1);
+    expect(fallback.completedLevels).toEqual([]);
   });
 });

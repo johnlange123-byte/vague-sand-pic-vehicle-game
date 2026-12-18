@@ -3,7 +3,20 @@ const svgWrap = (body: string) =>
   `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${body}</svg>`;
 
 export const ICONS = {
+  menu: svgWrap(`<path d="M4 7h16"/><path d="M4 12h16"/><path d="M4 17h16"/>`),
   chevronDown: svgWrap(`<path d="m6 9 6 6 6-6"/>`),
+  grid: svgWrap(
+    `<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>`
+  ),
+  scores: svgWrap(
+    `<path d="M6 19v-6"/><path d="M12 19V5"/><path d="M18 19v-9"/><path d="M3 19h18"/>`
+  ),
+  settings: svgWrap(
+    `<path d="M4 7h10"/><circle cx="17" cy="7" r="2.5"/><path d="M20 17H10"/><circle cx="7" cy="17" r="2.5"/>`
+  ),
+  exit: svgWrap(
+    `<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="m16 17 5-5-5-5"/><path d="M21 12H9"/>`
+  ),
   photo: svgWrap(
     `<rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="9" cy="10" r="2"/><path d="m21 15-4.5-4.5L7 20"/>`
   ),

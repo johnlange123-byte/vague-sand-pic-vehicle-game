@@ -1,8 +1,8 @@
-const CACHE_NAME = 'sandy-bus-v2';
+const CACHE_NAME = 'vspvg-v1';
 
 function scopedUrls() {
   const base = self.registration.scope;
-  return ['./', './index.html', './manifest.webmanifest', './icon.svg'].map(
+  return ['./', './index.html', './manifest.webmanifest', './icon.svg', './apple-touch-icon.png'].map(
     (rel) => new URL(rel, base).href
   );
 }

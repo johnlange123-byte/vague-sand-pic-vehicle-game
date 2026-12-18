@@ -1,5 +1,5 @@
 [Unit]
-Description=Sandy Bus Static PWA Service
+Description=Vague Sand Pic Vehicle Game Static PWA Service
 After=network.target
 
 [Service]

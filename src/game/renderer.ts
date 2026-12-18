@@ -1,12 +1,61 @@
-import type { GameEngine } from './engine';
+import { type GameEngine, getHopperBackFraction } from './engine';
 import {
   type ExitPads,
   sampleExitPose,
 } from './exitKinematics';
 import { clampByte, getColorDef } from './palette';
 import { checkBusPath } from './parkingLot';
-import { SAND_HEIGHT, SAND_WIDTH } from './sandGrid';
+import { SAND_HEIGHT, SAND_WIDTH, SandGrid } from './sandGrid';
 import type { Bus, Dir, RoadVehicle } from './types';
+
+function hashBusId(id: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < id.length; i++) {
+    h = Math.imul(h ^ id.charCodeAt(i), 16777619);
+  }
+  return h >>> 0;
+}
+
+/**
+ * Renders a mineral-shaded 160x124 sand preview onto a canvas (used by Home Menu & Photo preview).
+ */
+export function renderSandPreview(
+  canvas: HTMLCanvasElement,
+  cells: Uint8Array,
+  width: number,
+  height: number,
+  seed = 1337
+): void {
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+
+  const grid = new SandGrid(width, height, cells, seed);
+  const img = ctx.createImageData(width, height);
+  const data = img.data;
+  const shade = grid.shade;
+
+  for (let i = 0; i < cells.length; i++) {
+    const p = i * 4;
+    const c = cells[i]!;
+    if (c === 0) {
+      data[p] = 236;
+      data[p + 1] = 231;
+      data[p + 2] = 220;
+      data[p + 3] = 255;
+    } else {
+      const def = getColorDef(c);
+      const s = shade[i] ?? 0;
+      const crest = i >= width && cells[i - width] === 0 ? 12 : 0;
+      data[p] = clampByte(def.rgb[0] + s + crest);
+      data[p + 1] = clampByte(def.rgb[1] + s + crest);
+      data[p + 2] = clampByte(def.rgb[2] + s + crest);
+      data[p + 3] = 255;
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+}
 
 export interface Rect {
   x: number;
@@ -338,7 +387,8 @@ export class GameRenderer {
     this.drawParkingLot(ctx, layout, engine, nowMs);
     this.drawExhaustPuffs(ctx, layout, engine);
     this.drawExitingVehicles(ctx, layout, engine);
-    this.drawParticles(ctx, layout, engine);
+    this.drawSandPourStreams(ctx, layout, engine, nowMs);
+    this.drawRoadBadges(ctx, layout, engine);
     this.drawCelebrationParticles(ctx, layout, engine);
     this.drawRoadPill(ctx, layout, engine);
 
@@ -465,6 +515,12 @@ export class GameRenderer {
     ctx.restore();
   }
 
+  private getRoadVehicleHopperCenterX(layout: StageLayout, rv: RoadVehicle): number {
+    const vehLen = rv.bus.length * layout.cellSize - layout.gutter;
+    const backShift = vehLen * 0.5 * getHopperBackFraction(rv.bus.kind);
+    return this.getRoadVehicleCenterX(layout, rv.roadX) - backShift;
+  }
+
   private drawRoadVehicle(
     ctx: CanvasRenderingContext2D,
     layout: StageLayout,
@@ -483,7 +539,6 @@ export class GameRenderer {
     const localW = Math.max(12, cellSize - gutter);
     const localH = rv.bus.length * cellSize - gutter;
     const mergeYaw = rv.completed ? Math.sin(rv.laneProgress * Math.PI) * 0.15 : 0;
-    const vacuumPulse = rv.vacuumTimer > 0 ? Math.min(1, rv.vacuumTimer / 0.14) : 0;
 
     this.drawVehicleCentered(
       ctx,
@@ -498,55 +553,79 @@ export class GameRenderer {
       1,
       true,
       fillRatio,
-      vacuumPulse,
+      rv.pourStrength,
       0
     );
+  }
 
-    // Proportionally scaled % or ✓ badge anchored over the cargo area behind the windshield
-    const vehLen = localH;
-    const vehThick = localW;
-    const pct = rv.completed ? 100 : Math.min(99, Math.round(fillRatio * 100));
-    const badgeH = Math.max(11, Math.min(15, Math.round(vehThick * 0.56)));
-    const badgeW = rv.completed
-      ? Math.max(16, Math.round(badgeH * 1.45))
-      : Math.max(22, Math.min(Math.round(vehLen * 0.64), Math.round(badgeH * 2.15)));
-    const badgeScale =
-      rv.completePopTimer > 0
-        ? 1 + Math.sin((rv.completePopTimer / 0.30) * Math.PI) * 0.22
-        : 1;
-    const badgeOffsetX = -vehLen * 0.08;
+  private drawRoadBadges(
+    ctx: CanvasRenderingContext2D,
+    layout: StageLayout,
+    engine: GameEngine
+  ): void {
+    const { cellSize, gutter, roadZone } = layout;
+    const localW = Math.max(12, cellSize - gutter);
 
     ctx.save();
-    ctx.translate(cx + badgeOffsetX, cy);
-    ctx.scale(badgeScale, badgeScale);
-    roundRectPath(ctx, -badgeW * 0.5, -badgeH * 0.5, badgeW, badgeH, badgeH * 0.5);
-    ctx.fillStyle = rv.completed ? '#2F9E66' : 'rgba(31, 28, 24, 0.86)';
-    ctx.fill();
-    ctx.strokeStyle = rv.completed
-      ? 'rgba(252, 251, 248, 0.45)'
-      : 'rgba(252, 251, 248, 0.28)';
-    ctx.lineWidth = 0.85;
-    ctx.stroke();
+    ctx.beginPath();
+    ctx.rect(roadZone.x, roadZone.y - 2, roadZone.w, roadZone.h + 4);
+    ctx.clip();
 
-    if (rv.completed) {
-      const s = badgeH / 14;
-      ctx.strokeStyle = '#FCFBF8';
-      ctx.lineWidth = Math.max(1.6, 2 * s);
-      ctx.lineCap = 'round';
-      ctx.lineJoin = 'round';
-      ctx.beginPath();
-      ctx.moveTo(-4.0 * s, 0.2 * s);
-      ctx.lineTo(-0.9 * s, 3.1 * s);
-      ctx.lineTo(4.4 * s, -2.7 * s);
+    for (const rv of engine.roadVehicles) {
+      const cx = this.getRoadVehicleCenterX(layout, rv.roadX);
+      const cy = this.getRoadVehicleCenterY(layout, rv);
+      const fillRatio = Math.max(
+        0,
+        Math.min(1, rv.displayFilled / Math.max(1, rv.bus.capacity))
+      );
+
+      const vehLen = rv.bus.length * cellSize - gutter;
+      const vehThick = localW;
+      const pct = rv.completed ? 100 : Math.min(99, Math.round(fillRatio * 100));
+      const badgeH = Math.max(10.5, Math.min(13.5, Math.round(vehThick * 0.50)));
+      const badgeW = rv.completed
+        ? Math.max(15, Math.round(badgeH * 1.45))
+        : Math.max(21, Math.min(Math.round(vehLen * 0.60), Math.round(badgeH * 2.10)));
+      const badgeScale =
+        rv.completePopTimer > 0
+          ? 1 + Math.sin((rv.completePopTimer / 0.30) * Math.PI) * 0.22
+          : 1;
+      const badgeOffsetX = -vehLen * 0.5 * getHopperBackFraction(rv.bus.kind);
+
+      ctx.save();
+      ctx.translate(cx + badgeOffsetX, cy);
+      ctx.scale(badgeScale, badgeScale);
+      roundRectPath(ctx, -badgeW * 0.5, -badgeH * 0.5, badgeW, badgeH, badgeH * 0.5);
+      ctx.fillStyle = rv.completed ? '#2F9E66' : 'rgba(31, 28, 24, 0.80)';
+      ctx.fill();
+      ctx.strokeStyle = rv.completed
+        ? 'rgba(252, 251, 248, 0.45)'
+        : 'rgba(252, 251, 248, 0.26)';
+      ctx.lineWidth = 0.85;
       ctx.stroke();
-    } else {
-      const fontPx = Math.max(8, Math.min(10.5, Number((badgeH * 0.68).toFixed(1))));
-      ctx.fillStyle = '#FCFBF8';
-      ctx.font = `600 ${fontPx}px "JetBrains Mono", monospace`;
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(`${pct}%`, 0, 0.5);
+
+      if (rv.completed) {
+        const s = badgeH / 14;
+        ctx.strokeStyle = '#FCFBF8';
+        ctx.lineWidth = Math.max(1.6, 2 * s);
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        ctx.beginPath();
+        ctx.moveTo(-4.0 * s, 0.2 * s);
+        ctx.lineTo(-0.9 * s, 3.1 * s);
+        ctx.lineTo(4.4 * s, -2.7 * s);
+        ctx.stroke();
+      } else {
+        const fontPx = Math.max(7.8, Math.min(9.8, Number((badgeH * 0.68).toFixed(1))));
+        ctx.fillStyle = '#FCFBF8';
+        ctx.font = `600 ${fontPx}px "JetBrains Mono", monospace`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(`${pct}%`, 0, 0.5);
+      }
+      ctx.restore();
     }
+
     ctx.restore();
   }
 
@@ -838,7 +917,9 @@ export class GameRenderer {
             isCream,
             fillRatio,
             vacuumPulse,
-            false
+            false,
+            false,
+            bus.id
           );
         } else {
           // Cabin roof deck + distinct rear back-glass
@@ -906,7 +987,9 @@ export class GameRenderer {
           isCream,
           onRoad ? fillRatio : 0,
           onRoad ? vacuumPulse : 0,
-          true
+          true,
+          false,
+          bus.id
         );
       } else if (isBus) {
         const wsPad = Math.max(2.6, Math.round(vw * 0.14));
@@ -938,7 +1021,8 @@ export class GameRenderer {
             fillRatio,
             vacuumPulse,
             false,
-            true
+            true,
+            bus.id
           );
         } else {
           // Elevated coach roof deck with twin roof hatch / AC units
@@ -1057,12 +1141,13 @@ export class GameRenderer {
     def: ReturnType<typeof getColorDef>,
     isCream: boolean,
     fillRatio: number,
-    vacuumPulse: number,
+    pourStrength: number,
     ribbedBed: boolean,
-    coachCrossRibs = false
+    coachCrossRibs = false,
+    busId = ''
   ): void {
     roundRectPath(ctx, bx, by, bw, bh, 2.5);
-    ctx.fillStyle = 'rgba(31, 28, 24, 0.28)';
+    ctx.fillStyle = 'rgba(31, 28, 24, 0.30)';
     ctx.fill();
 
     ctx.save();
@@ -1094,26 +1179,93 @@ export class GameRenderer {
 
     if (fillRatio > 0.002) {
       const clamped = Math.max(0, Math.min(1, fillRatio));
-      const fillH = Math.max(2, bh * clamped);
+      const fillH = Math.max(2.5, bh * clamped);
       const fillTop = by + bh - fillH;
-      const hopperFill = isCream ? def.hex : def.lightHex;
+      const moundBulge =
+        Math.sin(clamped * Math.PI) * Math.min(4.5, bh * 0.16) + pourStrength * 2.0;
 
-      ctx.fillStyle = hopperFill;
-      ctx.fillRect(bx, fillTop, bw, fillH);
+      // Organic convex sand mound instead of a flat progress bar
+      ctx.beginPath();
+      ctx.moveTo(bx, by + bh);
+      ctx.lineTo(bx, fillTop + moundBulge * 0.45);
+      ctx.quadraticCurveTo(
+        bx + bw * 0.5,
+        fillTop - moundBulge,
+        bx + bw,
+        fillTop + moundBulge * 0.45
+      );
+      ctx.lineTo(bx + bw, by + bh);
+      ctx.closePath();
 
-      // Sunlit mineral crest rim at the rising sand edge
-      ctx.fillStyle =
-        vacuumPulse > 0
-          ? `rgba(252, 251, 248, ${(0.32 + vacuumPulse * 0.28).toFixed(3)})`
-          : 'rgba(252, 251, 248, 0.26)';
-      ctx.fillRect(bx, fillTop, bw, Math.min(2, fillH));
+      ctx.save();
+      ctx.fillStyle = isCream ? def.hex : def.hex;
+      ctx.fill();
+      ctx.clip();
+
+      // Deterministic mineral sand flecks locked solidly inside the vehicle bed
+      const baseSeed = hashBusId(busId);
+      const step = 3.0;
+      const startRow = Math.max(0, Math.floor((fillTop - moundBulge - by) / step));
+      const rows = Math.ceil(bh / step);
+      const cols = Math.ceil(bw / step);
+
+      for (let r = startRow; r < rows; r++) {
+        for (let c = 0; c < cols; c++) {
+          const h = Math.imul(baseSeed ^ (r * 374761393 + c * 668265263), 1274126177) >>> 0;
+          const mod = h % 7;
+          if (mod === 0 || mod === 1) {
+            ctx.fillStyle = isCream
+              ? 'rgba(255, 252, 244, 0.42)'
+              : 'rgba(252, 251, 248, 0.28)';
+          } else if (mod === 2 || mod === 3) {
+            ctx.fillStyle = 'rgba(31, 28, 24, 0.16)';
+          } else {
+            continue;
+          }
+          const gx = bx + c * step + ((h >> 8) % 10) * 0.16;
+          const gy = by + r * step + ((h >> 12) % 10) * 0.16;
+          ctx.fillRect(gx, gy, 1.7, 1.7);
+        }
+      }
+
+      // Subtle deeper shadow near rear tailgate for tactile bed depth
+      ctx.fillStyle = 'rgba(31, 28, 24, 0.10)';
+      ctx.fillRect(bx, by + bh - 2.5, bw, 2.5);
+      ctx.restore();
+
+      // Sunlit mineral dune-crest highlight along the rising organic edge
+      ctx.strokeStyle =
+        pourStrength > 0.08
+          ? `rgba(252, 251, 248, ${(0.34 + pourStrength * 0.30).toFixed(3)})`
+          : 'rgba(252, 251, 248, 0.30)';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.moveTo(bx + 0.5, fillTop + moundBulge * 0.45);
+      ctx.quadraticCurveTo(
+        bx + bw * 0.5,
+        fillTop - moundBulge,
+        bx + bw - 0.5,
+        fillTop + moundBulge * 0.45
+      );
+      ctx.stroke();
+
+      // Small bright impact crest where pouring grains land inside the bed
+      if (pourStrength > 0.08) {
+        const impactY = Math.max(by + 3, Math.min(by + bh - 3, fillTop + 1));
+        ctx.fillStyle = def.lightHex;
+        ctx.globalAlpha = Math.min(0.85, pourStrength * 0.85);
+        ctx.beginPath();
+        ctx.arc(bx + bw * 0.5, impactY, Math.max(2.2, bw * 0.22), 0, Math.PI * 2);
+        ctx.fill();
+        ctx.globalAlpha = 1;
+      }
     }
 
     ctx.restore();
 
     roundRectPath(ctx, bx, by, bw, bh, 2.5);
-    ctx.strokeStyle = 'rgba(31, 28, 24, 0.22)';
-    ctx.lineWidth = 0.8;
+    ctx.strokeStyle = 'rgba(31, 28, 24, 0.24)';
+    ctx.lineWidth = 0.85;
     ctx.stroke();
   }
 
@@ -1257,58 +1409,131 @@ export class GameRenderer {
     }
   }
 
-  private drawParticles(
+  private drawSandPourStreams(
     ctx: CanvasRenderingContext2D,
     layout: StageLayout,
-    engine: GameEngine
+    engine: GameEngine,
+    nowMs: number
   ): void {
     const { sandInner, upperLaneY, cellSize, gutter } = layout;
+    const localW = Math.max(12, cellSize - gutter);
+    const lipY = sandInner.y + sandInner.h - 1;
 
+    // 1. Cohesive gravity-tapering vertical granular waterfall directly from basin lip into open hopper
+    for (const rv of engine.roadVehicles) {
+      if (rv.completed || rv.pourStrength <= 0.04) continue;
+      const def = getColorDef(rv.bus.color);
+      const s = rv.pourStrength;
+      const rawHopperX = this.getRoadVehicleHopperCenterX(layout, rv);
+      const pourX = Math.max(
+        sandInner.x + 6,
+        Math.min(sandInner.x + sandInner.w - 6, rawHopperX + rv.pourOffsetX * sandInner.w * 0.35)
+      );
+      const landX = rawHopperX;
+      const landY = this.getRoadVehicleCenterY(layout, rv);
+      const spanY = Math.max(8, landY - lipY);
+
+      const topW = Math.min(12.5, Math.max(5.5, localW * 0.40)) * (0.45 + 0.55 * s);
+      const botW = topW * 0.74; // Narrows naturally under gravity (never flares like a suction cone)
+
+      // Subtle dark drain-lip notch where sand spills out of the bottom bezel
+      ctx.fillStyle = `rgba(31, 28, 24, ${(0.24 * s).toFixed(3)})`;
+      roundRectPath(ctx, pourX - topW * 0.62, lipY - 1, topW * 1.24, 3, 1.5);
+      ctx.fill();
+
+      // Dense inner mineral sand ribbon connecting basin lip straight into open cargo bed
+      ctx.beginPath();
+      ctx.moveTo(pourX - topW * 0.5, lipY);
+      ctx.lineTo(pourX + topW * 0.5, lipY);
+      ctx.lineTo(landX + botW * 0.5, landY);
+      ctx.lineTo(landX - botW * 0.5, landY);
+      ctx.closePath();
+      ctx.fillStyle = def.hex;
+      ctx.globalAlpha = 0.62 * s;
+      ctx.fill();
+      ctx.globalAlpha = 1;
+
+      // Individual gravity-accelerated falling mineral grains along the waterfall
+      const seed = hashBusId(rv.bus.id);
+      const grainCount = engine.reducedMotion ? 16 : 36;
+      const flowSpeed = 0.0052; // cycles per ms (~190ms drop across bezel)
+      for (let i = 0; i < grainCount; i++) {
+        const h = Math.imul(seed ^ (i * 2654435761), 1597334677) >>> 0;
+        const phase = ((nowMs * flowSpeed + (h % 1000) / 1000) % 1 + 1) % 1;
+        // Real gravity acceleration curve (faster near bottom)
+        const gy = lipY + spanY * (0.28 * phase + 0.72 * phase * phase);
+        const halfWAtY = (topW * (1 - phase) + botW * phase) * 0.5;
+        const laneFrac = (((h >> 10) % 100) / 50 - 1) * 1.12;
+        const centerAtY = pourX + (landX - pourX) * phase;
+        const gx = centerAtY + laneFrac * halfWAtY;
+
+        const shadePick = (h >> 18) % 4;
+        ctx.fillStyle =
+          shadePick === 0 ? def.lightHex : shadePick === 1 ? def.darkHex : def.hex;
+        ctx.globalAlpha = Math.min(1, s * (0.72 + (1 - Math.abs(laneFrac) * 0.35) * 0.28));
+        const sz = 1.5 + ((h >> 22) % 3) * 0.45;
+        ctx.fillRect(gx - sz * 0.5, gy - sz * 0.5, sz, sz * (1.05 + phase * 0.45));
+      }
+      ctx.globalAlpha = 1;
+
+      // Tiny sunlit mineral landing crown where the stream hits the bed
+      ctx.fillStyle = def.lightHex;
+      ctx.globalAlpha = 0.78 * s;
+      ctx.beginPath();
+      ctx.ellipse(landX, landY, botW * 0.72, Math.max(2, botW * 0.36), 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.globalAlpha = 1;
+    }
+
+    // 2. Crisp popped sand grains falling vertically from the bottom lip into the open bed
     for (const pt of engine.particles) {
       const def = getColorDef(pt.color);
       const sx = sandInner.x + pt.sx * sandInner.w;
       const sy = sandInner.y + pt.sy * sandInner.h;
 
       const targetVeh = engine.roadVehicles.find((v) => v.id === pt.targetVehicleId);
-      const hopperBackShift = targetVeh
-        ? (targetVeh.bus.length * cellSize - gutter) * 0.10
-        : 4;
       const tx = targetVeh
-        ? this.getRoadVehicleCenterX(layout, targetVeh.roadX) - hopperBackShift
+        ? this.getRoadVehicleHopperCenterX(layout, targetVeh) + pt.arcOffset
         : this.getRoadVehicleCenterX(layout, pt.fallbackTx);
       const ty = targetVeh
         ? this.getRoadVehicleCenterY(layout, targetVeh)
         : upperLaneY;
 
-      // Ease-in gravity acceleration along a natural curved sand pour arc
+      // Keep flight tightly vertical (avoid long diagonal sideways streaks across the bezel)
       const rawT = Math.min(1, pt.t);
-      const t = rawT * (0.45 + 0.55 * rawT);
-      const inv = 1 - t;
-      const ctrlX = (sx + tx) * 0.5 + pt.arcOffset;
-      const ctrlY = sy + (ty - sy) * 0.35 - 4;
-      const px = inv * inv * sx + 2 * inv * t * ctrlX + t * t * tx;
-      const py = inv * inv * sy + 2 * inv * t * ctrlY + t * t * ty;
-
-      // Tangent angle for subtle elongated mineral grain stream
-      const dx = 2 * inv * (ctrlX - sx) + 2 * t * (tx - ctrlX);
-      const dy = 2 * inv * (ctrlY - sy) + 2 * t * (ty - ctrlY);
-      const ang = Math.atan2(dy, dx);
+      const t = rawT * (0.35 + 0.65 * rawT);
+      const clampedStartX = Math.max(tx - 16, Math.min(tx + 16, sx));
+      const px = clampedStartX + (tx - clampedStartX) * t + pt.arcOffset * Math.sin(rawT * Math.PI);
+      const py = sy + (ty - sy) * t;
 
       const r = clampByte(def.rgb[0] + pt.shadeDelta);
       const g = clampByte(def.rgb[1] + pt.shadeDelta);
       const b = clampByte(def.rgb[2] + pt.shadeDelta);
       const alpha = rawT > 0.85 ? (1 - rawT) / 0.15 : 1;
 
-      ctx.save();
-      ctx.translate(px, py);
-      ctx.rotate(ang);
       ctx.globalAlpha = Math.max(0, alpha);
       ctx.fillStyle = `rgb(${r}, ${g}, ${b})`;
-      const streakW = pt.size * (1.25 + rawT * 0.75);
-      const streakH = pt.size * 0.85;
-      ctx.fillRect(-streakW * 0.5, -streakH * 0.5, streakW, streakH);
-      ctx.restore();
+      ctx.fillRect(px - pt.size * 0.5, py - pt.size * 0.5, pt.size, pt.size * 1.25);
     }
+    ctx.globalAlpha = 1;
+
+    // 3. Tiny landing splash grains bouncing inside active hoppers
+    for (const sp of engine.hopperSplashes) {
+      const targetVeh = engine.roadVehicles.find((v) => v.id === sp.vehicleId);
+      if (!targetVeh) continue;
+      const def = getColorDef(sp.color);
+      const hx = this.getRoadVehicleHopperCenterX(layout, targetVeh) + sp.localX;
+      const hy = this.getRoadVehicleCenterY(layout, targetVeh) + sp.localY;
+      const alpha = Math.max(0, 1 - sp.age / sp.maxAge);
+
+      const r = clampByte(def.rgb[0] + sp.shadeDelta);
+      const g = clampByte(def.rgb[1] + sp.shadeDelta);
+      const b = clampByte(def.rgb[2] + sp.shadeDelta);
+      ctx.globalAlpha = alpha * 0.9;
+      ctx.fillStyle = `rgb(${r}, ${g}, ${b})`;
+      ctx.fillRect(hx - sp.size * 0.5, hy - sp.size * 0.5, sp.size, sp.size);
+    }
+    ctx.globalAlpha = 1;
   }
 
   private drawCelebrationParticles(

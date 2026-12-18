@@ -1,7 +1,8 @@
 {
   "sshHost": "your-server",
   "remoteUser": "your-user",
-  "remoteDir": "/home/your-user/sandy-bus",
+  "remoteDir": "/home/your-user/vspvg",
+  "serviceName": "vspvg.service",
   "port": 8097,
   "tailscaleHttpsPort": 8443,
   "tailscaleUrl": "https://your-host.your-tailnet.ts.net:8443/",

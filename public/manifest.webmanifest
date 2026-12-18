@@ -1,6 +1,6 @@
 {
-  "name": "Sandy Bus",
-  "short_name": "Sandy Bus",
+  "name": "Vague Sand Pic Vehicle Game",
+  "short_name": "Sand Pic Game",
   "description": "Paywall-free falling sand and parking jam puzzle game.",
   "start_url": "./",
   "scope": "./",
@@ -13,6 +13,12 @@
       "src": "./icon.svg",
       "sizes": "any",
       "type": "image/svg+xml",
+      "purpose": "any"
+    },
+    {
+      "src": "./apple-touch-icon.png",
+      "sizes": "180x180",
+      "type": "image/png",
       "purpose": "any"
     }
   ]

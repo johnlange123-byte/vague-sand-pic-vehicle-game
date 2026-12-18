@@ -2,6 +2,7 @@ param(
   [string]$SshHost = '',
   [string]$RemoteUser = '',
   [string]$RemoteDir = '',
+  [string]$ServiceName = '',
   [int]$Port = 0,
   [int]$TailscaleHttpsPort = 0,
   [string]$TailscaleUrl = '',
@@ -20,6 +21,7 @@ if (Test-Path $LocalConfigPath) {
   if (-not $SshHost -and $cfg.sshHost) { $SshHost = [string]$cfg.sshHost }
   if (-not $RemoteUser -and $cfg.remoteUser) { $RemoteUser = [string]$cfg.remoteUser }
   if (-not $RemoteDir -and $cfg.remoteDir) { $RemoteDir = [string]$cfg.remoteDir }
+  if (-not $ServiceName -and $cfg.serviceName) { $ServiceName = [string]$cfg.serviceName }
   if ($Port -eq 0 -and $cfg.port) { $Port = [int]$cfg.port }
   if ($TailscaleHttpsPort -eq 0 -and $cfg.tailscaleHttpsPort) { $TailscaleHttpsPort = [int]$cfg.tailscaleHttpsPort }
   if (-not $TailscaleUrl -and $cfg.tailscaleUrl) { $TailscaleUrl = [string]$cfg.tailscaleUrl }
@@ -32,7 +34,8 @@ if (Test-Path $LocalConfigPath) {
 if (-not $SshHost -or -not $RemoteUser) {
   throw 'Missing deploy target. Copy deploy/deploy.example.json to .deploy.local.json or pass -SshHost and -RemoteUser.'
 }
-if (-not $RemoteDir) { $RemoteDir = "/home/$RemoteUser/sandy-bus" }
+if (-not $RemoteDir) { $RemoteDir = "/home/$RemoteUser/vspvg" }
+if (-not $ServiceName) { $ServiceName = 'vspvg.service' }
 if ($Port -eq 0) { $Port = 8097 }
 if ($TailscaleHttpsPort -eq 0) { $TailscaleHttpsPort = 8443 }
 
@@ -55,30 +58,30 @@ if ($LASTEXITCODE -ne 0) { throw 'Failed to upload dist files.' }
 scp "$RootDir\deploy\server.py" "${SshHost}:${RemoteDir}/server.py"
 if ($LASTEXITCODE -ne 0) { throw 'Failed to upload server.py.' }
 
-$ServiceContent = (Get-Content -Raw "$RootDir\deploy\sandy-bus.service") `
+$ServiceContent = (Get-Content -Raw "$RootDir\deploy\vspvg.service") `
   -replace '__USER__', $RemoteUser `
   -replace '__WORKDIR__', $RemoteDir `
   -replace '__PORT__', [string]$Port
-$TempService = Join-Path $env:TEMP 'sandy-bus.service.rendered'
+$TempService = Join-Path $env:TEMP "$ServiceName.rendered"
 [System.IO.File]::WriteAllText($TempService, ($ServiceContent -replace "`r`n", "`n"))
 try {
-  scp $TempService "${SshHost}:/tmp/sandy-bus.service"
+  scp $TempService "${SshHost}:/tmp/$ServiceName"
   if ($LASTEXITCODE -ne 0) { throw 'Failed to upload systemd unit.' }
 } finally {
   Remove-Item -Force -ErrorAction SilentlyContinue $TempService
 }
 
-Write-Host "[4/5] Installing/restarting sandy-bus.service and exposing Tailscale :$TailscaleHttpsPort..."
-$InstallCmd = "tr -d '\r' < '$RemoteDir/server.py' > '$RemoteDir/server.py.tmp' && mv '$RemoteDir/server.py.tmp' '$RemoteDir/server.py' && chmod +x '$RemoteDir/server.py' && sudo mv /tmp/sandy-bus.service /etc/systemd/system/sandy-bus.service && sudo systemctl daemon-reload && sudo systemctl enable --now sandy-bus.service && sudo systemctl restart sandy-bus.service && sudo tailscale serve --bg --https=$TailscaleHttpsPort http://127.0.0.1:$Port"
+Write-Host "[4/5] Installing/restarting $ServiceName and exposing Tailscale :$TailscaleHttpsPort..."
+$InstallCmd = "tr -d '\r' < '$RemoteDir/server.py' > '$RemoteDir/server.py.tmp' && mv '$RemoteDir/server.py.tmp' '$RemoteDir/server.py' && chmod +x '$RemoteDir/server.py' && sudo mv '/tmp/$ServiceName' '/etc/systemd/system/$ServiceName' && sudo systemctl daemon-reload && sudo systemctl enable --now '$ServiceName' && sudo systemctl restart '$ServiceName' && sudo tailscale serve --bg --https=$TailscaleHttpsPort http://127.0.0.1:$Port"
 ssh $SshHost $InstallCmd
 if ($LASTEXITCODE -ne 0) {
-  throw "Failed to activate sandy-bus.service or Tailscale Serve on :$TailscaleHttpsPort."
+  throw "Failed to activate $ServiceName or Tailscale Serve on :$TailscaleHttpsPort."
 }
 
 Write-Host '[5/5] Verifying live health and Tailscale routes...'
 $CheckParts = @(
   'set -e',
-  'test "$(systemctl is-active sandy-bus.service)" = "active"'
+  "test `"`$(systemctl is-active '$ServiceName')`" = `"active`""
 )
 foreach ($svc in $CohostedServices) {
   if ($svc) {

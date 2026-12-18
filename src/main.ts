@@ -2,17 +2,17 @@ import './styles.css';
 import { GameEngine } from './game/engine';
 import { HapticsEngine } from './game/haptics';
 import { CAMPAIGN_LEVEL_COUNT, getLevel, listCampaignMeta } from './game/levels';
-import { getColorDef } from './game/palette';
 import { imageDataToSandLevel, type PhotoDifficulty } from './game/photoToLevel';
 import {
   computeStageExitPads,
   computeStageLayout,
   GameRenderer,
+  renderSandPreview,
 } from './game/renderer';
 import { SAND_HEIGHT, SAND_WIDTH } from './game/sandGrid';
 import type { LevelDef, SaveData } from './game/types';
 import { ICONS } from './ui/icons';
-import { loadSaveData, writeSaveData } from './ui/storage';
+import { loadSaveData, resetSaveData, writeSaveData } from './ui/storage';
 
 if (import.meta.env.PROD && 'serviceWorker' in navigator) {
   window.addEventListener('load', () => {
@@ -22,9 +22,10 @@ if (import.meta.env.PROD && 'serviceWorker' in navigator) {
   });
 }
 
-const save: SaveData = loadSaveData();
-const haptics = new HapticsEngine(save.hapticsEnabled);
+let save: SaveData = loadSaveData();
+const haptics = new HapticsEngine(save.hapticsEnabled, save.iosHapticsEnabled);
 const engine = new GameEngine(getLevel(save.highestUnlocked), haptics);
+engine.reducedMotion = save.reducedMotion;
 const renderer = new GameRenderer();
 
 const app = document.getElementById('app');
@@ -33,15 +34,17 @@ if (!app) throw new Error('Missing #app root');
 app.innerHTML = `
   <div class="phone-shell">
     <header class="top-bar">
-      <button type="button" class="level-trigger" id="btn-levels" aria-label="Select level">
-        <span class="level-label" id="hud-level-label">Level 1 · Sunrise Cove</span>
-        ${ICONS.chevronDown}
-      </button>
+      <div class="top-left">
+        <button type="button" class="icon-btn" id="btn-menu" aria-label="Menu" title="Menu">
+          ${ICONS.menu}
+        </button>
+        <button type="button" class="level-trigger" id="btn-levels" aria-label="Select level">
+          <span class="level-label" id="hud-level-label">Level 1 · Sunset Bands</span>
+          ${ICONS.chevronDown}
+        </button>
+      </div>
       <div class="top-right">
         <div class="progress-pill" id="hud-pct">0%</div>
-        <button type="button" class="icon-btn" id="btn-photo" aria-label="Photo puzzle" title="Photo puzzle">
-          ${ICONS.photo}
-        </button>
         <button type="button" class="icon-btn" id="btn-haptics" aria-label="Toggle haptics" aria-pressed="${String(save.hapticsEnabled)}" title="Haptics">
           ${save.hapticsEnabled ? ICONS.hapticsOn : ICONS.hapticsOff}
         </button>
@@ -59,7 +62,7 @@ app.innerHTML = `
 
     <footer class="booster-bar">
       <button type="button" class="booster-btn" id="btn-undo">
-        <span class="booster-count" id="count-undo">Free</span>
+        <span class="booster-count" id="count-undo">0</span>
         ${ICONS.undo}
         <span class="booster-name">Undo</span>
       </button>
@@ -80,12 +83,64 @@ app.innerHTML = `
       </button>
     </footer>
 
+    <!-- Sunlit Home Menu Screen -->
+    <section class="menu-screen" id="screen-menu" aria-label="Main menu">
+      <div class="menu-top">
+        <div class="menu-brand">
+          <h1 class="menu-title">Vague Sand Pic Vehicle Game</h1>
+          <p class="menu-tagline">Falling-sand traffic puzzle</p>
+        </div>
+        <div class="menu-progress-chip" id="menu-progress-chip">0 / 36</div>
+      </div>
+
+      <div class="menu-stage-card">
+        <div class="menu-stage-meta">
+          <span class="menu-stage-name" id="menu-stage-name">Level 1 · Sunset Bands</span>
+          <span class="menu-stage-badge" id="menu-stage-badge">Ready</span>
+        </div>
+        <div class="menu-preview-frame">
+          <canvas class="menu-preview-canvas" id="menu-preview-canvas"></canvas>
+        </div>
+      </div>
+
+      <div class="menu-actions">
+        <button type="button" class="menu-primary-btn" id="btn-menu-play">Start level 1</button>
+        <div class="menu-grid-row">
+          <button type="button" class="menu-tile-btn" id="btn-menu-levels">
+            ${ICONS.grid}
+            <span>Levels</span>
+          </button>
+          <button type="button" class="menu-tile-btn" id="btn-menu-photo">
+            ${ICONS.photo}
+            <span>Photo puzzle</span>
+          </button>
+        </div>
+        <div class="menu-grid-row">
+          <button type="button" class="menu-tile-btn" id="btn-menu-scores">
+            ${ICONS.scores}
+            <span>Scores</span>
+          </button>
+          <button type="button" class="menu-tile-btn" id="btn-menu-settings">
+            ${ICONS.settings}
+            <span>Settings</span>
+          </button>
+        </div>
+        <button type="button" class="menu-exit-btn" id="btn-menu-exit" hidden>
+          ${ICONS.exit}
+          <span>Exit current run</span>
+        </button>
+      </div>
+
+      <div class="menu-footer">Free to play · Zero ads · Offline ready</div>
+    </section>
+
+    <!-- Win Modal -->
     <div class="modal-backdrop is-centered" id="modal-win" hidden>
       <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="win-title">
         <div class="modal-header">
           <h2 class="modal-title" id="win-title">Level cleared</h2>
         </div>
-        <p class="modal-subtitle" id="win-subtitle">Sunrise Cove</p>
+        <p class="modal-subtitle" id="win-subtitle">Sunset Bands</p>
         <div class="stats-row">
           <div class="stat-box">
             <span class="stat-label">Dispatches</span>
@@ -99,10 +154,12 @@ app.innerHTML = `
         <div class="btn-row">
           <button type="button" class="btn-primary" id="btn-next-level">Next level</button>
           <button type="button" class="btn-secondary" id="btn-replay-win">Replay level</button>
+          <button type="button" class="btn-secondary" id="btn-win-menu">Back to menu</button>
         </div>
       </div>
     </div>
 
+    <!-- Gridlock Modal -->
     <div class="modal-backdrop is-centered" id="modal-gridlock" hidden>
       <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="lock-title">
         <div class="modal-header">
@@ -113,10 +170,12 @@ app.innerHTML = `
           <button type="button" class="btn-primary" id="btn-lock-undo">Undo last move</button>
           <button type="button" class="btn-secondary" id="btn-lock-slot">Add free road slot</button>
           <button type="button" class="btn-secondary" id="btn-lock-restart">Restart level</button>
+          <button type="button" class="btn-secondary" id="btn-lock-menu">Exit to menu</button>
         </div>
       </div>
     </div>
 
+    <!-- Levels Modal -->
     <div class="modal-backdrop" id="modal-levels" hidden>
       <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="levels-title">
         <div class="modal-header">
@@ -131,6 +190,90 @@ app.innerHTML = `
       </div>
     </div>
 
+    <!-- Scores Modal -->
+    <div class="modal-backdrop" id="modal-scores" hidden>
+      <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="scores-title">
+        <div class="modal-header">
+          <h2 class="modal-title" id="scores-title">Scores</h2>
+          <button type="button" class="icon-btn" id="btn-close-scores" aria-label="Close">
+            ${ICONS.close}
+          </button>
+        </div>
+        <div class="stats-row">
+          <div class="stat-box">
+            <span class="stat-label">Campaign cleared</span>
+            <span class="stat-value" id="score-campaign">0 / 36</span>
+          </div>
+          <div class="stat-box">
+            <span class="stat-label">Total clears</span>
+            <span class="stat-value" id="score-total">0</span>
+          </div>
+          <div class="stat-box">
+            <span class="stat-label">Best endless</span>
+            <span class="stat-value" id="score-endless">None</span>
+          </div>
+          <div class="stat-box">
+            <span class="stat-label">Fastest clear</span>
+            <span class="stat-value" id="score-fastest">—</span>
+          </div>
+        </div>
+        <div class="scores-list" id="scores-list"></div>
+      </div>
+    </div>
+
+    <!-- Settings Modal -->
+    <div class="modal-backdrop" id="modal-settings" hidden>
+      <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="settings-title">
+        <div class="modal-header">
+          <h2 class="modal-title" id="settings-title">Settings</h2>
+          <button type="button" class="icon-btn" id="btn-close-settings" aria-label="Close">
+            ${ICONS.close}
+          </button>
+        </div>
+        <div class="settings-list">
+          <div class="setting-row">
+            <div class="setting-copy">
+              <span class="setting-label">Vibration haptics</span>
+              <span class="setting-desc">Tactile pulses on taps, sand drain, and clears</span>
+            </div>
+            <button type="button" class="switch-btn" id="sw-haptics" role="switch" aria-checked="true" aria-label="Toggle vibration haptics">
+              <span class="switch-thumb"></span>
+            </button>
+          </div>
+
+          <div class="setting-row">
+            <div class="setting-copy">
+              <div class="setting-label-row">
+                <span class="setting-label">iOS tap haptics</span>
+                <span class="setting-tag">Experimental</span>
+              </div>
+              <span class="setting-desc">Safari 18+ switch feedback on iPhone where Vibration API is unavailable</span>
+            </div>
+            <button type="button" class="switch-btn" id="sw-ios-haptics" role="switch" aria-checked="true" aria-label="Toggle experimental iOS tap haptics">
+              <span class="switch-thumb"></span>
+            </button>
+          </div>
+
+          <div class="setting-row">
+            <div class="setting-copy">
+              <span class="setting-label">Reduced motion</span>
+              <span class="setting-desc">Calms confetti, exhaust puffs, and shuffle waves</span>
+            </div>
+            <button type="button" class="switch-btn" id="sw-reduced-motion" role="switch" aria-checked="false" aria-label="Toggle reduced motion">
+              <span class="switch-thumb"></span>
+            </button>
+          </div>
+        </div>
+
+        <button type="button" class="btn-danger" id="btn-reset-request">Reset saved progress</button>
+        <div class="reset-confirm-row" id="reset-confirm-row" hidden>
+          <button type="button" class="btn-secondary" id="btn-reset-cancel">Cancel</button>
+          <button type="button" class="btn-danger" id="btn-reset-confirm">Confirm reset</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Photo Mode Modal -->
     <div class="modal-backdrop" id="modal-photo" hidden>
       <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="photo-title">
         <div class="modal-header">
@@ -139,7 +282,7 @@ app.innerHTML = `
             ${ICONS.close}
           </button>
         </div>
-        <p class="modal-subtitle">Turn any picture from your phone into a solvable sand-bus stage.</p>
+        <p class="modal-subtitle">Turn any picture from your phone into a solvable falling-sand stage.</p>
         <input type="file" accept="image/*" id="photo-file-input" class="file-input-hidden" />
         <button type="button" class="btn-secondary" id="btn-pick-photo">Choose image</button>
         <div class="photo-controls">
@@ -172,8 +315,8 @@ const hudLevelLabel = document.getElementById('hud-level-label') as HTMLElement;
 const hudPct = document.getElementById('hud-pct') as HTMLElement;
 const toastEl = document.getElementById('toast-hint') as HTMLElement;
 
+const btnMenu = document.getElementById('btn-menu') as HTMLButtonElement;
 const btnLevels = document.getElementById('btn-levels') as HTMLButtonElement;
-const btnPhoto = document.getElementById('btn-photo') as HTMLButtonElement;
 const btnHaptics = document.getElementById('btn-haptics') as HTMLButtonElement;
 const btnRestart = document.getElementById('btn-restart') as HTMLButtonElement;
 
@@ -187,30 +330,71 @@ const countLift = document.getElementById('count-lift') as HTMLElement;
 const countSlot = document.getElementById('count-slot') as HTMLElement;
 const countShuffle = document.getElementById('count-shuffle') as HTMLElement;
 
+// Home Menu elements
+const screenMenu = document.getElementById('screen-menu') as HTMLElement;
+const menuProgressChip = document.getElementById('menu-progress-chip') as HTMLElement;
+const menuStageName = document.getElementById('menu-stage-name') as HTMLElement;
+const menuStageBadge = document.getElementById('menu-stage-badge') as HTMLElement;
+const menuPreviewCanvas = document.getElementById('menu-preview-canvas') as HTMLCanvasElement;
+const btnMenuPlay = document.getElementById('btn-menu-play') as HTMLButtonElement;
+const btnMenuLevels = document.getElementById('btn-menu-levels') as HTMLButtonElement;
+const btnMenuPhoto = document.getElementById('btn-menu-photo') as HTMLButtonElement;
+const btnMenuScores = document.getElementById('btn-menu-scores') as HTMLButtonElement;
+const btnMenuSettings = document.getElementById('btn-menu-settings') as HTMLButtonElement;
+const btnMenuExit = document.getElementById('btn-menu-exit') as HTMLButtonElement;
+
+// Win & Gridlock modals
 const modalWin = document.getElementById('modal-win') as HTMLElement;
 const winSubtitle = document.getElementById('win-subtitle') as HTMLElement;
 const winMoves = document.getElementById('win-moves') as HTMLElement;
 const winTime = document.getElementById('win-time') as HTMLElement;
 const btnNextLevel = document.getElementById('btn-next-level') as HTMLButtonElement;
 const btnReplayWin = document.getElementById('btn-replay-win') as HTMLButtonElement;
+const btnWinMenu = document.getElementById('btn-win-menu') as HTMLButtonElement;
 
 const modalGridlock = document.getElementById('modal-gridlock') as HTMLElement;
 const btnLockUndo = document.getElementById('btn-lock-undo') as HTMLButtonElement;
 const btnLockSlot = document.getElementById('btn-lock-slot') as HTMLButtonElement;
 const btnLockRestart = document.getElementById('btn-lock-restart') as HTMLButtonElement;
+const btnLockMenu = document.getElementById('btn-lock-menu') as HTMLButtonElement;
 
+// Levels modal
 const modalLevels = document.getElementById('modal-levels') as HTMLElement;
 const levelsSubtitle = document.getElementById('levels-subtitle') as HTMLElement;
 const levelGrid = document.getElementById('level-grid') as HTMLElement;
 const btnCloseLevels = document.getElementById('btn-close-levels') as HTMLButtonElement;
 const btnEndlessNext = document.getElementById('btn-endless-next') as HTMLButtonElement;
 
+// Scores modal
+const modalScores = document.getElementById('modal-scores') as HTMLElement;
+const btnCloseScores = document.getElementById('btn-close-scores') as HTMLButtonElement;
+const scoreCampaign = document.getElementById('score-campaign') as HTMLElement;
+const scoreTotal = document.getElementById('score-total') as HTMLElement;
+const scoreEndless = document.getElementById('score-endless') as HTMLElement;
+const scoreFastest = document.getElementById('score-fastest') as HTMLElement;
+const scoresList = document.getElementById('scores-list') as HTMLElement;
+
+// Settings modal
+const modalSettings = document.getElementById('modal-settings') as HTMLElement;
+const btnCloseSettings = document.getElementById('btn-close-settings') as HTMLButtonElement;
+const swHaptics = document.getElementById('sw-haptics') as HTMLButtonElement;
+const swIosHaptics = document.getElementById('sw-ios-haptics') as HTMLButtonElement;
+const swReducedMotion = document.getElementById('sw-reduced-motion') as HTMLButtonElement;
+const btnResetRequest = document.getElementById('btn-reset-request') as HTMLButtonElement;
+const resetConfirmRow = document.getElementById('reset-confirm-row') as HTMLElement;
+const btnResetCancel = document.getElementById('btn-reset-cancel') as HTMLButtonElement;
+const btnResetConfirm = document.getElementById('btn-reset-confirm') as HTMLButtonElement;
+
+// Photo modal
 const modalPhoto = document.getElementById('modal-photo') as HTMLElement;
 const btnClosePhoto = document.getElementById('btn-close-photo') as HTMLButtonElement;
 const photoFileInput = document.getElementById('photo-file-input') as HTMLInputElement;
 const btnPickPhoto = document.getElementById('btn-pick-photo') as HTMLButtonElement;
 const photoPreviewBox = document.getElementById('photo-preview-box') as HTMLElement;
 const btnPlayPhoto = document.getElementById('btn-play-photo') as HTMLButtonElement;
+
+let menuOpen = true;
+let hasStartedRun = false;
 
 let toastTimer: number | null = null;
 function showToast(msg: string): void {
@@ -261,10 +445,150 @@ resizeCanvas();
 
 let winRecordedForRun = false;
 
+function formatLevelTitle(level: LevelDef): string {
+  return level.isCustom ? level.name : `Level ${level.id} · ${level.name}`;
+}
+
+function isRunInProgress(): boolean {
+  return (
+    hasStartedRun &&
+    engine.status === 'playing' &&
+    (engine.moves > 0 || engine.getClearedPercent() > 0 || Boolean(engine.level.isCustom))
+  );
+}
+
+function syncMenuScreen(): void {
+  screenMenu.hidden = !menuOpen;
+  if (!menuOpen) return;
+
+  const clearedCampaign = save.completedLevels.filter(
+    (id) => id >= 1 && id <= CAMPAIGN_LEVEL_COUNT
+  ).length;
+  menuProgressChip.textContent = `${clearedCampaign} / ${CAMPAIGN_LEVEL_COUNT}`;
+  menuStageName.textContent = formatLevelTitle(engine.level);
+
+  const inProgress = isRunInProgress();
+  const pct = engine.getClearedPercent();
+  if (inProgress) {
+    menuStageBadge.textContent = `Paused · ${pct}%`;
+    menuStageBadge.classList.add('is-paused');
+    btnMenuPlay.textContent = engine.level.isCustom
+      ? 'Resume custom stage'
+      : `Resume level ${engine.level.id}`;
+  } else {
+    menuStageBadge.textContent =
+      save.completedLevels.includes(engine.level.id) && !engine.level.isCustom
+        ? 'Cleared'
+        : 'Ready';
+    menuStageBadge.classList.remove('is-paused');
+    btnMenuPlay.textContent =
+      save.highestUnlocked > 1 && engine.level.id === save.highestUnlocked
+        ? `Continue level ${engine.level.id}`
+        : `Start level ${engine.level.id}`;
+  }
+
+  btnMenuExit.hidden = !inProgress;
+
+  // Render live mineral sand state onto the Home Menu hero preview card
+  renderSandPreview(
+    menuPreviewCanvas,
+    engine.sand.cells,
+    engine.sand.width,
+    engine.sand.height,
+    engine.level.id * 131 + 17
+  );
+}
+
+function openMenuScreen(): void {
+  menuOpen = true;
+  modalWin.hidden = true;
+  modalGridlock.hidden = true;
+  syncMenuScreen();
+}
+
+function closeMenuAndPlay(): void {
+  hasStartedRun = true;
+  menuOpen = false;
+  screenMenu.hidden = true;
+  lastTs = performance.now();
+  syncHud();
+}
+
+function syncSettingsUi(): void {
+  swHaptics.setAttribute('aria-checked', String(save.hapticsEnabled));
+  swIosHaptics.setAttribute('aria-checked', String(save.iosHapticsEnabled));
+  swReducedMotion.setAttribute('aria-checked', String(save.reducedMotion));
+
+  btnHaptics.setAttribute('aria-pressed', String(save.hapticsEnabled));
+  btnHaptics.innerHTML = save.hapticsEnabled ? ICONS.hapticsOn : ICONS.hapticsOff;
+
+  haptics.setEnabled(save.hapticsEnabled);
+  haptics.setIosExperimentalEnabled(save.iosHapticsEnabled);
+  engine.reducedMotion = save.reducedMotion;
+}
+
+function renderScoresModal(): void {
+  const clearedCampaign = save.completedLevels.filter(
+    (id) => id >= 1 && id <= CAMPAIGN_LEVEL_COUNT
+  ).length;
+  scoreCampaign.textContent = `${clearedCampaign} / ${CAMPAIGN_LEVEL_COUNT}`;
+  scoreTotal.textContent = String(save.totalLevelsCleared);
+  scoreEndless.textContent =
+    save.highestEndlessCleared > CAMPAIGN_LEVEL_COUNT
+      ? `#${save.highestEndlessCleared}`
+      : 'None';
+
+  const times = Object.values(save.bestTimeByLevel).filter((t) => t > 0);
+  scoreFastest.textContent = times.length > 0 ? `${Math.min(...times)}s` : '—';
+
+  scoresList.innerHTML = '';
+  const metaMap = new Map(listCampaignMeta().map((m) => [m.id, m.name]));
+  const recordedIds = Array.from(
+    new Set([
+      ...save.completedLevels,
+      ...Object.keys(save.bestMovesByLevel).map(Number),
+      ...Object.keys(save.bestTimeByLevel).map(Number),
+    ])
+  )
+    .filter((id) => Number.isInteger(id) && id >= 1)
+    .sort((a, b) => a - b);
+
+  if (recordedIds.length === 0) {
+    const empty = document.createElement('div');
+    empty.className = 'scores-empty';
+    empty.textContent = 'Clear a stage to record your best dispatches and times.';
+    scoresList.appendChild(empty);
+    return;
+  }
+
+  for (const id of recordedIds) {
+    const row = document.createElement('button');
+    row.type = 'button';
+    row.className = 'score-row';
+    const name = metaMap.get(id) ?? `Endless Mosaic #${id}`;
+    const bestMoves = save.bestMovesByLevel[id];
+    const bestTime = save.bestTimeByLevel[id];
+    const metricParts: string[] = [];
+    if (bestMoves !== undefined) metricParts.push(`${bestMoves} moves`);
+    if (bestTime !== undefined) metricParts.push(`${bestTime}s`);
+
+    row.innerHTML = `
+      <span class="score-row-left">
+        <span class="score-row-id">#${id}</span>
+        <span class="score-row-name">${name}</span>
+      </span>
+      <span class="score-row-metrics">${metricParts.join(' · ') || 'Cleared'}</span>
+    `;
+    row.addEventListener('click', () => {
+      loadAndStartLevel(getLevel(id));
+      modalScores.hidden = true;
+    });
+    scoresList.appendChild(row);
+  }
+}
+
 function syncHud(): void {
-  const title = engine.level.isCustom
-    ? engine.level.name
-    : `Level ${engine.level.id} · ${engine.level.name}`;
+  const title = formatLevelTitle(engine.level);
   hudLevelLabel.textContent = title;
   hudPct.textContent = `${engine.getClearedPercent()}%`;
 
@@ -281,8 +605,10 @@ function syncHud(): void {
     engine.boosters.shuffle <= 0 || engine.parkedBuses.length <= 1;
 
   if (engine.status === 'won') {
+    const clearSec = Math.max(1, Math.round(engine.elapsedSeconds));
     if (!winRecordedForRun) {
       winRecordedForRun = true;
+      save.totalLevelsCleared++;
       if (!engine.level.isCustom) {
         if (!save.completedLevels.includes(engine.level.id)) {
           save.completedLevels.push(engine.level.id);
@@ -290,22 +616,33 @@ function syncHud(): void {
         if (engine.level.id + 1 > save.highestUnlocked) {
           save.highestUnlocked = engine.level.id + 1;
         }
-        const prevBest = save.bestMovesByLevel[engine.level.id];
-        if (prevBest === undefined || engine.moves < prevBest) {
+        if (engine.level.id > CAMPAIGN_LEVEL_COUNT && engine.level.id > save.highestEndlessCleared) {
+          save.highestEndlessCleared = engine.level.id;
+        }
+        const prevBestMoves = save.bestMovesByLevel[engine.level.id];
+        if (prevBestMoves === undefined || engine.moves < prevBestMoves) {
           save.bestMovesByLevel[engine.level.id] = engine.moves;
         }
-        writeSaveData(save);
+        const prevBestTime = save.bestTimeByLevel[engine.level.id];
+        if (prevBestTime === undefined || clearSec < prevBestTime) {
+          save.bestTimeByLevel[engine.level.id] = clearSec;
+        }
       }
+      writeSaveData(save);
     }
     winSubtitle.textContent = title;
     winMoves.textContent = String(engine.moves);
-    winTime.textContent = `${Math.max(1, Math.round(engine.elapsedSeconds))}s`;
-    modalWin.hidden = false;
-    modalGridlock.hidden = true;
+    winTime.textContent = `${clearSec}s`;
+    if (!menuOpen) {
+      modalWin.hidden = false;
+      modalGridlock.hidden = true;
+    }
   } else if (engine.status === 'gridlocked') {
-    modalGridlock.hidden = false;
-    btnLockUndo.disabled = engine.undoStack.length === 0;
-    btnLockSlot.hidden = engine.boosters.extraSlot <= 0 || engine.maxRoadSlots >= 6;
+    if (!menuOpen) {
+      modalGridlock.hidden = false;
+      btnLockUndo.disabled = engine.undoStack.length === 0;
+      btnLockSlot.hidden = engine.boosters.extraSlot <= 0 || engine.maxRoadSlots >= 6;
+    }
   } else {
     modalWin.hidden = true;
     modalGridlock.hidden = true;
@@ -314,8 +651,12 @@ function syncHud(): void {
 
 function loadAndStartLevel(def: LevelDef): void {
   winRecordedForRun = false;
+  hasStartedRun = true;
+  menuOpen = false;
+  screenMenu.hidden = true;
   engine.loadLevel(def);
   syncStageMetrics();
+  lastTs = performance.now();
   syncHud();
 }
 
@@ -377,9 +718,20 @@ function renderLevelGrid(): void {
   };
 }
 
+function anyModalOpen(): boolean {
+  return (
+    !modalWin.hidden ||
+    !modalGridlock.hidden ||
+    !modalLevels.hidden ||
+    !modalPhoto.hidden ||
+    !modalScores.hidden ||
+    !modalSettings.hidden
+  );
+}
+
 // Canvas input handling
 canvas.addEventListener('pointerdown', (e) => {
-  if (!modalWin.hidden || !modalGridlock.hidden || !modalLevels.hidden || !modalPhoto.hidden) {
+  if (menuOpen || anyModalOpen()) {
     return;
   }
   const rect = canvas.getBoundingClientRect();
@@ -408,7 +760,50 @@ canvas.addEventListener('pointerdown', (e) => {
   syncHud();
 });
 
+// Home Menu actions
+btnMenuPlay.addEventListener('click', () => {
+  haptics.tapDispatch();
+  closeMenuAndPlay();
+});
+
+btnMenuLevels.addEventListener('click', () => {
+  renderLevelGrid();
+  modalLevels.hidden = false;
+});
+
+btnMenuPhoto.addEventListener('click', () => {
+  modalPhoto.hidden = false;
+});
+
+btnMenuScores.addEventListener('click', () => {
+  renderScoresModal();
+  modalScores.hidden = false;
+});
+
+btnMenuSettings.addEventListener('click', () => {
+  resetConfirmRow.hidden = true;
+  btnResetRequest.hidden = false;
+  syncSettingsUi();
+  modalSettings.hidden = false;
+});
+
+btnMenuExit.addEventListener('click', () => {
+  winRecordedForRun = false;
+  hasStartedRun = false;
+  engine.loadLevel(getLevel(save.highestUnlocked));
+  syncStageMetrics();
+  syncHud();
+  syncMenuScreen();
+  haptics.tapDispatch();
+  showToast('Returned to main menu');
+});
+
 // Top bar actions
+btnMenu.addEventListener('click', () => {
+  haptics.tapDispatch();
+  openMenuScreen();
+});
+
 btnLevels.addEventListener('click', () => {
   renderLevelGrid();
   modalLevels.hidden = false;
@@ -420,15 +815,70 @@ modalLevels.addEventListener('click', (e) => {
   if (e.target === modalLevels) modalLevels.hidden = true;
 });
 
-btnHaptics.addEventListener('click', () => {
-  const next = !haptics.isEnabled();
-  haptics.setEnabled(next);
-  save.hapticsEnabled = next;
+btnCloseScores.addEventListener('click', () => {
+  modalScores.hidden = true;
+});
+modalScores.addEventListener('click', (e) => {
+  if (e.target === modalScores) modalScores.hidden = true;
+});
+
+btnCloseSettings.addEventListener('click', () => {
+  modalSettings.hidden = true;
+});
+modalSettings.addEventListener('click', (e) => {
+  if (e.target === modalSettings) modalSettings.hidden = true;
+});
+
+// Settings toggles & safe reset
+swHaptics.addEventListener('click', () => {
+  save.hapticsEnabled = !save.hapticsEnabled;
   writeSaveData(save);
-  btnHaptics.setAttribute('aria-pressed', String(next));
-  btnHaptics.innerHTML = next ? ICONS.hapticsOn : ICONS.hapticsOff;
-  if (next) haptics.tapDispatch();
-  showToast(next ? 'Haptics enabled' : 'Haptics muted');
+  syncSettingsUi();
+  if (save.hapticsEnabled) haptics.tapDispatch();
+});
+
+swIosHaptics.addEventListener('click', () => {
+  save.iosHapticsEnabled = !save.iosHapticsEnabled;
+  writeSaveData(save);
+  syncSettingsUi();
+  if (save.hapticsEnabled && save.iosHapticsEnabled) haptics.tapDispatch();
+});
+
+swReducedMotion.addEventListener('click', () => {
+  save.reducedMotion = !save.reducedMotion;
+  writeSaveData(save);
+  syncSettingsUi();
+});
+
+btnResetRequest.addEventListener('click', () => {
+  btnResetRequest.hidden = true;
+  resetConfirmRow.hidden = false;
+});
+
+btnResetCancel.addEventListener('click', () => {
+  resetConfirmRow.hidden = true;
+  btnResetRequest.hidden = false;
+});
+
+btnResetConfirm.addEventListener('click', () => {
+  save = resetSaveData();
+  winRecordedForRun = false;
+  hasStartedRun = false;
+  syncSettingsUi();
+  engine.loadLevel(getLevel(1));
+  syncStageMetrics();
+  syncHud();
+  modalSettings.hidden = true;
+  openMenuScreen();
+  showToast('Progress reset');
+});
+
+btnHaptics.addEventListener('click', () => {
+  save.hapticsEnabled = !save.hapticsEnabled;
+  writeSaveData(save);
+  syncSettingsUi();
+  if (save.hapticsEnabled) haptics.tapDispatch();
+  showToast(save.hapticsEnabled ? 'Haptics enabled' : 'Haptics muted');
 });
 
 btnRestart.addEventListener('click', () => {
@@ -454,7 +904,7 @@ btnSlot.addEventListener('click', () => {
 });
 btnShuffle.addEventListener('click', () => {
   if (engine.useShuffle()) {
-    showToast('Buses shuffled');
+    showToast('Vehicles shuffled');
     syncHud();
   }
 });
@@ -469,6 +919,14 @@ btnReplayWin.addEventListener('click', () => {
   engine.restartLevel();
   syncHud();
 });
+btnWinMenu.addEventListener('click', () => {
+  winRecordedForRun = false;
+  hasStartedRun = false;
+  engine.loadLevel(getLevel(save.highestUnlocked));
+  syncStageMetrics();
+  syncHud();
+  openMenuScreen();
+});
 
 btnLockUndo.addEventListener('click', () => {
   if (engine.undo()) syncHud();
@@ -480,6 +938,14 @@ btnLockRestart.addEventListener('click', () => {
   winRecordedForRun = false;
   engine.restartLevel();
   syncHud();
+});
+btnLockMenu.addEventListener('click', () => {
+  winRecordedForRun = false;
+  hasStartedRun = false;
+  engine.loadLevel(getLevel(save.highestUnlocked));
+  syncStageMetrics();
+  syncHud();
+  openMenuScreen();
 });
 
 // Photo Mode
@@ -498,39 +964,19 @@ function rebuildPhotoPreview(): void {
     photoName
   );
   const previewCanvas = document.createElement('canvas');
-  previewCanvas.width = SAND_WIDTH;
-  previewCanvas.height = SAND_HEIGHT;
   previewCanvas.className = 'photo-preview-canvas';
-  const pCtx = previewCanvas.getContext('2d');
-  if (pCtx) {
-    const img = pCtx.createImageData(SAND_WIDTH, SAND_HEIGHT);
-    const cells = generatedPhotoLevel.sandCells;
-    for (let i = 0; i < cells.length; i++) {
-      const p = i * 4;
-      const c = cells[i]!;
-      if (c === 0) {
-        img.data[p] = 236;
-        img.data[p + 1] = 231;
-        img.data[p + 2] = 220;
-        img.data[p + 3] = 255;
-      } else {
-        const def = getColorDef(c);
-        img.data[p] = def.rgb[0];
-        img.data[p + 1] = def.rgb[1];
-        img.data[p + 2] = def.rgb[2];
-        img.data[p + 3] = 255;
-      }
-    }
-    pCtx.putImageData(img, 0, 0);
-  }
+  renderSandPreview(
+    previewCanvas,
+    generatedPhotoLevel.sandCells,
+    SAND_WIDTH,
+    SAND_HEIGHT,
+    1337
+  );
   photoPreviewBox.innerHTML = '';
   photoPreviewBox.appendChild(previewCanvas);
   btnPlayPhoto.disabled = false;
 }
 
-btnPhoto.addEventListener('click', () => {
-  modalPhoto.hidden = false;
-});
 btnClosePhoto.addEventListener('click', () => {
   modalPhoto.hidden = true;
 });
@@ -592,7 +1038,7 @@ btnPlayPhoto.addEventListener('click', () => {
   modalPhoto.hidden = true;
 });
 
-// Animation loop
+// Animation loop (automatically pauses physics & timer while Home Menu or a modal is open)
 let lastTs = performance.now();
 let lastPct = -1;
 let lastStatus = engine.status;
@@ -601,18 +1047,24 @@ function frame(now: number): void {
   const dt = (now - lastTs) / 1000;
   lastTs = now;
 
-  engine.update(dt, now);
-  renderer.render(ctx!, cssW, cssH, dpr, engine, now);
+  if (!menuOpen && !anyModalOpen()) {
+    engine.update(dt, now);
+    renderer.render(ctx!, cssW, cssH, dpr, engine, now);
 
-  const pct = engine.getClearedPercent();
-  if (pct !== lastPct || engine.status !== lastStatus) {
-    lastPct = pct;
-    lastStatus = engine.status;
-    syncHud();
+    const pct = engine.getClearedPercent();
+    if (pct !== lastPct || engine.status !== lastStatus) {
+      lastPct = pct;
+      lastStatus = engine.status;
+      syncHud();
+    }
+  } else {
+    renderer.render(ctx!, cssW, cssH, dpr, engine, now);
   }
 
   requestAnimationFrame(frame);
 }
 
+syncSettingsUi();
 syncHud();
+syncMenuScreen();
 requestAnimationFrame(frame);

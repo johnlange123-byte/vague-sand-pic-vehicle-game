@@ -18,11 +18,27 @@ import type {
   GameSnapshot,
   GameStatus,
   GrainParticle,
+  HopperSplash,
   LevelDef,
   RevealPop,
   RoadVehicle,
   ShuffleTween,
+  VehicleKind,
 } from './types';
+
+export function getHopperBackFraction(kind: VehicleKind): number {
+  if (kind === 'pickup') return 0.24;
+  if (kind === 'car') return 0.11;
+  return 0.06;
+}
+
+function pHash(id: string, salt: number): number {
+  let h = salt * 2654435761;
+  for (let i = 0; i < id.length; i++) {
+    h = Math.imul(h ^ id.charCodeAt(i), 16777619);
+  }
+  return ((h >>> 0) % 1000) / 1000;
+}
 
 export type DispatchResult =
   | { ok: true }
@@ -40,6 +56,7 @@ export class GameEngine {
   roadVehicles: RoadVehicle[] = [];
   exhaustPuffs: ExhaustPuff[] = [];
   particles: GrainParticle[] = [];
+  hopperSplashes: HopperSplash[] = [];
   celebrationParticles: CelebrationParticle[] = [];
   blockedBumps: BlockedBump[] = [];
   blockerNudges: BlockerNudge[] = [];
@@ -50,6 +67,7 @@ export class GameEngine {
   boosters: BoosterCounts = { lift: 2, extraSlot: 1, shuffle: 2 };
   maxRoadSlots = 5;
   liftMode = false;
+  reducedMotion = false;
   status: GameStatus = 'playing';
   moves = 0;
   elapsedSeconds = 0;
@@ -80,6 +98,11 @@ export class GameEngine {
 
   getVehicleRoadLength(bus: Pick<Bus, 'length'>): number {
     return bus.length * this.roadCellNorm;
+  }
+
+  getVehicleHopperCenterRoadX(v: Pick<RoadVehicle, 'roadX' | 'bus'>): number {
+    const halfLen = this.getVehicleRoadLength(v.bus) * 0.5;
+    return v.roadX - halfLen * getHopperBackFraction(v.bus.kind);
   }
 
   getRoadBumperGap(): number {
@@ -122,6 +145,7 @@ export class GameEngine {
     this.roadVehicles = [];
     this.exhaustPuffs = [];
     this.particles = [];
+    this.hopperSplashes = [];
     this.celebrationParticles = [];
     this.blockedBumps = [];
     this.blockerNudges = [];
@@ -324,6 +348,7 @@ export class GameEngine {
     this.liftMode = false;
     this.exhaustPuffs = [];
     this.particles = [];
+    this.hopperSplashes = [];
     this.celebrationParticles = [];
     this.blockedBumps = [];
     this.blockerNudges = [];
@@ -398,17 +423,19 @@ export class GameEngine {
       Date.now() + this.moves * 37
     );
 
-    this.shuffleTweens = this.parkedBuses.map((b) => {
-      const prev = prevById.get(b.id);
-      return {
-        busId: b.id,
-        fromColor: prev?.color ?? b.color,
-        fromKind: prev?.kind ?? b.kind,
-        delay: Math.min(0.18, (b.x + b.y) * 0.014),
-        elapsed: 0,
-        duration: 0.30,
-      };
-    });
+    this.shuffleTweens = this.reducedMotion
+      ? []
+      : this.parkedBuses.map((b) => {
+          const prev = prevById.get(b.id);
+          return {
+            busId: b.id,
+            fromColor: prev?.color ?? b.color,
+            fromKind: prev?.kind ?? b.kind,
+            delay: Math.min(0.18, (b.x + b.y) * 0.014),
+            elapsed: 0,
+            duration: 0.30,
+          };
+        });
 
     this.revealNewlyUnblockedBuses(true);
     this.status = 'playing';
@@ -418,6 +445,7 @@ export class GameEngine {
   }
 
   private spawnLotExhaustPuff(ex: ExitingVehicle): void {
+    if (this.reducedMotion) return;
     const { cols, rows } = this.level.config;
     const tail = sampleExitTailpipe(ex.bus, ex.progress, cols, rows, this.exitPads);
 
@@ -434,6 +462,7 @@ export class GameEngine {
   }
 
   private spawnVehiclePopBurst(roadX: number, color: number): void {
+    if (this.reducedMotion) return;
     const nx = Math.max(0.06, Math.min(0.94, 0.08 + roadX * 0.84));
     const ny = 0.43;
     for (let i = 0; i < 7; i++) {
@@ -455,6 +484,7 @@ export class GameEngine {
   }
 
   private spawnWinConfetti(): void {
+    if (this.reducedMotion) return;
     const paletteIds = Array.from(new Set(this.level.buses.map((b) => b.color)));
     const colors = paletteIds.length > 0 ? paletteIds : [1, 2, 3, 4, 6, 7];
     for (let i = 0; i < 28; i++) {
@@ -479,6 +509,7 @@ export class GameEngine {
   private markVehicleCompleted(v: RoadVehicle): void {
     if (v.completed) return;
     v.completed = true;
+    v.pourStrength = 0;
     v.completePopTimer = 0.30;
     v.turboPuffTimer = 0;
     this.spawnVehiclePopBurst(v.roadX, v.bus.color);
@@ -565,6 +596,8 @@ export class GameEngine {
           completed: false,
           laneProgress: 0,
           vacuumTimer: 0,
+          pourStrength: 0,
+          pourOffsetX: 0,
           completePopTimer: 0,
           turboPuffTimer: 0,
         });
@@ -624,7 +657,7 @@ export class GameEngine {
       v.roadX += v.speed * dt;
       v.completePopTimer = Math.max(0, v.completePopTimer - dt);
       v.turboPuffTimer += dt;
-      if (v.turboPuffTimer >= 0.075) {
+      if (!this.reducedMotion && v.turboPuffTimer >= 0.075) {
         v.turboPuffTimer = 0;
         const p = v.laneProgress;
         const smoothLane = p * p * (3 - 2 * p);
@@ -646,12 +679,15 @@ export class GameEngine {
       }
     }
 
-    // Localized sand vacuuming directly beneath each active road vehicle
+    // Hopper-aligned vertical funnel vacuuming directly above each active vehicle's open cargo bed
     const sandCounts = this.sand.countByColor();
     let anyPopped = false;
 
     for (const v of this.roadVehicles) {
-      if (v.completed) continue;
+      if (v.completed) {
+        v.pourStrength = Math.max(0, v.pourStrength - dt * 14);
+        continue;
+      }
 
       const remainingNeed = v.bus.capacity - v.filled;
       if (remainingNeed <= 0) {
@@ -660,38 +696,97 @@ export class GameEngine {
       }
 
       const halfLen = this.getVehicleRoadLength(v.bus) * 0.5;
-      if (v.roadX >= -halfLen && v.roadX <= 1 + halfLen) {
-        const sandNormX = Math.max(0, Math.min(1, v.roadX));
-        const reachRadius = Math.max(0.12, Math.min(0.18, halfLen * 1.15));
+      const hopperRoadX = this.getVehicleHopperCenterRoadX(v);
+      const hopperHalfNorm = Math.max(
+        0.048,
+        Math.min(0.088, halfLen * (v.bus.kind === 'pickup' ? 0.44 : 0.58))
+      );
+
+      let poppedCount = 0;
+      if (hopperRoadX >= -hopperHalfNorm && hopperRoadX <= 1 + hopperHalfNorm) {
+        const sandNormX = Math.max(0, Math.min(1, hopperRoadX));
         const popped = this.sand.popReachableGrainsNearX(
           v.bus.color,
-          Math.min(36, remainingNeed),
+          Math.min(34, remainingNeed),
           sandNormX,
-          reachRadius
+          hopperHalfNorm
         );
 
         if (popped.length > 0) {
+          poppedCount = popped.length;
           anyPopped = true;
           v.filled += popped.length;
           v.vacuumTimer = 0.14;
-          const stride = Math.max(1, Math.ceil(popped.length / 8));
+          v.pourStrength = Math.min(1, v.pourStrength + dt * 24);
+
+          // Track exact center of draining funnel clamped neatly inside the open hopper mouth
+          let sumX = 0;
+          for (const g of popped) sumX += g.x;
+          const meanNormX = sumX / popped.length / Math.max(1, this.sand.width - 1);
+          const clampedOffset = Math.max(
+            -hopperHalfNorm * 0.55,
+            Math.min(hopperHalfNorm * 0.55, meanNormX - sandNormX)
+          );
+          v.pourOffsetX += (clampedOffset - v.pourOffsetX) * Math.min(1, dt * 18);
+
+          // Emit crisp vertical falling grains right from the bottom basin lip directly over the bed
+          const maxSpawns = this.reducedMotion ? 5 : 12;
+          const stride = Math.max(1, Math.ceil(popped.length / maxSpawns));
           for (let p = 0; p < popped.length; p += stride) {
             const grain = popped[p]!;
+            const rawGx = grain.x / Math.max(1, this.sand.width - 1);
+            // Keep grain spawn strictly within the vertical pour funnel above the hopper (zero sideways zipping)
+            const funnelX = Math.max(
+              0.01,
+              Math.min(
+                0.99,
+                Math.max(
+                  sandNormX - hopperHalfNorm * 0.46,
+                  Math.min(sandNormX + hopperHalfNorm * 0.46, rawGx)
+                )
+              )
+            );
             this.particles.push({
-              sx: grain.x / this.sand.width,
-              sy: grain.y / this.sand.height,
+              sx: funnelX,
+              sy: 0.94 + (p % 4) * 0.018,
               targetVehicleId: v.id,
               fallbackTx: sandNormX,
               t: 0,
-              duration: 0.15 + (p % 3) * 0.024,
+              duration: 0.085 + (p % 4) * 0.013,
               color: v.bus.color,
-              size: 2.4 + (p % 2) * 0.6,
-              arcOffset: ((p % 5) - 2) * 3.2,
-              shadeDelta: ((p % 3) - 1) * 14,
+              size: 1.8 + (p % 3) * 0.45,
+              arcOffset: ((p % 5) - 2) * 1.1,
+              shadeDelta: ((p % 3) - 1) * 16,
             });
           }
+
+          // Emit tiny tactile landing splash grains inside the open cargo bed
+          if (!this.reducedMotion && this.hopperSplashes.length < 64) {
+            const splashCount = Math.min(3, Math.ceil(popped.length / 10));
+            for (let s = 0; s < splashCount; s++) {
+              const ang = (s / splashCount) * Math.PI * 2 + (nowMs * 0.013 + pHash(v.id, s));
+              const spd = 14 + (s % 3) * 8;
+              this.hopperSplashes.push({
+                vehicleId: v.id,
+                localX: (Math.random() - 0.5) * 4,
+                localY: (Math.random() - 0.5) * 3,
+                vx: Math.cos(ang) * spd,
+                vy: Math.sin(ang) * spd * 0.65 - 8,
+                age: 0,
+                maxAge: 0.16 + (s % 2) * 0.06,
+                color: v.bus.color,
+                size: 1.5 + (s % 2) * 0.5,
+                shadeDelta: s % 2 === 0 ? 18 : -12,
+              });
+            }
+          }
+
           this.haptics.sandTick(nowMs);
         }
+      }
+
+      if (poppedCount === 0) {
+        v.pourStrength = Math.max(0, v.pourStrength - dt * 11);
       }
 
       const remColorInGrid = sandCounts[v.bus.color] ?? 0;
@@ -706,6 +801,18 @@ export class GameEngine {
       pt.t += dt / pt.duration;
       if (pt.t >= 1) {
         this.particles.splice(i, 1);
+      }
+    }
+
+    // Advance landing splash grains inside active hoppers
+    for (let i = this.hopperSplashes.length - 1; i >= 0; i--) {
+      const sp = this.hopperSplashes[i]!;
+      sp.age += dt;
+      sp.localX += sp.vx * dt;
+      sp.localY += sp.vy * dt;
+      sp.vy += 65 * dt;
+      if (sp.age >= sp.maxAge) {
+        this.hopperSplashes.splice(i, 1);
       }
     }
 

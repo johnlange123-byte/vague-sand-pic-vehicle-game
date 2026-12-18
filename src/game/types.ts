@@ -47,6 +47,8 @@ export interface RoadVehicle {
   completed: boolean;
   laneProgress: number; // 0 = upper sand lane, 1 = lower passing lane
   vacuumTimer: number;
+  pourStrength: number; // 0..1 active vertical sand waterfall intensity
+  pourOffsetX: number; // smoothed normalized X offset of drain stream within hopper mouth
   completePopTimer: number;
   turboPuffTimer: number;
 }
@@ -71,8 +73,21 @@ export interface GrainParticle {
   duration: number;
   color: number;
   size: number;
-  arcOffset: number; // horizontal curve offset in px
+  arcOffset: number; // subtle horizontal scatter in px
   shadeDelta: number; // subtle per-grain mineral tone variation
+}
+
+export interface HopperSplash {
+  vehicleId: string;
+  localX: number; // px offset from hopper landing point along road X
+  localY: number; // px offset across road Y
+  vx: number;
+  vy: number;
+  age: number;
+  maxAge: number;
+  color: number;
+  size: number;
+  shadeDelta: number;
 }
 
 export interface CelebrationParticle {
@@ -160,5 +175,10 @@ export interface SaveData {
   highestUnlocked: number;
   completedLevels: number[];
   hapticsEnabled: boolean;
+  iosHapticsEnabled: boolean;
+  reducedMotion: boolean;
   bestMovesByLevel: Record<number, number>;
+  bestTimeByLevel: Record<number, number>;
+  totalLevelsCleared: number;
+  highestEndlessCleared: number;
 }
