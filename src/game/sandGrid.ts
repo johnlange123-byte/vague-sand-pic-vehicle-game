@@ -139,9 +139,9 @@ export class SandGrid {
   }
 
   /**
-   * Advances loose beach-sand cellular automata by `substeps` passes.
-   * Includes gravity acceleration (`vy`), landing momentum scatter, and
-   * dry beach-sand shallow dune relaxation (~26-28 deg repose) while
+   * Advances cohesive kinetic-sand cellular automata by `substeps` passes.
+   * Enforces 1-row vertical steps (zero mid-air tearing), blocked-side diagonal
+   * checks (no corner-tunneling), ~45 deg repose, and same-color cohesion while
    * keeping full-frame packed images at 0% initial slump.
    */
   stepPhysics(substeps = 2): number {
@@ -179,33 +179,8 @@ export class SandGrid {
 
           const belowIdx = belowOffset + x;
           if (this.cells[belowIdx] === 0) {
-            if (trackGlint) {
-              const curVy = Math.min(5, (this.vy[idx] ?? 0) + 1);
-              this.vy[idx] = curVy;
-              let dropY = y + 1;
-              while (
-                dropY < h - 1 &&
-                dropY - y < curVy &&
-                this.cells[(dropY + 1) * w + x] === 0
-              ) {
-                dropY++;
-              }
-              const destIdx = dropY * w + x;
-              // Loose beach landing scatter when striking sand below at speed
-              if (curVy >= 2 && dropY < h - 1 && this.cells[(dropY + 1) * w + x] !== 0) {
-                const belowLandRow = (dropY + 1) * w;
-                const openL = x > 0 && this.cells[belowLandRow + x - 1] === 0;
-                const openR = x < w - 1 && this.cells[belowLandRow + x + 1] === 0;
-                if ((openL || openR) && this.nextRand() < 0.25) {
-                  this.dirBias[idx] =
-                    openL && openR ? (this.nextRand() < 0.5 ? -1 : 1) : openL ? -1 : 1;
-                }
-              }
-              this.swap(idx, destIdx, true);
-            } else {
-              if (this.initVisuals) this.vy[idx] = 0;
-              this.swap(idx, belowIdx, false);
-            }
+            if (this.initVisuals) this.vy[idx] = 0;
+            this.swap(idx, belowIdx, trackGlint);
             moved++;
             continue;
           }
@@ -223,94 +198,66 @@ export class SandGrid {
             continue;
           }
 
-          // Impact impulse when a falling grain hits support below
-          if (trackGlint && this.vy[idx]! > 0) {
-            this.vy[idx] = 0;
-            if (this.dirBias[idx] === 0) {
-              this.dirBias[idx] = this.nextRand() < 0.5 ? -1 : 1;
-            }
-          }
-
-          const canLeft = !belowLeftBlocked;
-          const canRight = !belowRightBlocked;
+          // Require both side and diagonal-below to be empty (no corner-tunneling, ~45 deg repose)
+          const canLeft = !belowLeftBlocked && !sideLeftBlocked;
+          const canRight = !belowRightBlocked && !sideRightBlocked;
 
           if (canLeft && canRight) {
-            const bias = this.initVisuals ? this.dirBias[idx]! : 0;
-            const goLeft =
-              bias !== 0 && this.nextRand() < 0.7 ? bias < 0 : this.nextRand() < 0.5;
-            if (this.initVisuals) {
-              this.dirBias[idx] = goLeft ? -1 : 1;
-              this.vy[idx] = trackGlint ? 1 : 0;
-            }
-            this.swap(idx, belowIdx + (goLeft ? -1 : 1), trackGlint);
-            moved++;
-          } else if (canLeft) {
-            if (this.initVisuals) {
-              this.dirBias[idx] = -1;
-              this.vy[idx] = trackGlint ? 1 : 0;
-            }
-            this.swap(idx, belowIdx - 1, trackGlint);
-            moved++;
-          } else if (canRight) {
-            if (this.initVisuals) {
-              this.dirBias[idx] = 1;
-              this.vy[idx] = trackGlint ? 1 : 0;
-            }
-            this.swap(idx, belowIdx + 1, trackGlint);
-            moved++;
-          } else if (trackGlint) {
-            // Loose dry beach-sand shallow dune repose (~26-28 deg)
-            const rollLeft2 =
-              x >= 2 &&
-              !sideLeftBlocked &&
-              this.cells[belowOffset + x - 2] === 0;
-            const rollRight2 =
-              x <= w - 3 &&
-              !sideRightBlocked &&
-              this.cells[belowOffset + x + 2] === 0;
-
-            if ((rollLeft2 || rollRight2) && this.nextRand() < 0.74) {
-              const bias = this.dirBias[idx]!;
-              const goLeft =
-                rollLeft2 && rollRight2
-                  ? bias !== 0 && this.nextRand() < 0.7
-                    ? bias < 0
-                    : this.nextRand() < 0.5
-                  : rollLeft2;
-              this.dirBias[idx] = goLeft ? -1 : 1;
-              this.swap(idx, rowOffset + x + (goLeft ? -1 : 1), true);
-              moved++;
-              continue;
-            }
-
-            // 3-step gentle beach toe/crest softening on exposed surface grains
-            const surfaceExposed = y === 0 || this.cells[(y - 1) * w + x] === 0;
-            if (surfaceExposed) {
-              const rollLeft3 =
-                x >= 3 &&
-                !sideLeftBlocked &&
-                this.cells[rowOffset + x - 2] === 0 &&
-                this.cells[belowOffset + x - 3] === 0;
-              const rollRight3 =
-                x <= w - 4 &&
-                !sideRightBlocked &&
-                this.cells[rowOffset + x + 2] === 0 &&
-                this.cells[belowOffset + x + 3] === 0;
-              if ((rollLeft3 || rollRight3) && this.nextRand() < 0.38) {
-                const bias = this.dirBias[idx]!;
-                const goLeft =
-                  rollLeft3 && rollRight3
-                    ? bias !== 0 && this.nextRand() < 0.7
-                      ? bias < 0
-                      : this.nextRand() < 0.5
-                    : rollLeft3;
-                this.dirBias[idx] = goLeft ? -1 : 1;
-                this.swap(idx, rowOffset + x + (goLeft ? -1 : 1), true);
-                moved++;
-                continue;
+            const c = this.cells[idx]!;
+            const sameAbove = y > 0 && this.cells[(y - 1) * w + x] === c;
+            if (!trackGlint || this.nextRand() < (sameAbove ? 0.80 : 0.95)) {
+              let goLeft: boolean;
+              if (trackGlint) {
+                const leftMatch =
+                  (x >= 2 && this.cells[belowIdx - 2] === c) ||
+                  (y + 2 < h && this.cells[(y + 2) * w + x - 1] === c);
+                const rightMatch =
+                  (x <= w - 3 && this.cells[belowIdx + 2] === c) ||
+                  (y + 2 < h && this.cells[(y + 2) * w + x + 1] === c);
+                if (leftMatch && !rightMatch) {
+                  goLeft = this.nextRand() < 0.82;
+                } else if (rightMatch && !leftMatch) {
+                  goLeft = this.nextRand() >= 0.82;
+                } else {
+                  goLeft = this.nextRand() < 0.5;
+                }
+              } else {
+                goLeft = this.nextRand() < 0.5;
               }
+              if (this.initVisuals) {
+                this.dirBias[idx] = 0;
+                this.vy[idx] = 0;
+              }
+              this.swap(idx, belowIdx + (goLeft ? -1 : 1), trackGlint);
+              moved++;
             }
-
+          } else if (canLeft) {
+            const c = this.cells[idx]!;
+            const sameCling =
+              (x < w - 1 && this.cells[idx + 1] === c) ||
+              (y > 0 && this.cells[(y - 1) * w + x] === c);
+            if (!trackGlint || this.nextRand() < (sameCling ? 0.80 : 0.95)) {
+              if (this.initVisuals) {
+                this.dirBias[idx] = 0;
+                this.vy[idx] = 0;
+              }
+              this.swap(idx, belowIdx - 1, trackGlint);
+              moved++;
+            }
+          } else if (canRight) {
+            const c = this.cells[idx]!;
+            const sameCling =
+              (x > 0 && this.cells[idx - 1] === c) ||
+              (y > 0 && this.cells[(y - 1) * w + x] === c);
+            if (!trackGlint || this.nextRand() < (sameCling ? 0.80 : 0.95)) {
+              if (this.initVisuals) {
+                this.dirBias[idx] = 0;
+                this.vy[idx] = 0;
+              }
+              this.swap(idx, belowIdx + 1, trackGlint);
+              moved++;
+            }
+          } else if (this.initVisuals) {
             this.dirBias[idx] = 0;
           }
         }
@@ -495,8 +442,8 @@ export class SandGrid {
         const idx = row + x;
         if (this.cells[idx] === color) {
           // Strong floor-lip priority draws cleanly from the bottom hourglass spout first
-          const jitter = (((x * 7 + y * 13) & 3) - 1.5) * 0.22;
-          const score = (h - 1 - y) * 6.0 + Math.abs(x - centerX) * 0.85 + jitter;
+          const jitter = (((x * 7 + y * 13) & 3) - 1.5) * 0.14;
+          const score = (h - 1 - y) * 6.5 + Math.abs(x - centerX) * 1.15 + jitter;
           candidates.push({ idx, x, y, score });
         }
       }

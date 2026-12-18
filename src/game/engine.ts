@@ -803,8 +803,8 @@ export class GameEngine {
       const halfLen = this.getVehicleRoadLength(v.bus) * 0.5;
       const hopperRoadX = this.getVehicleHopperCenterRoadX(v);
       const hopperHalfNorm = Math.max(
-        0.048,
-        Math.min(0.088, halfLen * (v.bus.kind === 'pickup' ? 0.44 : 0.58))
+        0.036,
+        Math.min(0.064, halfLen * (v.bus.kind === 'pickup' ? 0.36 : 0.46))
       );
 
       let poppedCount = 0;
@@ -831,13 +831,13 @@ export class GameEngine {
           for (const g of popped) sumX += g.x;
           const meanNormX = sumX / popped.length / Math.max(1, this.sand.width - 1);
           const clampedOffset = Math.max(
-            -hopperHalfNorm * 0.55,
-            Math.min(hopperHalfNorm * 0.55, meanNormX - sandNormX)
+            -hopperHalfNorm * 0.32,
+            Math.min(hopperHalfNorm * 0.32, meanNormX - sandNormX)
           );
           v.pourOffsetX += (clampedOffset - v.pourOffsetX) * Math.min(1, dt * 18);
 
           // Emit crisp vertical falling grains right from the bottom basin lip directly over the bed
-          const maxSpawns = this.reducedMotion ? 5 : 12;
+          const maxSpawns = this.reducedMotion ? 4 : 8;
           const stride = Math.max(1, Math.ceil(popped.length / maxSpawns));
           for (let p = 0; p < popped.length; p += stride) {
             const grain = popped[p]!;
@@ -848,8 +848,8 @@ export class GameEngine {
               Math.min(
                 0.99,
                 Math.max(
-                  sandNormX - hopperHalfNorm * 0.46,
-                  Math.min(sandNormX + hopperHalfNorm * 0.46, rawGx)
+                  sandNormX - hopperHalfNorm * 0.18,
+                  Math.min(sandNormX + hopperHalfNorm * 0.18, rawGx)
                 )
               )
             );
@@ -859,11 +859,11 @@ export class GameEngine {
               targetVehicleId: v.id,
               fallbackTx: sandNormX,
               t: 0,
-              duration: 0.085 + (p % 4) * 0.013,
+              duration: 0.07 + (p % 3) * 0.01,
               color: v.bus.color,
-              size: 1.8 + (p % 3) * 0.45,
-              arcOffset: ((p % 5) - 2) * 1.1,
-              shadeDelta: ((p % 3) - 1) * 16,
+              size: 1.5 + (p % 3) * 0.3,
+              arcOffset: ((p % 5) - 2) * 0.35,
+              shadeDelta: ((p % 3) - 1) * 12,
             });
           }
 
@@ -872,17 +872,17 @@ export class GameEngine {
             const splashCount = Math.min(3, Math.ceil(popped.length / 10));
             for (let s = 0; s < splashCount; s++) {
               const ang = (s / splashCount) * Math.PI * 2 + (nowMs * 0.013 + pHash(v.id, s));
-              const spd = 14 + (s % 3) * 8;
+              const spd = 5 + (s % 3) * 2.5;
               this.hopperSplashes.push({
                 vehicleId: v.id,
-                localX: (Math.random() - 0.5) * 4,
-                localY: (Math.random() - 0.5) * 3,
-                vx: Math.cos(ang) * spd,
-                vy: Math.sin(ang) * spd * 0.65 - 8,
+                localX: (Math.random() - 0.5) * 2.2,
+                localY: (Math.random() - 0.5) * 1.4,
+                vx: Math.cos(ang) * spd * 0.75,
+                vy: Math.sin(ang) * spd * 0.35 - 3.5,
                 age: 0,
-                maxAge: 0.16 + (s % 2) * 0.06,
+                maxAge: 0.11 + (s % 2) * 0.035,
                 color: v.bus.color,
-                size: 1.5 + (s % 2) * 0.5,
+                size: 1.2 + (s % 2) * 0.3,
                 shadeDelta: s % 2 === 0 ? 18 : -12,
               });
             }
@@ -917,14 +917,14 @@ export class GameEngine {
       sp.age += dt;
       sp.localX += sp.vx * dt;
       sp.localY += sp.vy * dt;
-      sp.vy += 65 * dt;
+      sp.vy += 48 * dt;
       if (sp.age >= sp.maxAge) {
         this.hopperSplashes.splice(i, 1);
       }
     }
 
-    // Step falling beach-sand physics AFTER draining so cavities refill smoothly on the same frame
-    this.sand.stepPhysics(this.sand.height >= 200 ? 3 : 4);
+    // Step cohesive kinetic-sand physics AFTER draining so cavities refill smoothly on the same frame
+    this.sand.stepPhysics(this.sand.height >= 200 ? 4 : 3);
 
     // Win check
     const totalLeft = this.sand.totalGrains();

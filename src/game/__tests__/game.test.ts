@@ -666,21 +666,38 @@ describe('GameEngine animations, mystery vehicles, and full sweep win', () => {
     expect(engine.sand.recentMoved.every((v) => v === 0)).toBe(true);
   });
 
-  it('accelerates elevated sand under gravity, settles to soft beach dune slope, and drains floor lip first', () => {
-    // 1. Gravity acceleration: single elevated grain drops > 3 rows in a single stepPhysics(2) call
-    const fallCells = new Uint8Array(SAND_WIDTH * SAND_HEIGHT);
-    fallCells[5 * SAND_WIDTH + 80] = 2;
-    const fallGrid = new SandGrid(SAND_WIDTH, SAND_HEIGHT, fallCells, 11);
-    fallGrid.stepPhysics(2);
-    // Pass 1 drops 1 row (vy=1 -> y=6), Pass 2 accelerates (vy=2 -> y=8)
-    let foundY = -1;
-    for (let y = 0; y < SAND_HEIGHT; y++) {
-      if (fallGrid.cells[y * SAND_WIDTH + 80] === 2) foundY = y;
+  it('keeps falling columns packed without tearing, blocks corner tunneling, forms ~45° kinetic dunes, and tightens pour dispersion', () => {
+    // 1. Zero mid-air column tearing: contiguous 20-grain vertical column stays 100% intact across falls
+    const colFallCells = new Uint8Array(SAND_WIDTH * SAND_HEIGHT);
+    for (let y = 40; y < 60; y++) {
+      colFallCells[y * SAND_WIDTH + 80] = 2;
     }
-    expect(foundY).toBeGreaterThanOrEqual(8);
-    expect(fallGrid.totalGrains()).toBe(1);
+    const fallGrid = new SandGrid(SAND_WIDTH, SAND_HEIGHT, colFallCells, 11);
+    for (let step = 0; step < 5; step++) {
+      fallGrid.stepPhysics(4);
+      expect(fallGrid.totalGrains()).toBe(20);
+      let minY = SAND_HEIGHT;
+      let maxY = -1;
+      for (let y = 0; y < SAND_HEIGHT; y++) {
+        if (fallGrid.cells[y * SAND_WIDTH + 80] === 2) {
+          minY = Math.min(minY, y);
+          maxY = Math.max(maxY, y);
+        }
+      }
+      expect(maxY - minY + 1).toBe(20);
+    }
 
-    // 2. Narrow tall column spreads into a wider loose beach-sand dune (base width > 2.2x peak height)
+    // 2. Zero diagonal corner-tunneling across a blocked horizontal neighbor
+    const tunnelCells = new Uint8Array(SAND_WIDTH * SAND_HEIGHT);
+    tunnelCells[(SAND_HEIGHT - 2) * SAND_WIDTH + (SAND_WIDTH - 2)] = 1;
+    tunnelCells[(SAND_HEIGHT - 2) * SAND_WIDTH + (SAND_WIDTH - 1)] = 2;
+    tunnelCells[(SAND_HEIGHT - 1) * SAND_WIDTH + (SAND_WIDTH - 1)] = 1;
+    const tunnelGrid = new SandGrid(SAND_WIDTH, SAND_HEIGHT, tunnelCells, 22);
+    tunnelGrid.stepPhysics(1);
+    expect(tunnelGrid.cells[(SAND_HEIGHT - 1) * SAND_WIDTH + (SAND_WIDTH - 2)]).toBe(1);
+    expect(tunnelGrid.cells[(SAND_HEIGHT - 2) * SAND_WIDTH + (SAND_WIDTH - 1)]).toBe(2);
+
+    // 3. Cohesive ~45° kinetic repose (narrower than watery 22-26 deg dunes, broader than a sheer pillar)
     const colCells = new Uint8Array(SAND_WIDTH * SAND_HEIGHT);
     for (let y = SAND_HEIGHT - 24; y < SAND_HEIGHT; y++) {
       for (let x = 76; x < 84; x++) colCells[y * SAND_WIDTH + x] = 3;
@@ -689,7 +706,7 @@ describe('GameEngine animations, mystery vehicles, and full sweep win', () => {
     const duneTotal = duneGrid.totalGrains();
     let duneSettled = false;
     for (let i = 0; i < 200; i++) {
-      if (duneGrid.stepPhysics(3) === 0) {
+      if (duneGrid.stepPhysics(4) === 0) {
         duneSettled = true;
         break;
       }
@@ -715,9 +732,10 @@ describe('GameEngine animations, mystery vehicles, and full sweep win', () => {
     }
     const baseWidth = maxFloorX - minFloorX + 1;
     const duneHeight = SAND_HEIGHT - peakY;
-    expect(baseWidth).toBeGreaterThan(duneHeight * 2.2);
+    expect(baseWidth).toBeGreaterThanOrEqual(duneHeight * 1.5);
+    expect(baseWidth).toBeLessThanOrEqual(duneHeight * 2.5);
 
-    // 3. Floor-lip hourglass drain prioritizes bottom floor row across spout before upper rows
+    // 4. Floor-lip hourglass drain prioritizes bottom floor row across spout before upper rows
     const spoutCells = new Uint8Array(SAND_WIDTH * SAND_HEIGHT);
     const cx = Math.floor(SAND_WIDTH * 0.5);
     for (let y = SAND_HEIGHT - 6; y < SAND_HEIGHT; y++) {
@@ -729,6 +747,39 @@ describe('GameEngine animations, mystery vehicles, and full sweep win', () => {
     for (const g of popped) {
       expect(g.y).toBeGreaterThanOrEqual(SAND_HEIGHT - 2);
     }
+
+    // 5. Tight pour particle & splash dispersion during active Level 1 pouring
+    const lv1 = getLevel(1);
+    const pourEngine = new GameEngine(lv1, new HapticsEngine(false));
+    const reachable = pourEngine.sand.getReachableColors();
+    const matchBus = pourEngine.parkedBuses.find(
+      (b) =>
+        reachable.has(b.color) &&
+        checkBusPath(b, pourEngine.parkedBuses, lv1.config.cols, lv1.config.rows).unblocked
+    );
+    expect(matchBus).toBeDefined();
+    expect(pourEngine.tapBus(matchBus!.id).ok).toBe(true);
+
+    let checkedParticles = 0;
+    let checkedSplashes = 0;
+    for (let f = 0; f < 260; f++) {
+      pourEngine.update(0.03, f * 30);
+      for (const pt of pourEngine.particles) {
+        const tv = pourEngine.roadVehicles.find((v) => v.id === pt.targetVehicleId);
+        const hopperCenter = tv
+          ? Math.max(0, Math.min(1, pourEngine.getVehicleHopperCenterRoadX(tv)))
+          : pt.fallbackTx;
+        expect(Math.abs(pt.sx - hopperCenter)).toBeLessThanOrEqual(0.06);
+        expect(Math.abs(pt.arcOffset)).toBeLessThanOrEqual(1.0);
+        checkedParticles++;
+      }
+      for (const sp of pourEngine.hopperSplashes) {
+        expect(Math.hypot(sp.vx, sp.vy)).toBeLessThanOrEqual(16);
+        checkedSplashes++;
+      }
+    }
+    expect(checkedParticles).toBeGreaterThan(0);
+    expect(checkedSplashes).toBeGreaterThan(0);
   });
 
   it('scores 100 Perfect with 0 added slots, deducts 25 per slot up to 2 slots, and restores on Undo', () => {

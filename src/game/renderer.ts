@@ -1669,8 +1669,8 @@ export class GameRenderer {
       const landY = this.getRoadVehicleCenterY(layout, rv);
       const spanY = Math.max(8, landY - lipY);
 
-      const topW = Math.min(12.5, Math.max(5.0, localW * 0.40)) * (0.45 + 0.55 * s);
-      const botW = topW * 0.74; // Narrows naturally under gravity (never flares like a suction cone)
+      const topW = Math.min(8.5, Math.max(3.8, localW * 0.28)) * (0.52 + 0.48 * s);
+      const botW = topW * 0.78; // Narrows naturally under gravity (never flares like a suction cone)
 
       // Subtle dark drain-lip chute recess + warm rim highlight where sand spills out of the bottom bezel
       ctx.fillStyle = `rgba(31, 28, 24, ${(0.28 * s).toFixed(3)})`;
@@ -1687,13 +1687,24 @@ export class GameRenderer {
       ctx.lineTo(landX - botW * 0.5, landY);
       ctx.closePath();
       ctx.fillStyle = def.hex;
-      ctx.globalAlpha = 0.62 * s;
+      ctx.globalAlpha = 0.88 * s;
+      ctx.fill();
+
+      // Subtle inner sunlit thread so stream reads as solid flowing sand
+      ctx.beginPath();
+      ctx.moveTo(pourX - topW * 0.18, lipY);
+      ctx.lineTo(pourX + topW * 0.18, lipY);
+      ctx.lineTo(landX + botW * 0.17, landY);
+      ctx.lineTo(landX - botW * 0.17, landY);
+      ctx.closePath();
+      ctx.fillStyle = def.lightHex;
+      ctx.globalAlpha = 0.28 * s;
       ctx.fill();
       ctx.globalAlpha = 1;
 
       // Individual gravity-accelerated falling mineral grains along the waterfall
       const seed = hashBusId(rv.bus.id);
-      const grainCount = engine.reducedMotion ? 16 : 36;
+      const grainCount = engine.reducedMotion ? 18 : 42;
       const flowSpeed = 0.0052; // cycles per ms (~190ms drop across bezel)
       for (let i = 0; i < grainCount; i++) {
         const h = Math.imul(seed ^ (i * 2654435761), 1597334677) >>> 0;
@@ -1701,7 +1712,7 @@ export class GameRenderer {
         // Real gravity acceleration curve (faster near bottom)
         const gy = lipY + spanY * (0.28 * phase + 0.72 * phase * phase);
         const halfWAtY = (topW * (1 - phase) + botW * phase) * 0.5;
-        const laneFrac = (((h >> 10) % 100) / 50 - 1) * 1.12;
+        const laneFrac = (((h >> 10) % 100) / 50 - 1) * 0.78;
         const centerAtY = pourX + (landX - pourX) * phase;
         const gx = centerAtY + laneFrac * halfWAtY;
 
@@ -1709,8 +1720,8 @@ export class GameRenderer {
         ctx.fillStyle =
           shadePick === 0 ? def.lightHex : shadePick === 1 ? def.darkHex : def.hex;
         ctx.globalAlpha = Math.min(1, s * (0.72 + (1 - Math.abs(laneFrac) * 0.35) * 0.28));
-        const sz = 1.5 + ((h >> 22) % 3) * 0.45;
-        ctx.fillRect(gx - sz * 0.5, gy - sz * 0.5, sz, sz * (1.05 + phase * 0.45));
+        const sz = 1.25 + ((h >> 22) % 3) * 0.3;
+        ctx.fillRect(gx - sz * 0.5, gy - sz * 0.5, sz, sz * (1.1 + phase * 0.35));
       }
       ctx.globalAlpha = 1;
 
@@ -1718,7 +1729,7 @@ export class GameRenderer {
       ctx.fillStyle = def.lightHex;
       ctx.globalAlpha = 0.78 * s;
       ctx.beginPath();
-      ctx.ellipse(landX, landY, botW * 0.72, Math.max(2, botW * 0.36), 0, 0, Math.PI * 2);
+      ctx.ellipse(landX, landY, botW * 0.58, Math.max(2, botW * 0.36), 0, 0, Math.PI * 2);
       ctx.fill();
       ctx.globalAlpha = 1;
     }
@@ -1740,7 +1751,7 @@ export class GameRenderer {
       // Keep flight tightly vertical (avoid long diagonal sideways streaks across the bezel)
       const rawT = Math.min(1, pt.t);
       const t = rawT * (0.35 + 0.65 * rawT);
-      const clampedStartX = Math.max(tx - 16, Math.min(tx + 16, sx));
+      const clampedStartX = Math.max(tx - 5, Math.min(tx + 5, sx));
       const px = clampedStartX + (tx - clampedStartX) * t + pt.arcOffset * Math.sin(rawT * Math.PI);
       const py = sy + (ty - sy) * t;
 
