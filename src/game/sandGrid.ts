@@ -1,20 +1,22 @@
-export const SAND_WIDTH = 160;
-export const SAND_HEIGHT = 124;
-export const SAND_WIDTH_GRAND = 192;
-export const SAND_HEIGHT_GRAND = 148;
-export const SAND_WIDTH_COLOSSUS = 224;
-export const SAND_HEIGHT_COLOSSUS = 172;
+export const SAND_WIDTH = 320;
+export const SAND_HEIGHT = 248;
+export const SAND_WIDTH_GRAND = SAND_WIDTH;
+export const SAND_HEIGHT_GRAND = SAND_HEIGHT;
+export const SAND_WIDTH_COLOSSUS = SAND_WIDTH;
+export const SAND_HEIGHT_COLOSSUS = SAND_HEIGHT;
 export const DRAIN_ZONE_ROWS = 8;
 
 export class SandGrid {
   readonly width: number;
   readonly height: number;
+  readonly initVisuals: boolean;
   cells: Uint8Array;
   shade: Int8Array;
   vy: Uint8Array;
   dirBias: Int8Array;
   recentMoved: Uint8Array;
   lastMovedCount = 0;
+  renderDirty = true;
   private hasRecentMoved = false;
   private tickCount = 0;
   private rngState: number;
@@ -23,22 +25,26 @@ export class SandGrid {
     width = SAND_WIDTH,
     height = SAND_HEIGHT,
     initialCells?: Uint8Array,
-    seed = 1337
+    seed = 1337,
+    initVisuals = true
   ) {
     this.width = width;
     this.height = height;
+    this.initVisuals = initVisuals;
     const len = width * height;
     this.cells = new Uint8Array(len);
-    this.shade = new Int8Array(len);
-    this.vy = new Uint8Array(len);
-    this.dirBias = new Int8Array(len);
-    this.recentMoved = new Uint8Array(len);
+    this.shade = initVisuals ? new Int8Array(len) : new Int8Array(0);
+    this.vy = initVisuals ? new Uint8Array(len) : new Uint8Array(0);
+    this.dirBias = initVisuals ? new Int8Array(len) : new Int8Array(0);
+    this.recentMoved = initVisuals ? new Uint8Array(len) : new Uint8Array(0);
     this.rngState = seed >>> 0 || 1;
 
     if (initialCells) {
       this.cells.set(initialCells.subarray(0, len));
     }
-    this.initShade();
+    if (initVisuals) {
+      this.initShade();
+    }
   }
 
   private nextRand(): number {
@@ -49,14 +55,18 @@ export class SandGrid {
   }
 
   private initShade(): void {
+    if (!this.initVisuals) return;
     const w = this.width;
     const len = this.cells.length;
     for (let i = 0; i < len; i++) {
       const y = Math.floor(i / w);
-      const strata = Math.round(Math.sin(y * 0.45) * 3);
-      const base = Math.floor(this.nextRand() * 27) - 13; // -13..+13
-      const fleck = this.nextRand() < 0.07 ? 15 + Math.floor(this.nextRand() * 6) : 0;
-      const val = Math.max(-24, Math.min(24, base + strata + fleck));
+      const x = i - y * w;
+      const strata = Math.round(Math.sin(y * 0.22 + Math.sin(x * 0.05) * 1.4) * 2.5);
+      const base = Math.floor(this.nextRand() * 23) - 11; // -11..+11
+      const r = this.nextRand();
+      const fleck =
+        r < 0.06 ? 10 + Math.floor(this.nextRand() * 5) : r > 0.95 ? -(8 + Math.floor(this.nextRand() * 5)) : 0;
+      const val = Math.max(-20, Math.min(20, base + strata + fleck));
       this.shade[i] = val;
     }
   }
@@ -64,13 +74,16 @@ export class SandGrid {
   loadCells(source: Uint8Array, seed = 1337): void {
     this.cells.fill(0);
     this.cells.set(source.subarray(0, this.cells.length));
-    this.vy.fill(0);
-    this.dirBias.fill(0);
-    this.recentMoved.fill(0);
+    if (this.initVisuals) {
+      this.vy.fill(0);
+      this.dirBias.fill(0);
+      this.recentMoved.fill(0);
+    }
     this.hasRecentMoved = false;
     this.rngState = seed >>> 0 || 1;
     this.lastMovedCount = 0;
     this.tickCount = 0;
+    this.renderDirty = true;
     this.initShade();
   }
 
@@ -83,18 +96,23 @@ export class SandGrid {
 
   restoreState(cells: Uint8Array, shade: Int8Array): void {
     this.cells.set(cells);
-    this.shade.set(shade);
-    this.vy.fill(0);
-    this.dirBias.fill(0);
-    this.recentMoved.fill(0);
+    if (this.initVisuals && shade.length === this.shade.length) {
+      this.shade.set(shade);
+      this.vy.fill(0);
+      this.dirBias.fill(0);
+      this.recentMoved.fill(0);
+    }
     this.hasRecentMoved = false;
     this.lastMovedCount = 0;
+    this.renderDirty = true;
   }
 
   private swap(a: number, b: number, markMoved = false): void {
     const tmpCell = this.cells[a]!;
     this.cells[a] = this.cells[b]!;
     this.cells[b] = tmpCell;
+
+    if (!this.initVisuals) return;
 
     const tmpShade = this.shade[a]!;
     this.shade[a] = this.shade[b]!;
@@ -129,7 +147,7 @@ export class SandGrid {
   stepPhysics(substeps = 2): number {
     const w = this.width;
     const h = this.height;
-    const trackGlint = substeps >= 2;
+    const trackGlint = this.initVisuals && substeps >= 2;
     let totalMoved = 0;
 
     if (trackGlint && this.hasRecentMoved) {
@@ -162,7 +180,7 @@ export class SandGrid {
           const belowIdx = belowOffset + x;
           if (this.cells[belowIdx] === 0) {
             if (trackGlint) {
-              const curVy = Math.min(4, (this.vy[idx] ?? 0) + 1);
+              const curVy = Math.min(5, (this.vy[idx] ?? 0) + 1);
               this.vy[idx] = curVy;
               let dropY = y + 1;
               while (
@@ -185,10 +203,23 @@ export class SandGrid {
               }
               this.swap(idx, destIdx, true);
             } else {
-              this.vy[idx] = 0;
+              if (this.initVisuals) this.vy[idx] = 0;
               this.swap(idx, belowIdx, false);
             }
             moved++;
+            continue;
+          }
+
+          // Fast interior resting skip: surrounded on bottom & sides -> cannot slide
+          const belowLeftBlocked = x === 0 || this.cells[belowIdx - 1] !== 0;
+          const belowRightBlocked = x === w - 1 || this.cells[belowIdx + 1] !== 0;
+          const sideLeftBlocked = x === 0 || this.cells[idx - 1] !== 0;
+          const sideRightBlocked = x === w - 1 || this.cells[idx + 1] !== 0;
+          if (belowLeftBlocked && belowRightBlocked && sideLeftBlocked && sideRightBlocked) {
+            if (this.initVisuals) {
+              this.vy[idx] = 0;
+              this.dirBias[idx] = 0;
+            }
             continue;
           }
 
@@ -200,36 +231,42 @@ export class SandGrid {
             }
           }
 
-          const canLeft = x > 0 && this.cells[belowOffset + x - 1] === 0;
-          const canRight = x < w - 1 && this.cells[belowOffset + x + 1] === 0;
+          const canLeft = !belowLeftBlocked;
+          const canRight = !belowRightBlocked;
 
           if (canLeft && canRight) {
-            const bias = this.dirBias[idx]!;
+            const bias = this.initVisuals ? this.dirBias[idx]! : 0;
             const goLeft =
               bias !== 0 && this.nextRand() < 0.7 ? bias < 0 : this.nextRand() < 0.5;
-            this.dirBias[idx] = goLeft ? -1 : 1;
-            this.vy[idx] = trackGlint ? 1 : 0;
-            this.swap(idx, belowOffset + x + (goLeft ? -1 : 1), trackGlint);
+            if (this.initVisuals) {
+              this.dirBias[idx] = goLeft ? -1 : 1;
+              this.vy[idx] = trackGlint ? 1 : 0;
+            }
+            this.swap(idx, belowIdx + (goLeft ? -1 : 1), trackGlint);
             moved++;
           } else if (canLeft) {
-            this.dirBias[idx] = -1;
-            this.vy[idx] = trackGlint ? 1 : 0;
-            this.swap(idx, belowOffset + x - 1, trackGlint);
+            if (this.initVisuals) {
+              this.dirBias[idx] = -1;
+              this.vy[idx] = trackGlint ? 1 : 0;
+            }
+            this.swap(idx, belowIdx - 1, trackGlint);
             moved++;
           } else if (canRight) {
-            this.dirBias[idx] = 1;
-            this.vy[idx] = trackGlint ? 1 : 0;
-            this.swap(idx, belowOffset + x + 1, trackGlint);
+            if (this.initVisuals) {
+              this.dirBias[idx] = 1;
+              this.vy[idx] = trackGlint ? 1 : 0;
+            }
+            this.swap(idx, belowIdx + 1, trackGlint);
             moved++;
           } else if (trackGlint) {
             // Loose dry beach-sand shallow dune repose (~26-28 deg)
             const rollLeft2 =
               x >= 2 &&
-              this.cells[rowOffset + x - 1] === 0 &&
+              !sideLeftBlocked &&
               this.cells[belowOffset + x - 2] === 0;
             const rollRight2 =
               x <= w - 3 &&
-              this.cells[rowOffset + x + 1] === 0 &&
+              !sideRightBlocked &&
               this.cells[belowOffset + x + 2] === 0;
 
             if ((rollLeft2 || rollRight2) && this.nextRand() < 0.74) {
@@ -251,12 +288,12 @@ export class SandGrid {
             if (surfaceExposed) {
               const rollLeft3 =
                 x >= 3 &&
-                this.cells[rowOffset + x - 1] === 0 &&
+                !sideLeftBlocked &&
                 this.cells[rowOffset + x - 2] === 0 &&
                 this.cells[belowOffset + x - 3] === 0;
               const rollRight3 =
                 x <= w - 4 &&
-                this.cells[rowOffset + x + 1] === 0 &&
+                !sideRightBlocked &&
                 this.cells[rowOffset + x + 2] === 0 &&
                 this.cells[belowOffset + x + 3] === 0;
               if ((rollLeft3 || rollRight3) && this.nextRand() < 0.38) {
@@ -282,6 +319,7 @@ export class SandGrid {
       totalMoved += moved;
     }
 
+    if (totalMoved > 0) this.renderDirty = true;
     this.lastMovedCount = totalMoved;
     return totalMoved;
   }
@@ -311,15 +349,17 @@ export class SandGrid {
           if (writeY !== y) {
             const writeIdx = writeY * w + x;
             this.cells[writeIdx] = c;
-            this.shade[writeIdx] = this.shade[readIdx]!;
+            if (this.initVisuals) this.shade[writeIdx] = this.shade[readIdx]!;
             this.cells[readIdx] = 0;
           }
           writeY--;
         }
       }
     }
-    this.vy.fill(0);
-    this.dirBias.fill(0);
+    if (this.initVisuals) {
+      this.vy.fill(0);
+      this.dirBias.fill(0);
+    }
     for (let i = 0; i < slideSteps; i++) {
       if (this.stepPhysics(1) === 0) break;
     }
@@ -329,9 +369,9 @@ export class SandGrid {
    * Scales bottom drain-zone thickness proportionally with grid height.
    */
   getDrainZoneRows(): number {
-    return this.height <= SAND_HEIGHT
+    return this.height <= 124
       ? DRAIN_ZONE_ROWS
-      : Math.max(DRAIN_ZONE_ROWS, Math.round(this.height * 0.068));
+      : Math.max(DRAIN_ZONE_ROWS, Math.round(this.height * 0.045));
   }
 
   /**
@@ -354,6 +394,7 @@ export class SandGrid {
         }
       }
     }
+    if (popped > 0) this.renderDirty = true;
     return popped;
   }
 
@@ -455,7 +496,7 @@ export class SandGrid {
         if (this.cells[idx] === color) {
           // Strong floor-lip priority draws cleanly from the bottom hourglass spout first
           const jitter = (((x * 7 + y * 13) & 3) - 1.5) * 0.22;
-          const score = (h - 1 - y) * 5.4 + Math.abs(x - centerX) * 0.85 + jitter;
+          const score = (h - 1 - y) * 6.0 + Math.abs(x - centerX) * 0.85 + jitter;
           candidates.push({ idx, x, y, score });
         }
       }
@@ -469,10 +510,13 @@ export class SandGrid {
     for (let i = 0; i < limit; i++) {
       const pick = candidates[i]!;
       this.cells[pick.idx] = 0;
-      this.vy[pick.idx] = 0;
-      this.dirBias[pick.idx] = 0;
+      if (this.initVisuals) {
+        this.vy[pick.idx] = 0;
+        this.dirBias[pick.idx] = 0;
+      }
       popped.push({ x: pick.x, y: pick.y });
     }
+    if (popped.length > 0) this.renderDirty = true;
     return popped;
   }
 

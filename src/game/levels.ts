@@ -26,6 +26,38 @@ interface CampaignBlueprint {
   paint: PixelPainter;
 }
 
+function upscale2xEPX(src: Uint8Array, sw: number, sh: number): Uint8Array {
+  const dw = sw * 2;
+  const dh = sh * 2;
+  const dst = new Uint8Array(dw * dh);
+  for (let y = 0; y < sh; y++) {
+    const yUp = y > 0 ? y - 1 : 0;
+    const yDn = y < sh - 1 ? y + 1 : sh - 1;
+    for (let x = 0; x < sw; x++) {
+      const xLt = x > 0 ? x - 1 : 0;
+      const xRt = x < sw - 1 ? x + 1 : sw - 1;
+      const p = src[y * sw + x]!;
+      const a = src[yUp * sw + x]!;
+      const b = src[y * sw + xRt]!;
+      const c = src[y * sw + xLt]!;
+      const d = src[yDn * sw + x]!;
+
+      const p0 = c === a && c !== d && a !== b ? a : p;
+      const p1 = a === b && a !== c && b !== d ? b : p;
+      const p2 = d === c && d !== b && c !== a ? c : p;
+      const p3 = b === d && b !== a && d !== c ? d : p;
+
+      const dy = y * 2;
+      const dx = x * 2;
+      dst[dy * dw + dx] = p0;
+      dst[dy * dw + dx + 1] = p1;
+      dst[(dy + 1) * dw + dx] = p2;
+      dst[(dy + 1) * dw + dx + 1] = p3;
+    }
+  }
+  return dst;
+}
+
 function buildMosaic(paint: PixelPainter, width = SAND_WIDTH, height = SAND_HEIGHT): Uint8Array {
   const cells = new Uint8Array(width * height);
   const setPixel: SetPx = (x, y, color) => {
@@ -35,7 +67,7 @@ function buildMosaic(paint: PixelPainter, width = SAND_WIDTH, height = SAND_HEIG
     cells[iy * width + ix] = color;
   };
   paint(setPixel, width, height);
-  const grid = new SandGrid(width, height, cells, 1);
+  const grid = new SandGrid(width, height, cells, 1, false);
   grid.settleCompletely(180);
   return new Uint8Array(grid.cells);
 }
@@ -1801,7 +1833,10 @@ export function getLevel(levelId: number): LevelDef {
   if (blueprint) {
     const sandW = blueprint.width ?? SAND_WIDTH;
     const sandH = blueprint.height ?? SAND_HEIGHT;
-    const sandCells = buildMosaic(blueprint.paint, sandW, sandH);
+    const sandCells =
+      blueprint.id <= 45
+        ? upscale2xEPX(buildMosaic(blueprint.paint, 160, 124), 160, 124)
+        : buildMosaic(blueprint.paint, sandW, sandH);
     const buses = generateSolvableParkingLot(
       sandCells,
       sandW,

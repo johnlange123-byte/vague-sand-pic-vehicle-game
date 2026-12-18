@@ -3,10 +3,15 @@ import {
   type ExitPads,
   sampleExitPose,
 } from './exitKinematics';
-import { clampByte, getColorDef } from './palette';
+import { clampByte, getColorDef, PALETTE } from './palette';
 import { checkBusPath } from './parkingLot';
 import { SAND_HEIGHT, SAND_WIDTH, SandGrid } from './sandGrid';
 import type { Bus, Dir, RoadVehicle } from './types';
+
+const PALETTE_RGB: ReadonlyArray<readonly [number, number, number]> = [
+  [0, 0, 0],
+  ...PALETTE.map((p) => p.rgb),
+];
 
 function hashBusId(id: string): number {
   let h = 2166136261;
@@ -21,8 +26,7 @@ function writeMineralSandPixels(
   cells: Uint8Array,
   shade: Int8Array,
   sw: number,
-  sh: number,
-  recentMoved?: Uint8Array
+  sh: number
 ): void {
   for (let y = 0; y < sh; y++) {
     const row = y * sw;
@@ -36,27 +40,31 @@ function writeMineralSandPixels(
         data[p + 2] = 220;
         data[p + 3] = 255;
       } else {
-        const def = getColorDef(c);
+        const rgb = PALETTE_RGB[c] ?? PALETTE_RGB[1]!;
         const s = shade[i] ?? 0;
-        const above = y > 0 ? cells[i - sw]! : c;
-        const left = x > 0 ? cells[i - 1]! : c;
-        const below = y < sh - 1 ? cells[i + sw]! : c;
-        const right = x < sw - 1 ? cells[i + 1]! : c;
 
-        const crest =
-          y > 0 && above === 0
-            ? 14
-            : y > 1 && cells[i - sw * 2] === 0
-              ? 5
-              : 0;
-        const hiEdge = (above > 0 && above !== c) || (left > 0 && left !== c) ? 4 : 0;
-        const loEdge = (below > 0 && below !== c) || (right > 0 && right !== c) ? -5 : 0;
-        const glint = recentMoved ? recentMoved[i]! * 3 : 0;
-        const delta = s + crest + hiEdge + loEdge + glint;
+        // Restrict sunlit crest strictly to open sky (3+ empty rows above) so internal avalanches never flash
+        const openSky1 =
+          y > 2 && cells[i - sw] === 0 && cells[i - sw * 2] === 0 && cells[i - sw * 3] === 0;
+        const openSky2 =
+          !openSky1 &&
+          y > 3 &&
+          cells[i - sw] !== 0 &&
+          cells[i - sw * 2] === 0 &&
+          cells[i - sw * 3] === 0 &&
+          cells[i - sw * 4] === 0;
+        const crest = openSky1 ? 10 : openSky2 ? 4 : 0;
+        const delta = s + crest;
 
-        data[p] = clampByte(def.rgb[0] + delta);
-        data[p + 1] = clampByte(def.rgb[1] + delta);
-        data[p + 2] = clampByte(def.rgb[2] + delta);
+        if (delta >= 0) {
+          data[p] = clampByte(rgb[0] + delta);
+          data[p + 1] = clampByte(rgb[1] + Math.round(delta * 0.94));
+          data[p + 2] = clampByte(rgb[2] + Math.round(delta * 0.8));
+        } else {
+          data[p] = clampByte(rgb[0] + Math.round(delta * 0.92));
+          data[p + 1] = clampByte(rgb[1] + Math.round(delta * 0.96));
+          data[p + 2] = clampByte(rgb[2] + delta);
+        }
         data[p + 3] = 255;
       }
     }
@@ -64,7 +72,7 @@ function writeMineralSandPixels(
 }
 
 /**
- * Renders a mineral-shaded 160x124 sand preview onto a canvas (used by Home Menu & Photo preview).
+ * Renders a mineral-shaded 320x248 sand preview onto a canvas (used by Home Menu & Photo preview).
  */
 export function renderSandPreview(
   canvas: HTMLCanvasElement,
@@ -224,6 +232,7 @@ export function computeStageLayout(
     innerW = Math.round(innerH * sandAspect);
   }
   if (
+    sandWidth <= 200 &&
     availInnerW >= sandWidth * 2 &&
     availInnerH >= sandHeight * 2 &&
     availInnerW - sandWidth * 2 <= 16
@@ -457,26 +466,27 @@ export class GameRenderer {
 
     const sw = engine.sand.width;
     const sh = engine.sand.height;
-    if (
+    const needsResize =
       !this.sandImgData ||
       this.sandCanvas.width !== sw ||
-      this.sandCanvas.height !== sh
-    ) {
+      this.sandCanvas.height !== sh;
+    if (needsResize) {
       this.sandCanvas.width = sw;
       this.sandCanvas.height = sh;
       this.sandImgData = this.sandCtx.createImageData(sw, sh);
     }
 
-    writeMineralSandPixels(
-      this.sandImgData.data,
-      engine.sand.cells,
-      engine.sand.shade,
-      sw,
-      sh,
-      engine.sand.recentMoved
-    );
-
-    this.sandCtx.putImageData(this.sandImgData, 0, 0);
+    if (needsResize || engine.sand.renderDirty) {
+      writeMineralSandPixels(
+        this.sandImgData!.data,
+        engine.sand.cells,
+        engine.sand.shade,
+        sw,
+        sh
+      );
+      this.sandCtx.putImageData(this.sandImgData!, 0, 0);
+      engine.sand.renderDirty = false;
+    }
 
     ctx.save();
     roundRectPath(ctx, sandInner.x, sandInner.y, sandInner.w, sandInner.h, 8);

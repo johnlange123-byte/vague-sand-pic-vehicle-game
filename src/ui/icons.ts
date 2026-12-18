@@ -46,4 +46,7 @@ export const ICONS = {
   star: svgWrap(
     `<path d="m12 3 2.8 5.7 6.2.9-4.5 4.4 1.1 6.2L12 17.3 6.4 20.2l1.1-6.2L3 9.6l6.2-.9Z"/>`
   ),
+  feedback: svgWrap(
+    `<path d="M21 14a2 2 0 0 1-2 2H8l-4 4V5a2 2 0 0 1 2-2h13a2 2 0 0 1 2 2Z"/>`
+  ),
 };

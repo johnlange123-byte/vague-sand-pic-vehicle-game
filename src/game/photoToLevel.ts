@@ -157,9 +157,9 @@ export function imageDataToSandLevel(
     cells[i] = centroidToColorId[bestCi] ?? 1;
   }
 
-  SandGrid.cleanupTinyClusters(cells, SAND_WIDTH, SAND_HEIGHT, 45);
+  SandGrid.cleanupTinyClusters(cells, SAND_WIDTH, SAND_HEIGHT, 120);
 
-  const grid = new SandGrid(SAND_WIDTH, SAND_HEIGHT, cells, 888);
+  const grid = new SandGrid(SAND_WIDTH, SAND_HEIGHT, cells, 888, false);
   grid.settleCompletely(160);
 
   const lotSize =

@@ -1,4 +1,10 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import {
+  buildFeedbackPayload,
+  buildGitHubIssueUrl,
+  formatFeedbackText,
+  submitFeedback,
+} from '../../ui/feedback';
 import { parseSaveData } from '../../ui/storage';
 import { computeLevelScore, GameEngine } from '../engine';
 import {
@@ -233,7 +239,7 @@ describe('Campaign, endless, and Photo Mode 0-booster solvability', () => {
     30000
   );
 
-  it('matches vehicle sand capacities strictly to vehicle size (car < pickup < bus)', () => {
+  it('matches vehicle sand capacities strictly to vehicle size (car <= pickup <= bus)', () => {
     for (const id of [1, 15, 36, 45, 54, 63]) {
       const level = getLevel(id);
       const cars = level.buses.filter((b) => b.kind === 'car');
@@ -244,6 +250,7 @@ describe('Campaign, endless, and Photo Mode 0-booster solvability', () => {
       expect(pickups.length).toBeGreaterThan(0);
       const maxCar = Math.max(...cars.map((b) => b.capacity));
       const minPickup = Math.min(...pickups.map((b) => b.capacity));
+      const maxPickup = Math.max(...pickups.map((b) => b.capacity));
       expect(minPickup).toBeGreaterThanOrEqual(maxCar);
 
       const avgCar = cars.reduce((s, b) => s + b.capacity, 0) / cars.length;
@@ -251,8 +258,10 @@ describe('Campaign, endless, and Photo Mode 0-booster solvability', () => {
       expect(avgPickup).toBeGreaterThan(avgCar);
 
       if (buses.length > 0) {
+        const minBus = Math.min(...buses.map((b) => b.capacity));
         const avgBus = buses.reduce((s, b) => s + b.capacity, 0) / buses.length;
-        expect(avgBus).toBeGreaterThan(avgPickup);
+        expect(minBus).toBeGreaterThanOrEqual(maxPickup);
+        expect(avgBus).toBeGreaterThanOrEqual(avgCar * 1.5);
       }
     }
   });
@@ -314,7 +323,7 @@ describe('GameEngine animations, mystery vehicles, and full sweep win', () => {
     const hiddenIds = new Set(hiddenBuses.map((b) => b.id));
     let revealedId: string | null = null;
     for (let step = 0; step < level.buses.length && !revealedId; step++) {
-      for (let f = 0; f < 400; f++) {
+      for (let f = 0; f < 2000; f++) {
         if (engine.getActiveRoadCount() < engine.maxRoadSlots) break;
         engine.update(0.03, f * 30);
       }
@@ -374,7 +383,7 @@ describe('GameEngine animations, mystery vehicles, and full sweep win', () => {
 
     let sawPopCelebration = false;
     for (const busId of solution.moveOrder) {
-      for (let f = 0; f < 1600; f++) {
+      for (let f = 0; f < 4000; f++) {
         if (engine.getActiveRoadCount() < engine.maxRoadSlots) break;
         engine.update(0.03, f * 30);
         if (engine.celebrationParticles.length > 0) sawPopCelebration = true;
@@ -638,7 +647,7 @@ describe('GameEngine animations, mystery vehicles, and full sweep win', () => {
     let sawPour = false;
     let sawSplash = false;
     let sawGlint = false;
-    for (let f = 0; f < 160; f++) {
+    for (let f = 0; f < 260; f++) {
       engine.update(0.03, f * 30);
       if (engine.roadVehicles.some((v) => v.pourStrength > 0.2)) sawPour = true;
       if (engine.hopperSplashes.length > 0) sawSplash = true;
@@ -648,7 +657,10 @@ describe('GameEngine animations, mystery vehicles, and full sweep win', () => {
     expect(sawSplash).toBe(true);
     expect(sawGlint).toBe(true);
     // Glint fades back down cleanly once grains settle
-    for (let f = 0; f < 40; f++) {
+    for (let f = 0; f < 220 && engine.sand.stepPhysics(4) > 0; f++) {
+      // settle remaining avalanches
+    }
+    for (let f = 0; f < 6; f++) {
       engine.sand.stepPhysics(4);
     }
     expect(engine.sand.recentMoved.every((v) => v === 0)).toBe(true);
@@ -707,8 +719,9 @@ describe('GameEngine animations, mystery vehicles, and full sweep win', () => {
 
     // 3. Floor-lip hourglass drain prioritizes bottom floor row across spout before upper rows
     const spoutCells = new Uint8Array(SAND_WIDTH * SAND_HEIGHT);
+    const cx = Math.floor(SAND_WIDTH * 0.5);
     for (let y = SAND_HEIGHT - 6; y < SAND_HEIGHT; y++) {
-      for (let x = 70; x <= 90; x++) spoutCells[y * SAND_WIDTH + x] = 1;
+      for (let x = cx - 10; x <= cx + 10; x++) spoutCells[y * SAND_WIDTH + x] = 1;
     }
     const spoutGrid = new SandGrid(SAND_WIDTH, SAND_HEIGHT, spoutCells, 55);
     const popped = spoutGrid.popReachableGrainsNearX(1, 21, 0.5, 0.08);
@@ -820,5 +833,53 @@ describe('GameEngine animations, mystery vehicles, and full sweep win', () => {
     expect(fallback.highestUnlocked).toBe(1);
     expect(fallback.completedLevels).toEqual([]);
     expect(fallback.perfectLevels).toEqual([]);
+  });
+
+  it('builds, formats, and submits feedback payloads with webhook or GitHub fallback', async () => {
+    const empty = buildFeedbackPayload('idea', '   ', {
+      levelId: 12,
+      levelName: 'Lantern Fox',
+      clearedPercent: 45,
+      viewport: '390x844',
+      userAgent: 'TestAgent',
+    });
+    expect(empty).toBeNull();
+
+    const payload = buildFeedbackPayload(
+      'bug',
+      '  Vehicles feel great on the road now!  ',
+      {
+        levelId: 63,
+        levelName: 'Colossus Mandala',
+        clearedPercent: 42.6,
+        viewport: '390x844',
+        userAgent: 'TestAgent',
+      },
+      '2026-12-17T23:00:00.000Z'
+    );
+    expect(payload).not.toBeNull();
+    expect(payload!.message).toBe('Vehicles feel great on the road now!');
+    expect(payload!.clearedPercent).toBe(43);
+
+    const text = formatFeedbackText(payload!);
+    expect(text).toContain('[Bug] Level 63 (Colossus Mandala) · 43% cleared');
+    expect(text).toContain('390x844');
+
+    const issueUrl = buildGitHubIssueUrl(payload!);
+    expect(issueUrl).toContain('https://github.com/johnlange123-byte/vague-sand-pic-vehicle-game/issues/new?');
+    expect(issueUrl).toContain('title=');
+    expect(issueUrl).toContain('body=');
+
+    const fallbackRes = await submitFeedback(payload!, '');
+    expect(fallbackRes).toEqual({ ok: false, fallback: true });
+
+    const mockFetch = vi.fn().mockResolvedValue({ ok: true });
+    const okRes = await submitFeedback(payload!, 'https://script.google.com/macros/s/test/exec', mockFetch as unknown as typeof fetch);
+    expect(okRes).toEqual({ ok: true, fallback: false });
+    expect(mockFetch).toHaveBeenCalledTimes(1);
+    const [calledUrl, init] = mockFetch.mock.calls[0]!;
+    expect(calledUrl).toBe('https://script.google.com/macros/s/test/exec');
+    expect(init.mode).toBe('no-cors');
+    expect(init.headers['Content-Type']).toBe('text/plain;charset=utf-8');
   });
 });

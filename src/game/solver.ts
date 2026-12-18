@@ -2,12 +2,6 @@ import { checkBusPath, peelParkingLot } from './parkingLot';
 import { SandGrid } from './sandGrid';
 import type { Bus, Dir, VehicleKind } from './types';
 
-const CAPACITY_WEIGHTS: Record<VehicleKind, number> = {
-  car: 1.0,
-  pickup: 1.35,
-  bus: 1.85,
-};
-
 export interface VerifyResult {
   solvable: boolean;
   moveOrder: string[];
@@ -19,7 +13,22 @@ interface DockSimBus {
   remaining: number;
 }
 
-function drainDock(sand: SandGrid, docked: DockSimBus[]): void {
+function buildColorRemaining(sand: SandGrid): Int32Array {
+  const counts = new Int32Array(8);
+  const cells = sand.cells;
+  for (let i = 0; i < cells.length; i++) {
+    const c = cells[i]!;
+    if (c > 0 && c < 8) counts[c] = (counts[c] ?? 0) + 1;
+  }
+  return counts;
+}
+
+function drainDock(
+  sand: SandGrid,
+  docked: DockSimBus[],
+  remByColor: Int32Array,
+  slideSteps = 0
+): void {
   let progress = true;
   while (progress) {
     progress = false;
@@ -28,6 +37,7 @@ function drainDock(sand: SandGrid, docked: DockSimBus[]): void {
       const popped = sand.popReachableGrainsFast(db.color, db.remaining);
       if (popped > 0) {
         db.remaining -= popped;
+        remByColor[db.color] = Math.max(0, (remByColor[db.color] ?? 0) - popped);
         progress = true;
       }
       if (db.remaining <= 0) {
@@ -36,11 +46,9 @@ function drainDock(sand: SandGrid, docked: DockSimBus[]): void {
       }
     }
     if (progress) {
-      sand.settleVerticalThenSlide(1);
-      // Also clear docked buses whose color no longer exists anywhere in sand
-      const counts = sand.countByColor();
+      sand.settleVerticalThenSlide(slideSteps);
       for (let i = docked.length - 1; i >= 0; i--) {
-        if ((counts[docked[i]!.color] ?? 0) === 0) {
+        if ((remByColor[docked[i]!.color] ?? 0) <= 0) {
           docked.splice(i, 1);
         }
       }
@@ -50,7 +58,7 @@ function drainDock(sand: SandGrid, docked: DockSimBus[]): void {
 
 interface SearchNode {
   sandCells: Uint8Array;
-  sandShade: Int8Array;
+  remByColor: Int32Array;
   parked: Bus[];
   docked: DockSimBus[];
   moves: string[];
@@ -70,8 +78,8 @@ export function verifyLevelSolvable(
   dockSlots = 5,
   maxStates = 300
 ): VerifyResult {
-  const startSand = new SandGrid(width, height, sandCells, 101);
-  startSand.settleVerticalThenSlide(12);
+  const startSand = new SandGrid(width, height, sandCells, 101, false);
+  startSand.settleVerticalThenSlide(4);
 
   const initialCount = startSand.totalGrains();
   if (initialCount === 0) {
@@ -79,23 +87,59 @@ export function verifyLevelSolvable(
   }
 
   // Quick check: total capacity per color must cover sand counts
-  const sandCounts = startSand.countByColor();
+  const rootRemByColor = buildColorRemaining(startSand);
   const busCounts: Record<number, number> = {};
   for (const b of buses) {
     busCounts[b.color] = (busCounts[b.color] ?? 0) + b.capacity;
   }
-  for (const [cStr, cnt] of Object.entries(sandCounts)) {
-    if ((busCounts[Number(cStr)] ?? 0) < cnt) {
+  for (let c = 1; c <= 7; c++) {
+    const cnt = rootRemByColor[c] ?? 0;
+    if (cnt > 0 && (busCounts[c] ?? 0) < cnt) {
       return { solvable: false, moveOrder: [], statesExplored: 1 };
     }
   }
 
-  const rootState = startSand.cloneState();
+  const rootCells = new Uint8Array(startSand.cells);
 
-  // Fast greedy depth-first probe first: resolves straightforward routes in O(N) states
+  // Exact construction-order probe first: resolves peel-built lots in O(N) states without beam search
   {
-    const gSand = new SandGrid(width, height, rootState.cells, 101);
-    gSand.shade.set(rootState.shade);
+    const cSand = new SandGrid(width, height, rootCells, 101, false);
+    const cRem = new Int32Array(rootRemByColor);
+    let cParked = buses.map((b) => ({ ...b }));
+    const cDocked: DockSimBus[] = [];
+    const cMoves: string[] = [];
+    let cExplored = 0;
+
+    while (cParked.length > 0 && cDocked.length < dockSlots) {
+      cExplored++;
+      const reachable = cSand.getReachableColors();
+      let pickIdx = cParked.findIndex(
+        (b) => reachable.has(b.color) && checkBusPath(b, cParked, cols, rows).unblocked
+      );
+      if (pickIdx < 0) {
+        pickIdx = cParked.findIndex((b) => checkBusPath(b, cParked, cols, rows).unblocked);
+      }
+      if (pickIdx < 0) break;
+      const picked = cParked[pickIdx]!;
+      cParked = cParked.filter((b) => b.id !== picked.id);
+      cDocked.push({ color: picked.color, remaining: picked.capacity });
+      cMoves.push(picked.id);
+      drainDock(cSand, cDocked, cRem, 0);
+
+      if (cSand.totalGrains() === 0 && cDocked.length === 0) {
+        return {
+          solvable: true,
+          moveOrder: cMoves,
+          statesExplored: cExplored,
+        };
+      }
+    }
+  }
+
+  // Fast greedy depth-first probe: resolves straightforward routes in O(N) states
+  {
+    const gSand = new SandGrid(width, height, rootCells, 101, false);
+    const gRem = new Int32Array(rootRemByColor);
     let gParked = buses.map((b) => ({ ...b }));
     const gDocked: DockSimBus[] = [];
     const gMoves: string[] = [];
@@ -131,7 +175,7 @@ export function verifyLevelSolvable(
       gParked = gParked.filter((b) => b.id !== bestBus.id);
       gDocked.push({ color: bestBus.color, remaining: bestBus.capacity });
       gMoves.push(bestBus.id);
-      drainDock(gSand, gDocked);
+      drainDock(gSand, gDocked, gRem, 0);
 
       if (gSand.totalGrains() === 0 && gDocked.length === 0) {
         return {
@@ -143,47 +187,12 @@ export function verifyLevelSolvable(
     }
   }
 
-  // Exact construction-order probe: resolves peel-built lots in O(N) states without beam search
-  {
-    const cSand = new SandGrid(width, height, rootState.cells, 101);
-    cSand.shade.set(rootState.shade);
-    let cParked = buses.map((b) => ({ ...b }));
-    const cDocked: DockSimBus[] = [];
-    const cMoves: string[] = [];
-    let cExplored = 0;
-
-    while (cParked.length > 0 && cDocked.length < dockSlots) {
-      cExplored++;
-      const reachable = cSand.getReachableColors();
-      let pickIdx = cParked.findIndex(
-        (b) => reachable.has(b.color) && checkBusPath(b, cParked, cols, rows).unblocked
-      );
-      if (pickIdx < 0) {
-        pickIdx = cParked.findIndex((b) => checkBusPath(b, cParked, cols, rows).unblocked);
-      }
-      if (pickIdx < 0) break;
-      const picked = cParked[pickIdx]!;
-      cParked = cParked.filter((b) => b.id !== picked.id);
-      cDocked.push({ color: picked.color, remaining: picked.capacity });
-      cMoves.push(picked.id);
-      drainDock(cSand, cDocked);
-
-      if (cSand.totalGrains() === 0 && cDocked.length === 0) {
-        return {
-          solvable: true,
-          moveOrder: cMoves,
-          statesExplored: cExplored,
-        };
-      }
-    }
-  }
-
   // Topological peel-order probe: resolves 100% of strict peel-ordered lots in O(N) states
   {
     const waveMap = peelParkingLot(buses, cols, rows);
     if (waveMap) {
-      const pSand = new SandGrid(width, height, rootState.cells, 101);
-      pSand.shade.set(rootState.shade);
+      const pSand = new SandGrid(width, height, rootCells, 101, false);
+      const pRem = new Int32Array(rootRemByColor);
       let pParked = [...buses].sort(
         (a, b) => (waveMap.get(a.id) ?? 0) - (waveMap.get(b.id) ?? 0)
       );
@@ -206,7 +215,7 @@ export function verifyLevelSolvable(
         pParked = pParked.filter((b) => b.id !== picked.id);
         pDocked.push({ color: picked.color, remaining: picked.capacity });
         pMoves.push(picked.id);
-        drainDock(pSand, pDocked);
+        drainDock(pSand, pDocked, pRem, 0);
 
         if (pSand.totalGrains() === 0 && pDocked.length === 0) {
           return {
@@ -221,8 +230,8 @@ export function verifyLevelSolvable(
 
   let frontier: SearchNode[] = [
     {
-      sandCells: rootState.cells,
-      sandShade: rootState.shade,
+      sandCells: rootCells,
+      remByColor: new Int32Array(rootRemByColor),
       parked: buses.map((b) => ({ ...b })),
       docked: [],
       moves: [],
@@ -243,8 +252,7 @@ export function verifyLevelSolvable(
 
       if (node.docked.length >= dockSlots) continue;
 
-      const sand = new SandGrid(width, height, node.sandCells, 101);
-      sand.shade.set(node.sandShade);
+      const sand = new SandGrid(width, height, node.sandCells, 101, false);
       const reachable = sand.getReachableColors();
 
       // Find all currently unblocked buses
@@ -257,15 +265,16 @@ export function verifyLevelSolvable(
 
       for (const bus of unblocked) {
         const nextParked = node.parked.filter((b) => b.id !== bus.id);
-        const nextSand = new SandGrid(width, height, node.sandCells, 101);
-        nextSand.shade.set(node.sandShade);
+        const nextSand = new SandGrid(width, height, node.sandCells, 101, false);
+        const nextRem = new Int32Array(node.remByColor);
 
         const nextDocked = node.docked.map((d) => ({ ...d }));
         nextDocked.push({ color: bus.color, remaining: bus.capacity });
 
-        drainDock(nextSand, nextDocked);
+        drainDock(nextSand, nextDocked, nextRem, 0);
 
-        const remGrains = nextSand.totalGrains();
+        let remGrains = 0;
+        for (let c = 1; c <= 7; c++) remGrains += nextRem[c] ?? 0;
         const nextMoves = [...node.moves, bus.id];
 
         if (remGrains === 0 && nextDocked.length === 0) {
@@ -311,10 +320,9 @@ export function verifyLevelSolvable(
           nextDocked.length * 320 -
           nextParked.length * 10;
 
-        const snap = nextSand.cloneState();
         nextFrontier.push({
-          sandCells: snap.cells,
-          sandShade: snap.shade,
+          sandCells: new Uint8Array(nextSand.cells),
+          remByColor: nextRem,
           parked: nextParked,
           docked: nextDocked,
           moves: nextMoves,
@@ -345,189 +353,139 @@ interface DrainChunk {
   capacity: number;
 }
 
-interface SlotPlanItem {
-  kind: VehicleKind;
-  weight: number;
-}
-
 /**
- * Simulates bottom-up sand drainage tailored to a specific sequence of slot weights
- * so 3-cell buses haul large loads, pickups medium-large, and cars compact loads.
+ * Pure chunk-first bottom-up sand drain builder with deliberate size-tier scoops
+ * (`car`, `pickup`, `bus`) and zero backward cross-wave merges, preserving the
+ * 1-slot peel-drain theorem so 4-slot stages solve in O(N) construction order.
  */
-function buildDrainChunksForSlots(
+function buildExactDrainChunks(
   sandCells: Uint8Array,
   width: number,
   height: number,
-  slotPlan: readonly SlotPlanItem[],
-  _unitCap: number,
+  targetCount: number,
+  maxFit: number,
   rand: () => number
-): { chunks: DrainChunk[]; chunkKinds: VehicleKind[] } {
-  const sim = new SandGrid(width, height, sandCells, 77);
-  sim.settleVerticalThenSlide(8);
-  let remTotal = sim.totalGrains();
-  if (remTotal === 0 || slotPlan.length === 0) return { chunks: [], chunkKinds: [] };
-  const remByColor = sim.countByColor();
-  const drainRows = sim.getDrainZoneRows();
+): DrainChunk[] {
+  const probe = new SandGrid(width, height, sandCells, 77, false);
+  probe.settleVerticalThenSlide(0);
+  const totalGrains = probe.totalGrains();
+  if (totalGrains === 0) return [];
 
-  let remainingWeight = slotPlan.reduce((sum, s) => sum + s.weight, 0);
-  const chunks: DrainChunk[] = [];
-  const chunkKinds: VehicleKind[] = [];
+  let baseCap = Math.max(48, Math.round(totalGrains / Math.max(4, targetCount * 1.15)));
+  let chunks: DrainChunk[] = [];
 
-  for (let slotIdx = 0; slotIdx < slotPlan.length && remTotal > 0; slotIdx++) {
-    const slot = slotPlan[slotIdx]!;
-    const liveUnitCap = Math.max(36, remTotal / Math.max(0.5, remainingWeight));
-    remainingWeight = Math.max(0, remainingWeight - slot.weight);
-    const desired = Math.max(36, Math.round(liveUnitCap * slot.weight * (0.94 + rand() * 0.12)));
-
-    let reachable = [...sim.getReachableColors()];
-    let guard = 0;
-    while (reachable.length === 0 && remTotal > 0 && guard < 12) {
-      guard++;
-      sim.settleVerticalThenSlide(12);
-      reachable = [...sim.getReachableColors()];
-    }
-    if (reachable.length === 0) break;
-
+  for (let retry = 0; retry < 4; retry++) {
+    const sim = new SandGrid(width, height, probe.cells, 77, false);
+    const remByColor = sim.countByColor();
+    const drainRows = sim.getDrainZoneRows();
     const startY = Math.max(0, height - drainRows);
-    const availList: Array<{ color: number; avail: number; remColor: number }> = [];
-    let bestColor = reachable[0]!;
-    let bestScore = -Infinity;
+    let remTotal = totalGrains;
+    chunks = [];
 
-    for (const c of reachable) {
-      let avail = 0;
-      for (let y = startY; y < height; y++) {
-        const row = y * width;
-        for (let x = 0; x < width; x++) {
-          if (sim.cells[row + x] === c) avail++;
+    let safety = 0;
+    while (remTotal > 0 && safety < 400) {
+      safety++;
+      let reachable = [...sim.getReachableColors()];
+      if (reachable.length === 0) {
+        sim.settleVerticalThenSlide(2);
+        reachable = [...sim.getReachableColors()];
+        if (reachable.length === 0) break;
+      }
+
+      const availList: Array<{ color: number; avail: number; remColor: number }> = [];
+      let bestColor = reachable[0]!;
+      let bestAvail = -1;
+
+      for (const c of reachable) {
+        let avail = 0;
+        for (let y = startY; y < height; y++) {
+          const row = y * width;
+          for (let x = 0; x < width; x++) {
+            if (sim.cells[row + x] === c) avail++;
+          }
+        }
+        const remC = remByColor[c] ?? 0;
+        availList.push({ color: c, avail, remColor: remC });
+        if (avail > bestAvail) {
+          bestAvail = avail;
+          bestColor = c;
         }
       }
-      const remC = remByColor[c] ?? 0;
-      availList.push({ color: c, avail, remColor: remC });
-      const coversDesired = remC >= desired * 0.85 ? 1 : 0;
-      const finishClean = remC <= desired * 1.28 ? 0.35 : 0;
-      const score =
-        coversDesired * 10000 +
-        (slot.kind === 'bus' ? Math.min(remC, desired) * 1.5 : 0) +
-        avail * 3 +
-        finishClean * 300;
-      if (score > bestScore) {
-        bestScore = score;
-        bestColor = c;
+
+      if (availList.length > 1 && rand() < 0.22) {
+        const viable = availList.filter((a) => a.avail >= Math.min(35, bestAvail * 0.5));
+        if (viable.length > 0) {
+          bestColor = viable[Math.floor(rand() * viable.length)]!.color;
+        }
       }
-    }
 
-    // Mild variety when multiple reachable colors comfortably support the slot's load
-    const viable = availList.filter(
-      (a) => a.remColor >= desired * 0.85 && a.avail >= Math.min(40, desired * 0.25)
-    );
-    if (viable.length > 1 && rand() < 0.25) {
-      bestColor = viable[Math.floor(rand() * viable.length)]!.color;
-    }
+      const remColor = remByColor[bestColor] ?? 0;
+      const tier = rand();
+      const mult =
+        tier < 0.22
+          ? 2.05 + rand() * 0.45
+          : tier < 0.56
+            ? 1.15 + rand() * 0.25
+            : 0.58 + rand() * 0.22;
+      const desired = Math.max(36, Math.round(baseCap * mult));
+      const targetTake = remColor <= Math.round(desired * 1.2) ? remColor : desired;
 
-    const remColor = remByColor[bestColor] ?? 0;
-    const targetTake = remColor <= Math.round(desired * 1.28) ? remColor : desired;
+      let collected = 0;
+      let subIter = 0;
+      while (collected < targetTake && subIter < 24) {
+        subIter++;
+        const popped = sim.popReachableGrainsFast(bestColor, targetTake - collected);
+        if (popped === 0) break;
+        collected += popped;
+        sim.settleVerticalThenSlide(0);
+      }
 
-    let collected = 0;
-    let subIter = 0;
-    while (collected < targetTake && subIter < 12) {
-      subIter++;
-      const popped = sim.popReachableGrainsFast(bestColor, targetTake - collected);
-      if (popped === 0) break;
-      collected += popped;
-      sim.settleVerticalThenSlide(1);
-    }
-
-    if (collected > 0) {
-      remTotal -= collected;
-      remByColor[bestColor] = Math.max(0, remColor - collected);
-      chunks.push({ color: bestColor, capacity: collected });
-      chunkKinds.push(slot.kind);
-    }
-  }
-
-  // Drain any remaining grains in balanced increments while strictly preserving per-color totals
-  const avgChunkCap = Math.max(48, Math.round(sim.cells.length / Math.max(1, slotPlan.length)));
-  let safety = 0;
-  while (remTotal > 0 && safety < 260) {
-    safety++;
-    let reachable = [...sim.getReachableColors()];
-    if (reachable.length === 0) {
-      sim.settleVerticalThenSlide(8);
-      reachable = [...sim.getReachableColors()];
-      if (reachable.length === 0) break;
-    }
-
-    let pickColor = reachable[0]!;
-    let bestExistingIdx = -1;
-    let bestScore = -Infinity;
-    for (const c of reachable) {
-      for (let i = chunks.length - 1; i >= 0; i--) {
-        if (chunks[i]!.color !== c) continue;
-        const kind = chunkKinds[i]!;
-        const kindBonus = kind === 'bus' ? 1200 : kind === 'pickup' ? 600 : 0;
-        // Strongly prefer latest same-color chunk so earlier dock slots never stall waiting for deep sand
-        const score = i * 400 + kindBonus - chunks[i]!.capacity;
-        if (score > bestScore) {
-          bestScore = score;
-          bestExistingIdx = i;
-          pickColor = c;
+      if (collected > 0) {
+        remTotal -= collected;
+        remByColor[bestColor] = Math.max(0, remColor - collected);
+        const prev = chunks[chunks.length - 1];
+        if (collected < 32 && prev && prev.color === bestColor) {
+          prev.capacity += collected;
+        } else {
+          chunks.push({ color: bestColor, capacity: collected });
         }
       }
     }
 
-    const remColor = remByColor[pickColor] ?? 0;
-    const take = Math.min(remColor, Math.max(64, Math.round(avgChunkCap * 0.65)));
-    let collected = 0;
-    let subIter = 0;
-    while (collected < take && subIter < 12) {
-      subIter++;
-      const popped = sim.popReachableGrainsFast(pickColor, take - collected);
-      if (popped === 0) break;
-      collected += popped;
-      sim.settleVerticalThenSlide(1);
-    }
-
-    if (collected > 0) {
-      remTotal -= collected;
-      remByColor[pickColor] = Math.max(0, remColor - collected);
-      if (bestExistingIdx >= 0) {
-        chunks[bestExistingIdx]!.capacity += collected;
-      } else {
-        chunks.push({ color: pickColor, capacity: collected });
-        chunkKinds.push('car');
-      }
-    } else {
+    if (chunks.length <= maxFit) {
       break;
     }
+    baseCap = Math.round(baseCap * 1.32);
   }
 
-  // Compact down to slotPlan.length using ONLY same-color merges (never loses or alters a color)
-  while (chunks.length > slotPlan.length) {
-    let merged = false;
-    // Prefer merging the last chunk into an earlier same-color chunk
-    for (let i = chunks.length - 1; i >= 0 && !merged; i--) {
-      let bestTarget = -1;
-      let bestScore = -Infinity;
-      for (let j = 0; j < chunks.length; j++) {
-        if (j === i || chunks[j]!.color !== chunks[i]!.color) continue;
-        const kindBonus = chunkKinds[j] === 'bus' ? 1000 : chunkKinds[j] === 'pickup' ? 500 : 0;
-        const score = kindBonus - chunks[j]!.capacity * 0.01 + (j < i ? 50 : 0);
-        if (score > bestScore) {
-          bestScore = score;
-          bestTarget = j;
+  // Last-resort same-color compaction only if still > maxFit
+  while (chunks.length > maxFit) {
+    let bestI = chunks.length - 1;
+    let bestJ = -1;
+    let bestCap = Infinity;
+    for (let i = chunks.length - 1; i >= 0; i--) {
+      for (let j = i - 1; j >= 0; j--) {
+        if (chunks[j]!.color === chunks[i]!.color && chunks[i]!.capacity < bestCap) {
+          bestCap = chunks[i]!.capacity;
+          bestI = i;
+          bestJ = j;
         }
       }
-      if (bestTarget >= 0) {
-        chunks[bestTarget]!.capacity += chunks[i]!.capacity;
-        chunks.splice(i, 1);
-        chunkKinds.splice(i, 1);
-        merged = true;
-      }
     }
-    if (!merged) break;
+    if (bestJ < 0) break;
+    chunks[bestJ]!.capacity += chunks[bestI]!.capacity;
+    chunks.splice(bestI, 1);
   }
 
-  return { chunks, chunkKinds };
+  return chunks;
+}
+
+interface LayoutSlot {
+  x: number;
+  y: number;
+  length: 2 | 3;
+  dir: Dir;
+  wave: number;
 }
 
 /**
@@ -539,9 +497,9 @@ function generateAcyclicLayout(
   cols: number,
   rows: number,
   rand: () => number
-): Array<{ x: number; y: number; length: 2 | 3; dir: Dir }> | null {
+): LayoutSlot[] | null {
   const dirs: Dir[] = ['N', 'S', 'E', 'W'];
-  const longProb = count > 45 ? 0.14 : count > 20 ? 0.22 : 0.30;
+  const longProb = count > 45 ? 0.20 : 0.28;
 
   for (let attempt = 0; attempt < 60; attempt++) {
     const grid = new Uint8Array(cols * rows);
@@ -682,7 +640,7 @@ function generateAcyclicLayout(
 
     // Order placed slots from shallowest peel wave to deepest
     const indexed = placed.map((p, idx) => ({
-      slot: p,
+      slot: { ...p, wave: waveMap.get(`b_${idx}`) ?? 0 },
       wave: waveMap.get(`b_${idx}`) ?? 0,
       tie: rand(),
     }));
@@ -752,43 +710,42 @@ export function generateSolvableParkingLot(
   maxDockSlots = 5
 ): Bus[] {
   const rand = createRng(seed);
-  const maxFit = Math.floor((cols * rows * 0.82) / 2);
+  const maxFit = Math.floor((cols * rows * 0.84) / 2);
   const minFit = Math.max(4, Math.floor((cols * rows * 0.45) / 2));
   const targetCount = Math.min(
     maxFit,
     Math.max(minFit, desiredBusCount ?? Math.floor((cols * rows * 0.58) / 2))
   );
 
-  const probeSand = new SandGrid(width, height, sandCells, 77);
-  probeSand.settleVerticalThenSlide(8);
-  const totalGrains = probeSand.totalGrains();
+  const chunks = buildExactDrainChunks(sandCells, width, height, targetCount, maxFit, rand);
+  if (chunks.length === 0) return [];
+  const busCount = chunks.length;
 
-  for (let attempt = 0; attempt < 8; attempt++) {
-    const layout = generateAcyclicLayout(targetCount, cols, rows, rand);
+  for (let attempt = 0; attempt < 6; attempt++) {
+    const layout = generateAcyclicLayout(busCount, cols, rows, rand);
     if (!layout) continue;
 
-    const slotPlan: SlotPlanItem[] = layout.map((slot) => {
-      if (slot.length === 3) {
-        return { kind: 'bus', weight: CAPACITY_WEIGHTS.bus };
+    // Intra-wave pairing: keep chunks[0..N-1] in EXACT chronological drain order, and assign
+    // each wave's largest chunks to that wave's 3-cell slots (preserving 100% 1-slot peel order).
+    const orderedLayout = new Array<LayoutSlot>(busCount);
+    let wStart = 0;
+    while (wStart < busCount) {
+      const waveVal = layout[wStart]!.wave;
+      let wEnd = wStart + 1;
+      while (wEnd < busCount && layout[wEnd]!.wave === waveVal) wEnd++;
+
+      const waveChunkIds = Array.from({ length: wEnd - wStart }, (_, k) => wStart + k).sort(
+        (a, b) => chunks[b]!.capacity - chunks[a]!.capacity
+      );
+      const waveSlots = layout.slice(wStart, wEnd).sort((a, b) => b.length - a.length);
+      for (let k = 0; k < waveSlots.length; k++) {
+        orderedLayout[waveChunkIds[k]!] = waveSlots[k]!;
       }
-      const isPickup = rand() < 0.42;
-      return {
-        kind: isPickup ? 'pickup' : 'car',
-        weight: isPickup ? CAPACITY_WEIGHTS.pickup : CAPACITY_WEIGHTS.car,
-      };
-    });
+      wStart = wEnd;
+    }
 
-    const totalWeight = slotPlan.reduce((sum, item) => sum + item.weight, 0);
-    const unitCap = Math.max(36, totalGrains / Math.max(1, totalWeight));
-
-    const { chunks } = buildDrainChunksForSlots(sandCells, width, height, slotPlan, unitCap, rand);
-    if (chunks.length === 0 || chunks.length > layout.length) continue;
-
-    // A prefix of a peel-ordered acyclic layout remains acyclic and non-overlapping
-    const activeLayout = layout.slice(0, chunks.length);
-
-    // Try with mild same-length local swaps on early attempts, then strict wave order fallback
-    const startPass = attempt < (maxDockSlots <= 4 ? 2 : 3) ? 0 : 1;
+    // Try with mild same-length local swaps on early attempts, then exact chronological drain order
+    const startPass = attempt < (maxDockSlots <= 4 ? 1 : 2) ? 0 : 1;
     for (let swapPass = startPass; swapPass < 2; swapPass++) {
       const orderIndices = chunks.map((_, i) => i);
       if (swapPass === 0 && chunks.length >= 4) {
@@ -798,11 +755,10 @@ export function generateSolvableParkingLot(
             : Math.min(3, Math.floor(chunks.length / 4));
         for (let s = 0; s < swaps; s++) {
           const i = Math.floor(rand() * (orderIndices.length - 1));
-          const lenI = activeLayout[i]!.length;
-          // Only swap with another slot of the exact same length within distance 3
+          const lenI = orderedLayout[i]!.length;
           let j = -1;
           for (let d = 1; d <= 3 && i + d < orderIndices.length; d++) {
-            if (activeLayout[i + d]!.length === lenI) {
+            if (orderedLayout[i + d]!.length === lenI) {
               j = i + d;
               if (rand() < 0.65) break;
             }
@@ -815,7 +771,7 @@ export function generateSolvableParkingLot(
         }
       }
 
-      const buses: Bus[] = activeLayout.map((slot, i) => {
+      const buses: Bus[] = orderedLayout.map((slot, i) => {
         const chunk = chunks[orderIndices[i]!]!;
         return {
           id: `bus_${i + 1}`,
@@ -831,43 +787,21 @@ export function generateSolvableParkingLot(
 
       classifyLength2Kinds(buses);
 
-      // Ensure 3-cell bus average capacity stays strictly above 2-cell pickup average
-      let len3Buses = buses.filter((b) => b.length === 3);
-      let pickups = buses.filter((b) => b.kind === 'pickup');
-      if (len3Buses.length > 0 && pickups.length > 0) {
-        let avgBus = len3Buses.reduce((s, b) => s + b.capacity, 0) / len3Buses.length;
-        let avgPickup = pickups.reduce((s, b) => s + b.capacity, 0) / pickups.length;
-        if (avgBus <= avgPickup) {
-          for (const b3 of len3Buses) {
-            const bigger = buses.find(
-              (b2) => b2.length === 2 && b2.color === b3.color && b2.capacity > b3.capacity
-            );
-            if (bigger) {
-              const tmp = b3.capacity;
-              b3.capacity = bigger.capacity;
-              bigger.capacity = tmp;
-            }
+      // Enforce strict non-overlapping bands: max(car) <= min(pickup) <= max(pickup) <= min(bus)
+      const hadLen3 = buses.some((b) => b.length === 3);
+      const len2Buses = buses.filter((b) => b.length === 2);
+      if (len2Buses.length > 0) {
+        const maxLen2 = Math.max(...len2Buses.map((b) => b.capacity));
+        for (const b of buses) {
+          if (b.length === 3 && b.capacity < maxLen2) {
+            b.length = 2;
+            b.kind = 'car';
           }
-          classifyLength2Kinds(buses);
-          len3Buses = buses.filter((b) => b.length === 3);
-          pickups = buses.filter((b) => b.kind === 'pickup');
-          avgBus = len3Buses.reduce((s, b) => s + b.capacity, 0) / Math.max(1, len3Buses.length);
-          avgPickup = pickups.reduce((s, b) => s + b.capacity, 0) / Math.max(1, pickups.length);
         }
-        // Shrink any undersized 3-cell slot to 2 cells (never adds collisions/cycles)
-        if (avgBus <= avgPickup) {
-          const sortedBus = [...len3Buses].sort((a, b) => a.capacity - b.capacity);
-          for (const sb of sortedBus) {
-            if (sb.capacity > avgPickup) break;
-            sb.length = 2;
-            sb.kind = 'car';
-            const rem3 = buses.filter((b) => b.length === 3);
-            if (rem3.length === 0) break;
-            const remAvg = rem3.reduce((s, b) => s + b.capacity, 0) / rem3.length;
-            if (remAvg > avgPickup) break;
-          }
-          classifyLength2Kinds(buses);
-        }
+        classifyLength2Kinds(buses);
+      }
+      if (attempt < 3 && hadLen3 && !buses.some((b) => b.length === 3)) {
+        continue;
       }
 
       const res = verifyLevelSolvable(
@@ -878,7 +812,7 @@ export function generateSolvableParkingLot(
         cols,
         rows,
         maxDockSlots,
-        swapPass === 0 ? 12 : 30
+        swapPass === 0 ? 6 : 16
       );
       if (res.solvable) {
         return applyMysteryFlags(buses, cols, rows, mysteryCount, rand);
@@ -888,8 +822,8 @@ export function generateSolvableParkingLot(
 
   // Guaranteed non-overlapping fallback aligned along rows/cols pointing outward
   const fallbackLayout: Array<{ x: number; y: number; length: 2 | 3; dir: Dir }> = [];
-  for (let y = 0; y < rows && fallbackLayout.length < targetCount; y++) {
-    for (let x = 0; x + 2 <= cols && fallbackLayout.length < targetCount; x += 2) {
+  for (let y = 0; y < rows && fallbackLayout.length < busCount; y++) {
+    for (let x = 0; x + 2 <= cols && fallbackLayout.length < busCount; x += 2) {
       fallbackLayout.push({
         x,
         y,
@@ -899,22 +833,8 @@ export function generateSolvableParkingLot(
     }
   }
 
-  const fallbackPlan: SlotPlanItem[] = fallbackLayout.map(() => ({
-    kind: 'car',
-    weight: 1.0,
-  }));
-  const fallbackUnitCap = Math.max(36, totalGrains / Math.max(1, fallbackPlan.length));
-  const { chunks: fallbackChunks } = buildDrainChunksForSlots(
-    sandCells,
-    width,
-    height,
-    fallbackPlan,
-    fallbackUnitCap,
-    rand
-  );
-
-  const fallbackBuses: Bus[] = fallbackLayout.slice(0, fallbackChunks.length).map((slot, i) => {
-    const chunk = fallbackChunks[i]!;
+  const fallbackBuses: Bus[] = fallbackLayout.map((slot, i) => {
+    const chunk = chunks[i]!;
     return {
       id: `bus_${i + 1}`,
       x: slot.x,

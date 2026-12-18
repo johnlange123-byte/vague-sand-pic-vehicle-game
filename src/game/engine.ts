@@ -57,8 +57,8 @@ export type DispatchResult =
   | { ok: true }
   | { ok: false; reason: 'not_playing' | 'not_found' | 'road_full' | 'blocked' };
 
-const ROAD_BASE_SPEED = 0.44; // road widths per second
-const ROAD_EXIT_SPEED = 1.30;
+const ROAD_BASE_SPEED = 0.25; // road widths per second (~4s calm sweep)
+const ROAD_EXIT_SPEED = 0.82;
 const EXIT_CRUISE_CELLS_PER_SEC = 18.0;
 
 export class GameEngine {
@@ -811,8 +811,7 @@ export class GameEngine {
       if (hopperRoadX >= -hopperHalfNorm && hopperRoadX <= 1 + hopperHalfNorm) {
         const sandNormX = Math.max(0, Math.min(1, hopperRoadX));
         const resScale = Math.max(1, (this.sand.width * this.sand.height) / (160 * 124));
-        const kindMult = v.bus.kind === 'bus' ? 1.35 : v.bus.kind === 'pickup' ? 1.15 : 1.0;
-        const maxPop = Math.round(34 * resScale * kindMult);
+        const maxPop = Math.round(34 * resScale);
         const popped = this.sand.popReachableGrainsNearX(
           v.bus.color,
           Math.min(maxPop, remainingNeed),
@@ -925,7 +924,7 @@ export class GameEngine {
     }
 
     // Step falling beach-sand physics AFTER draining so cavities refill smoothly on the same frame
-    this.sand.stepPhysics(this.sand.height > 150 ? 5 : 4);
+    this.sand.stepPhysics(this.sand.height >= 200 ? 3 : 4);
 
     // Win check
     const totalLeft = this.sand.totalGrains();

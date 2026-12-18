@@ -11,6 +11,16 @@ import {
 } from './game/renderer';
 import type { LevelDef, SaveData } from './game/types';
 import { ICONS } from './ui/icons';
+import {
+  buildFeedbackPayload,
+  buildGitHubIssueUrl,
+  FEEDBACK_MAX_LENGTH,
+  type FeedbackCategory,
+  formatFeedbackText,
+  loadFeedbackHistory,
+  saveFeedbackHistory,
+  submitFeedback,
+} from './ui/feedback';
 import { loadSaveData, resetSaveData, writeSaveData } from './ui/storage';
 
 if (import.meta.env.PROD && 'serviceWorker' in navigator) {
@@ -124,6 +134,10 @@ app.innerHTML = `
             <span>Settings</span>
           </button>
         </div>
+        <button type="button" class="menu-feedback-btn" id="btn-menu-feedback">
+          ${ICONS.feedback}
+          <span>Send feedback or report issue</span>
+        </button>
         <button type="button" class="menu-exit-btn" id="btn-menu-exit" hidden>
           ${ICONS.exit}
           <span>Exit current run</span>
@@ -275,6 +289,7 @@ app.innerHTML = `
           </div>
         </div>
 
+        <button type="button" class="btn-secondary" id="btn-settings-feedback">Send feedback or report issue</button>
         <button type="button" class="btn-danger" id="btn-reset-request">Reset saved progress</button>
         <div class="reset-confirm-row" id="reset-confirm-row" hidden>
           <button type="button" class="btn-secondary" id="btn-reset-cancel">Cancel</button>
@@ -311,6 +326,45 @@ app.innerHTML = `
           </div>
         </div>
         <button type="button" class="btn-primary" id="btn-play-photo" disabled>Play custom level</button>
+      </div>
+    </div>
+
+    <!-- Feedback Modal -->
+    <div class="modal-backdrop" id="modal-feedback" hidden>
+      <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="feedback-title">
+        <div class="modal-header">
+          <h2 class="modal-title" id="feedback-title">Feedback</h2>
+          <button type="button" class="icon-btn" id="btn-close-feedback" aria-label="Close">
+            ${ICONS.close}
+          </button>
+        </div>
+        <p class="modal-subtitle">Share an idea, level tweak, or bug. Stage details are included automatically.</p>
+        <div class="feedback-form">
+          <div class="segmented" id="feedback-cat-seg">
+            <button type="button" class="seg-btn is-active" data-cat="idea">Idea</button>
+            <button type="button" class="seg-btn" data-cat="bug">Bug</button>
+            <button type="button" class="seg-btn" data-cat="level">Level issue</button>
+          </div>
+          <textarea
+            id="feedback-textarea"
+            class="feedback-textarea"
+            maxlength="${FEEDBACK_MAX_LENGTH}"
+            placeholder="Describe your idea or what happened..."
+          ></textarea>
+          <div class="feedback-meta-row">
+            <span class="feedback-context-chip" id="feedback-context-chip">Level 1 · 0%</span>
+            <span class="feedback-char-count" id="feedback-char-count">0 / ${FEEDBACK_MAX_LENGTH}</span>
+          </div>
+          <button type="button" class="btn-primary" id="btn-feedback-send" disabled>Send feedback</button>
+          <div class="feedback-fallback-row">
+            <button type="button" class="btn-secondary" id="btn-feedback-copy" disabled>Copy report</button>
+            <button type="button" class="btn-secondary" id="btn-feedback-github" disabled>GitHub issue</button>
+          </div>
+        </div>
+        <div class="feedback-history" id="feedback-history" hidden>
+          <span class="feedback-history-title">Recently sent on this device</span>
+          <div id="feedback-history-list"></div>
+        </div>
       </div>
     </div>
   </div>
@@ -351,6 +405,7 @@ const btnMenuLevels = document.getElementById('btn-menu-levels') as HTMLButtonEl
 const btnMenuPhoto = document.getElementById('btn-menu-photo') as HTMLButtonElement;
 const btnMenuScores = document.getElementById('btn-menu-scores') as HTMLButtonElement;
 const btnMenuSettings = document.getElementById('btn-menu-settings') as HTMLButtonElement;
+const btnMenuFeedback = document.getElementById('btn-menu-feedback') as HTMLButtonElement;
 const btnMenuExit = document.getElementById('btn-menu-exit') as HTMLButtonElement;
 
 // Win & Gridlock modals
@@ -398,6 +453,19 @@ const btnResetRequest = document.getElementById('btn-reset-request') as HTMLButt
 const resetConfirmRow = document.getElementById('reset-confirm-row') as HTMLElement;
 const btnResetCancel = document.getElementById('btn-reset-cancel') as HTMLButtonElement;
 const btnResetConfirm = document.getElementById('btn-reset-confirm') as HTMLButtonElement;
+const btnSettingsFeedback = document.getElementById('btn-settings-feedback') as HTMLButtonElement;
+
+// Feedback modal
+const modalFeedback = document.getElementById('modal-feedback') as HTMLElement;
+const btnCloseFeedback = document.getElementById('btn-close-feedback') as HTMLButtonElement;
+const feedbackTextarea = document.getElementById('feedback-textarea') as HTMLTextAreaElement;
+const feedbackContextChip = document.getElementById('feedback-context-chip') as HTMLElement;
+const feedbackCharCount = document.getElementById('feedback-char-count') as HTMLElement;
+const btnFeedbackSend = document.getElementById('btn-feedback-send') as HTMLButtonElement;
+const btnFeedbackCopy = document.getElementById('btn-feedback-copy') as HTMLButtonElement;
+const btnFeedbackGithub = document.getElementById('btn-feedback-github') as HTMLButtonElement;
+const feedbackHistoryWrap = document.getElementById('feedback-history') as HTMLElement;
+const feedbackHistoryList = document.getElementById('feedback-history-list') as HTMLElement;
 
 // Photo modal
 const modalPhoto = document.getElementById('modal-photo') as HTMLElement;
@@ -797,7 +865,8 @@ function anyModalOpen(): boolean {
     !modalLevels.hidden ||
     !modalPhoto.hidden ||
     !modalScores.hidden ||
-    !modalSettings.hidden
+    !modalSettings.hidden ||
+    !modalFeedback.hidden
   );
 }
 
@@ -857,6 +926,117 @@ btnMenuSettings.addEventListener('click', () => {
   btnResetRequest.hidden = false;
   syncSettingsUi();
   modalSettings.hidden = false;
+});
+
+let feedbackCategory: FeedbackCategory = 'idea';
+
+function getFeedbackContext() {
+  return {
+    levelId: engine.level.id,
+    levelName: engine.level.name,
+    clearedPercent: engine.getClearedPercent(),
+    viewport: `${Math.round(cssW)}x${Math.round(cssH)}`,
+    userAgent: navigator.userAgent || '',
+  };
+}
+
+function renderFeedbackHistory(): void {
+  const entries = loadFeedbackHistory();
+  feedbackHistoryWrap.hidden = entries.length === 0;
+  if (entries.length === 0) return;
+  feedbackHistoryList.innerHTML = '';
+  for (const item of entries.slice(0, 3)) {
+    const row = document.createElement('div');
+    row.className = 'feedback-history-item';
+    row.textContent = `[${item.category}] #${item.levelId} · ${item.message}`;
+    feedbackHistoryList.appendChild(row);
+  }
+}
+
+function syncFeedbackForm(): void {
+  const len = feedbackTextarea.value.trim().length;
+  const hasText = len > 0;
+  feedbackCharCount.textContent = `${feedbackTextarea.value.length} / ${FEEDBACK_MAX_LENGTH}`;
+  btnFeedbackSend.disabled = !hasText;
+  btnFeedbackCopy.disabled = !hasText;
+  btnFeedbackGithub.disabled = !hasText;
+}
+
+function openFeedbackModal(): void {
+  const ctx = getFeedbackContext();
+  const stageText = ctx.levelId > 0 ? `Level ${ctx.levelId} · ${ctx.levelName}` : ctx.levelName;
+  feedbackContextChip.textContent = `${stageText} · ${ctx.clearedPercent}% · ${ctx.viewport}`;
+  renderFeedbackHistory();
+  syncFeedbackForm();
+  modalFeedback.hidden = false;
+}
+
+btnMenuFeedback.addEventListener('click', openFeedbackModal);
+btnSettingsFeedback.addEventListener('click', () => {
+  modalSettings.hidden = true;
+  openFeedbackModal();
+});
+btnCloseFeedback.addEventListener('click', () => {
+  modalFeedback.hidden = true;
+});
+modalFeedback.addEventListener('click', (e) => {
+  if (e.target === modalFeedback) modalFeedback.hidden = true;
+});
+
+document.getElementById('feedback-cat-seg')?.addEventListener('click', (e) => {
+  const btn = (e.target as HTMLElement).closest<HTMLButtonElement>('[data-cat]');
+  if (!btn) return;
+  feedbackCategory = (btn.dataset.cat as FeedbackCategory) || 'idea';
+  document
+    .querySelectorAll('#feedback-cat-seg .seg-btn')
+    .forEach((b) => b.classList.toggle('is-active', b === btn));
+});
+
+feedbackTextarea.addEventListener('input', syncFeedbackForm);
+
+btnFeedbackSend.addEventListener('click', async () => {
+  const payload = buildFeedbackPayload(feedbackCategory, feedbackTextarea.value, getFeedbackContext());
+  if (!payload) return;
+  btnFeedbackSend.disabled = true;
+  btnFeedbackSend.textContent = 'Sending...';
+  const result = await submitFeedback(payload);
+  btnFeedbackSend.textContent = 'Send feedback';
+
+  if (result.ok) {
+    saveFeedbackHistory(payload);
+    feedbackTextarea.value = '';
+    syncFeedbackForm();
+    renderFeedbackHistory();
+    haptics.tapDispatch();
+    showToast('Feedback sent — thank you!');
+    modalFeedback.hidden = true;
+  } else {
+    saveFeedbackHistory(payload);
+    window.open(buildGitHubIssueUrl(payload), '_blank', 'noopener');
+    showToast('Opened pre-filled GitHub issue');
+    syncFeedbackForm();
+    renderFeedbackHistory();
+  }
+});
+
+btnFeedbackCopy.addEventListener('click', async () => {
+  const payload = buildFeedbackPayload(feedbackCategory, feedbackTextarea.value, getFeedbackContext());
+  if (!payload) return;
+  const formatted = formatFeedbackText(payload);
+  try {
+    await navigator.clipboard.writeText(formatted);
+    showToast('Report copied');
+  } catch {
+    showToast('Copy unavailable — use GitHub issue');
+  }
+});
+
+btnFeedbackGithub.addEventListener('click', () => {
+  const payload = buildFeedbackPayload(feedbackCategory, feedbackTextarea.value, getFeedbackContext());
+  if (!payload) return;
+  saveFeedbackHistory(payload);
+  window.open(buildGitHubIssueUrl(payload), '_blank', 'noopener');
+  renderFeedbackHistory();
 });
 
 btnMenuExit.addEventListener('click', () => {
@@ -1066,7 +1246,7 @@ photoFileInput.addEventListener('change', () => {
   const url = URL.createObjectURL(file);
   const img = new Image();
   img.onload = () => {
-    const maxDim = 256;
+    const maxDim = 320;
     const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
     const w = Math.max(32, Math.round(img.width * scale));
     const h = Math.max(32, Math.round(img.height * scale));
