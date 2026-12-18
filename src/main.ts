@@ -21,7 +21,22 @@ import {
   saveFeedbackHistory,
   submitFeedback,
 } from './ui/feedback';
-import { loadSaveData, resetSaveData, writeSaveData } from './ui/storage';
+import {
+  clearRunState,
+  decodeSaveCode,
+  detectInAppBrowser,
+  encodeSaveCode,
+  hydrateRunFromIdb,
+  hydrateSaveFromIdb,
+  isLocalStorageAvailable,
+  loadRunState,
+  loadSaveData,
+  mergeSaveData,
+  requestPersistentStorage,
+  resetSaveData,
+  saveRunState,
+  writeSaveData,
+} from './ui/storage';
 
 if (import.meta.env.PROD && 'serviceWorker' in navigator) {
   window.addEventListener('load', () => {
@@ -32,8 +47,10 @@ if (import.meta.env.PROD && 'serviceWorker' in navigator) {
 }
 
 let save: SaveData = loadSaveData();
+const initialRun = loadRunState();
+const initialLevelId = initialRun ? initialRun.levelId : (save.currentLevelId ?? save.highestUnlocked);
 const haptics = new HapticsEngine(save.hapticsEnabled, save.iosHapticsEnabled);
-const engine = new GameEngine(getLevel(save.highestUnlocked), haptics);
+const engine = new GameEngine(getLevel(initialLevelId), haptics);
 engine.reducedMotion = save.reducedMotion;
 const renderer = new GameRenderer();
 
@@ -100,6 +117,13 @@ app.innerHTML = `
           <p class="menu-tagline">Falling-sand traffic puzzle</p>
         </div>
         <div class="menu-progress-chip" id="menu-progress-chip">0 / ${CAMPAIGN_LEVEL_COUNT}</div>
+      </div>
+
+      <div class="storage-notice" id="storage-notice" hidden>
+        <span class="storage-notice-text" id="storage-notice-text"></span>
+        <button type="button" class="storage-notice-close" id="btn-close-notice" aria-label="Dismiss notice">
+          ${ICONS.close}
+        </button>
       </div>
 
       <div class="menu-stage-card">
@@ -289,6 +313,26 @@ app.innerHTML = `
           </div>
         </div>
 
+        <div class="save-transfer-card">
+          <div class="save-transfer-head">
+            <span class="setting-label">Save &amp; transfer</span>
+            <span class="setting-desc">Move progress between browsers or Home Screen</span>
+          </div>
+          <button type="button" class="btn-secondary" id="btn-copy-save-code">Copy save code</button>
+          <div class="save-code-row">
+            <input
+              type="text"
+              class="save-code-input"
+              id="input-save-code"
+              placeholder="Paste SAND1-... code"
+              aria-label="Paste save code"
+              autocomplete="off"
+              spellcheck="false"
+            />
+            <button type="button" class="btn-primary save-code-load-btn" id="btn-load-save-code" disabled>Load</button>
+          </div>
+        </div>
+
         <button type="button" class="btn-secondary" id="btn-settings-feedback">Send feedback or report issue</button>
         <button type="button" class="btn-danger" id="btn-reset-request">Reset saved progress</button>
         <div class="reset-confirm-row" id="reset-confirm-row" hidden>
@@ -396,6 +440,9 @@ const countShuffle = document.getElementById('count-shuffle') as HTMLElement;
 
 // Home Menu elements
 const screenMenu = document.getElementById('screen-menu') as HTMLElement;
+const storageNotice = document.getElementById('storage-notice') as HTMLElement;
+const storageNoticeText = document.getElementById('storage-notice-text') as HTMLElement;
+const btnCloseNotice = document.getElementById('btn-close-notice') as HTMLButtonElement;
 const menuProgressChip = document.getElementById('menu-progress-chip') as HTMLElement;
 const menuStageName = document.getElementById('menu-stage-name') as HTMLElement;
 const menuStageBadge = document.getElementById('menu-stage-badge') as HTMLElement;
@@ -453,6 +500,9 @@ const btnResetRequest = document.getElementById('btn-reset-request') as HTMLButt
 const resetConfirmRow = document.getElementById('reset-confirm-row') as HTMLElement;
 const btnResetCancel = document.getElementById('btn-reset-cancel') as HTMLButtonElement;
 const btnResetConfirm = document.getElementById('btn-reset-confirm') as HTMLButtonElement;
+const btnCopySaveCode = document.getElementById('btn-copy-save-code') as HTMLButtonElement;
+const inputSaveCode = document.getElementById('input-save-code') as HTMLInputElement;
+const btnLoadSaveCode = document.getElementById('btn-load-save-code') as HTMLButtonElement;
 const btnSettingsFeedback = document.getElementById('btn-settings-feedback') as HTMLButtonElement;
 
 // Feedback modal
@@ -477,6 +527,9 @@ const btnPlayPhoto = document.getElementById('btn-play-photo') as HTMLButtonElem
 
 let menuOpen = true;
 let hasStartedRun = false;
+if (initialRun && engine.restoreRunState(initialRun)) {
+  hasStartedRun = true;
+}
 
 let toastTimer: number | null = null;
 function showToast(msg: string): void {
@@ -487,6 +540,30 @@ function showToast(msg: string): void {
     toastEl.classList.remove('is-visible');
   }, 1500);
 }
+
+let storageWarnShown = false;
+function notifyStorageWrite(ok: boolean): void {
+  if (!ok && !storageWarnShown) {
+    storageWarnShown = true;
+    showToast('Browser storage blocked — copy Save Code in Settings');
+  }
+}
+
+requestPersistentStorage();
+const storageAvailable = isLocalStorageAvailable();
+const inAppBrowserName = detectInAppBrowser();
+if (!storageAvailable) {
+  storageNoticeText.textContent =
+    "Browser storage is blocked here — progress won't save on close. Copy a Save Code in Settings.";
+  storageNotice.hidden = false;
+} else if (inAppBrowserName) {
+  storageNoticeText.textContent =
+    `Opened in ${inAppBrowserName} — progress stays inside this app. Open in Safari/Chrome or copy a Save Code in Settings.`;
+  storageNotice.hidden = false;
+}
+btnCloseNotice.addEventListener('click', () => {
+  storageNotice.hidden = true;
+});
 
 let cssW = 390;
 let cssH = 680;
@@ -584,6 +661,7 @@ function syncMenuScreen(): void {
 }
 
 function openMenuScreen(): void {
+  persistActiveRun();
   menuOpen = true;
   modalWin.hidden = true;
   modalGridlock.hidden = true;
@@ -696,6 +774,56 @@ function renderScoresModal(): void {
   }
 }
 
+function recordWinIfNeeded(): void {
+  if (winRecordedForRun || !engine.isBoardCleared()) return;
+  winRecordedForRun = true;
+  const clearSec = Math.max(1, Math.round(engine.elapsedSeconds));
+  const levelScore = engine.getLevelScore();
+  save.totalLevelsCleared++;
+  if (!engine.level.isCustom) {
+    if (!save.completedLevels.includes(engine.level.id)) {
+      save.completedLevels.push(engine.level.id);
+    }
+    if (engine.level.id + 1 > save.highestUnlocked) {
+      save.highestUnlocked = engine.level.id + 1;
+    }
+    save.currentLevelId = engine.level.id + 1;
+    if (engine.level.id > CAMPAIGN_LEVEL_COUNT && engine.level.id > save.highestEndlessCleared) {
+      save.highestEndlessCleared = engine.level.id;
+    }
+    const prevBestMoves = save.bestMovesByLevel[engine.level.id];
+    if (prevBestMoves === undefined || engine.moves < prevBestMoves) {
+      save.bestMovesByLevel[engine.level.id] = engine.moves;
+    }
+    const prevBestTime = save.bestTimeByLevel[engine.level.id];
+    if (prevBestTime === undefined || clearSec < prevBestTime) {
+      save.bestTimeByLevel[engine.level.id] = clearSec;
+    }
+    const prevBestScore = save.bestScoreByLevel[engine.level.id];
+    if (prevBestScore === undefined || levelScore.score > prevBestScore) {
+      save.bestScoreByLevel[engine.level.id] = levelScore.score;
+    }
+    if (levelScore.perfect && !save.perfectLevels.includes(engine.level.id)) {
+      save.perfectLevels.push(engine.level.id);
+      save.perfectLevels.sort((a, b) => a - b);
+    }
+  }
+  clearRunState();
+  notifyStorageWrite(writeSaveData(save));
+}
+
+function persistActiveRun(): void {
+  if (engine.isBoardCleared()) {
+    recordWinIfNeeded();
+    return;
+  }
+  if (engine.level.isCustom || engine.status !== 'playing') return;
+  const run = engine.exportRunState();
+  if (run) {
+    notifyStorageWrite(saveRunState(run));
+  }
+}
+
 function syncHud(): void {
   const title = formatLevelTitle(engine.level);
   hudLevelLabel.textContent = title;
@@ -713,41 +841,13 @@ function syncHud(): void {
   btnShuffle.disabled =
     engine.boosters.shuffle <= 0 || engine.parkedBuses.length <= 1;
 
+  if (engine.isBoardCleared()) {
+    recordWinIfNeeded();
+  }
+
   if (engine.status === 'won') {
     const clearSec = Math.max(1, Math.round(engine.elapsedSeconds));
     const levelScore = engine.getLevelScore();
-    if (!winRecordedForRun) {
-      winRecordedForRun = true;
-      save.totalLevelsCleared++;
-      if (!engine.level.isCustom) {
-        if (!save.completedLevels.includes(engine.level.id)) {
-          save.completedLevels.push(engine.level.id);
-        }
-        if (engine.level.id + 1 > save.highestUnlocked) {
-          save.highestUnlocked = engine.level.id + 1;
-        }
-        if (engine.level.id > CAMPAIGN_LEVEL_COUNT && engine.level.id > save.highestEndlessCleared) {
-          save.highestEndlessCleared = engine.level.id;
-        }
-        const prevBestMoves = save.bestMovesByLevel[engine.level.id];
-        if (prevBestMoves === undefined || engine.moves < prevBestMoves) {
-          save.bestMovesByLevel[engine.level.id] = engine.moves;
-        }
-        const prevBestTime = save.bestTimeByLevel[engine.level.id];
-        if (prevBestTime === undefined || clearSec < prevBestTime) {
-          save.bestTimeByLevel[engine.level.id] = clearSec;
-        }
-        const prevBestScore = save.bestScoreByLevel[engine.level.id];
-        if (prevBestScore === undefined || levelScore.score > prevBestScore) {
-          save.bestScoreByLevel[engine.level.id] = levelScore.score;
-        }
-        if (levelScore.perfect && !save.perfectLevels.includes(engine.level.id)) {
-          save.perfectLevels.push(engine.level.id);
-          save.perfectLevels.sort((a, b) => a - b);
-        }
-      }
-      writeSaveData(save);
-    }
     winSubtitle.textContent = title;
     winScoreVal.textContent = String(levelScore.score);
     winPerfectPill.hidden = !levelScore.perfect;
@@ -777,6 +877,11 @@ function loadAndStartLevel(def: LevelDef): void {
   hasStartedRun = true;
   menuOpen = false;
   screenMenu.hidden = true;
+  clearRunState();
+  if (!def.isCustom) {
+    save.currentLevelId = def.id;
+    notifyStorageWrite(writeSaveData(save));
+  }
   engine.loadLevel(def);
   syncStageMetrics();
   lastTs = performance.now();
@@ -882,6 +987,7 @@ canvas.addEventListener('pointerdown', (e) => {
   if (renderer.hitTestExtraSlotPill(x, y)) {
     if (engine.useExtraSlot()) {
       showToast(`Expanded road to ${engine.maxRoadSlots} vehicles (-25 score)`);
+      persistActiveRun();
       syncHud();
     }
     return;
@@ -891,12 +997,12 @@ canvas.addEventListener('pointerdown', (e) => {
   if (!bus) return;
 
   const res = engine.tapBus(bus.id);
-  if (!res.ok) {
-    if (res.reason === 'road_full') {
-      showToast('Road is full');
-    } else if (res.reason === 'blocked') {
-      showToast('Path blocked by another vehicle');
-    }
+  if (res.ok) {
+    persistActiveRun();
+  } else if (res.reason === 'road_full') {
+    showToast('Road is full');
+  } else if (res.reason === 'blocked') {
+    showToast('Path blocked by another vehicle');
   }
   syncHud();
 });
@@ -1042,6 +1148,9 @@ btnFeedbackGithub.addEventListener('click', () => {
 btnMenuExit.addEventListener('click', () => {
   winRecordedForRun = false;
   hasStartedRun = false;
+  clearRunState();
+  save.currentLevelId = save.highestUnlocked;
+  notifyStorageWrite(writeSaveData(save));
   engine.loadLevel(getLevel(save.highestUnlocked));
   syncStageMetrics();
   syncHud();
@@ -1102,6 +1211,52 @@ swReducedMotion.addEventListener('click', () => {
   syncSettingsUi();
 });
 
+btnCopySaveCode.addEventListener('click', async () => {
+  const code = encodeSaveCode(save);
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(code);
+      haptics.tapDispatch();
+      showToast('Save code copied');
+      return;
+    }
+  } catch {
+    // Fall back to visible code input selection below
+  }
+  inputSaveCode.value = code;
+  btnLoadSaveCode.disabled = false;
+  inputSaveCode.focus();
+  inputSaveCode.select();
+  showToast('Copy save code from field below');
+});
+
+inputSaveCode.addEventListener('input', () => {
+  btnLoadSaveCode.disabled = inputSaveCode.value.trim().length === 0;
+});
+
+btnLoadSaveCode.addEventListener('click', () => {
+  const decoded = decodeSaveCode(inputSaveCode.value);
+  if (!decoded) {
+    showToast('Invalid save code');
+    return;
+  }
+  save = mergeSaveData(save, decoded);
+  notifyStorageWrite(writeSaveData(save));
+  inputSaveCode.value = '';
+  btnLoadSaveCode.disabled = true;
+  syncSettingsUi();
+  if (!isRunInProgress() && engine.moves === 0 && engine.getClearedPercent() === 0 && !engine.level.isCustom) {
+    winRecordedForRun = false;
+    hasStartedRun = false;
+    engine.loadLevel(getLevel(save.currentLevelId ?? save.highestUnlocked));
+    syncStageMetrics();
+  }
+  syncHud();
+  syncMenuScreen();
+  haptics.tapDispatch();
+  showToast(`Loaded progress up to Level ${save.highestUnlocked}`);
+});
+
 btnResetRequest.addEventListener('click', () => {
   btnResetRequest.hidden = true;
   resetConfirmRow.hidden = false;
@@ -1135,6 +1290,7 @@ btnHaptics.addEventListener('click', () => {
 
 btnRestart.addEventListener('click', () => {
   winRecordedForRun = false;
+  clearRunState();
   engine.restartLevel();
   haptics.tapDispatch();
   syncHud();
@@ -1142,7 +1298,10 @@ btnRestart.addEventListener('click', () => {
 
 // Booster actions
 btnUndo.addEventListener('click', () => {
-  if (engine.undo()) syncHud();
+  if (engine.undo()) {
+    persistActiveRun();
+    syncHud();
+  }
 });
 btnLift.addEventListener('click', () => {
   engine.toggleLiftMode();
@@ -1151,12 +1310,14 @@ btnLift.addEventListener('click', () => {
 btnSlot.addEventListener('click', () => {
   if (engine.useExtraSlot()) {
     showToast(`Expanded road to ${engine.maxRoadSlots} vehicles (-25 score)`);
+    persistActiveRun();
     syncHud();
   }
 });
 btnShuffle.addEventListener('click', () => {
   if (engine.useShuffle()) {
     showToast('Vehicles shuffled');
+    persistActiveRun();
     syncHud();
   }
 });
@@ -1168,12 +1329,14 @@ btnNextLevel.addEventListener('click', () => {
 });
 btnReplayWin.addEventListener('click', () => {
   winRecordedForRun = false;
+  clearRunState();
   engine.restartLevel();
   syncHud();
 });
 btnWinMenu.addEventListener('click', () => {
   winRecordedForRun = false;
   hasStartedRun = false;
+  clearRunState();
   engine.loadLevel(getLevel(save.highestUnlocked));
   syncStageMetrics();
   syncHud();
@@ -1181,19 +1344,27 @@ btnWinMenu.addEventListener('click', () => {
 });
 
 btnLockUndo.addEventListener('click', () => {
-  if (engine.undo()) syncHud();
+  if (engine.undo()) {
+    persistActiveRun();
+    syncHud();
+  }
 });
 btnLockSlot.addEventListener('click', () => {
-  if (engine.useExtraSlot()) syncHud();
+  if (engine.useExtraSlot()) {
+    persistActiveRun();
+    syncHud();
+  }
 });
 btnLockRestart.addEventListener('click', () => {
   winRecordedForRun = false;
+  clearRunState();
   engine.restartLevel();
   syncHud();
 });
 btnLockMenu.addEventListener('click', () => {
   winRecordedForRun = false;
   hasStartedRun = false;
+  clearRunState();
   engine.loadLevel(getLevel(save.highestUnlocked));
   syncStageMetrics();
   syncHud();
@@ -1294,6 +1465,19 @@ btnPlayPhoto.addEventListener('click', () => {
 let lastTs = performance.now();
 let lastPct = -1;
 let lastStatus = engine.status;
+let lastAutosaveMs = performance.now();
+
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'hidden') {
+    persistActiveRun();
+  }
+});
+window.addEventListener('pagehide', () => {
+  persistActiveRun();
+});
+window.addEventListener('beforeunload', () => {
+  persistActiveRun();
+});
 
 function frame(now: number): void {
   const dt = (now - lastTs) / 1000;
@@ -1304,10 +1488,15 @@ function frame(now: number): void {
     renderer.render(ctx!, cssW, cssH, dpr, engine, now);
 
     const pct = engine.getClearedPercent();
-    if (pct !== lastPct || engine.status !== lastStatus) {
+    if (pct !== lastPct || engine.status !== lastStatus || (engine.isBoardCleared() && !winRecordedForRun)) {
       lastPct = pct;
       lastStatus = engine.status;
       syncHud();
+    }
+
+    if (engine.status === 'playing' && engine.moves > 0 && now - lastAutosaveMs >= 4000) {
+      lastAutosaveMs = now;
+      persistActiveRun();
     }
   } else {
     renderer.render(ctx!, cssW, cssH, dpr, engine, now);
@@ -1319,4 +1508,37 @@ function frame(now: number): void {
 syncSettingsUi();
 syncHud();
 syncMenuScreen();
+void (async () => {
+  const [idbSave, idbRun] = await Promise.all([hydrateSaveFromIdb(), hydrateRunFromIdb()]);
+  let changed = false;
+  if (idbSave) {
+    const merged = mergeSaveData(save, idbSave);
+    if (
+      merged.highestUnlocked !== save.highestUnlocked ||
+      merged.completedLevels.length !== save.completedLevels.length ||
+      merged.totalLevelsCleared !== save.totalLevelsCleared ||
+      merged.perfectLevels.length !== save.perfectLevels.length
+    ) {
+      save = merged;
+      writeSaveData(save);
+      syncSettingsUi();
+      changed = true;
+    }
+  }
+  if (!hasStartedRun && engine.moves === 0 && engine.getClearedPercent() === 0 && idbRun) {
+    engine.loadLevel(getLevel(idbRun.levelId));
+    if (engine.restoreRunState(idbRun)) {
+      syncStageMetrics();
+      hasStartedRun = true;
+      changed = true;
+    }
+  } else if (changed && !hasStartedRun && engine.moves === 0 && engine.getClearedPercent() === 0) {
+    engine.loadLevel(getLevel(save.currentLevelId ?? save.highestUnlocked));
+    syncStageMetrics();
+  }
+  if (changed) {
+    syncHud();
+    syncMenuScreen();
+  }
+})();
 requestAnimationFrame(frame);

@@ -209,6 +209,22 @@ export interface GameSnapshot {
   liftMode: boolean;
 }
 
+export interface SavedRunState {
+  levelId: number;
+  width: number;
+  height: number;
+  sandRle: string;
+  parkedBuses: Bus[];
+  exitingVehicles: ExitingVehicle[];
+  roadVehicles: RoadVehicle[];
+  boosters: BoosterCounts;
+  maxRoadSlots: number;
+  extraSlotsUsed: number;
+  moves: number;
+  elapsedSeconds: number;
+  initialGrains: number;
+}
+
 export interface SaveData {
   highestUnlocked: number;
   completedLevels: number[];
@@ -221,4 +237,6 @@ export interface SaveData {
   bestScoreByLevel: Record<number, number>;
   totalLevelsCleared: number;
   highestEndlessCleared: number;
+  currentLevelId?: number;
+  updatedAt?: number;
 }

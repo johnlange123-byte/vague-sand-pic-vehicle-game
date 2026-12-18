@@ -7,6 +7,7 @@ import {
 import { HapticsEngine } from './haptics';
 import { checkBusPath, rebalanceAndShuffleParkedBuses } from './parkingLot';
 import { SandGrid } from './sandGrid';
+import { decodeSandRle, encodeSandRle } from '../ui/storage';
 import type {
   BlockedBump,
   BlockerNudge,
@@ -24,6 +25,7 @@ import type {
   LevelScoreResult,
   RevealPop,
   RoadVehicle,
+  SavedRunState,
   ShuffleTween,
   UnblockPulse,
   VacatedBay,
@@ -221,6 +223,79 @@ export class GameEngine {
       if (!v.completed) active++;
     }
     return active;
+  }
+
+  isBoardCleared(): boolean {
+    return (
+      this.status === 'won' ||
+      (this.status === 'playing' &&
+        this.sand.totalGrains() === 0 &&
+        this.exitingVehicles.length === 0)
+    );
+  }
+
+  exportRunState(): SavedRunState | null {
+    if (this.level.isCustom || this.status !== 'playing') return null;
+    if (this.moves === 0 && this.getClearedPercent() === 0) return null;
+    return {
+      levelId: this.level.id,
+      width: this.sand.width,
+      height: this.sand.height,
+      sandRle: encodeSandRle(this.sand.cells),
+      parkedBuses: this.parkedBuses.map((b) => ({ ...b })),
+      exitingVehicles: this.exitingVehicles.map((e) => ({ ...e, bus: { ...e.bus } })),
+      roadVehicles: this.roadVehicles.map((v) => ({ ...v, bus: { ...v.bus } })),
+      boosters: { ...this.boosters },
+      maxRoadSlots: this.maxRoadSlots,
+      extraSlotsUsed: this.extraSlotsUsed,
+      moves: this.moves,
+      elapsedSeconds: this.elapsedSeconds,
+      initialGrains: this.initialGrains,
+    };
+  }
+
+  restoreRunState(state: SavedRunState): boolean {
+    if (
+      state.levelId !== this.level.id ||
+      state.width !== this.sand.width ||
+      state.height !== this.sand.height
+    ) {
+      return false;
+    }
+    const cells = decodeSandRle(state.sandRle, this.sand.width * this.sand.height);
+    if (!cells) return false;
+
+    this.sand.loadCells(cells, this.level.id * 131 + 17);
+    this.parkedBuses = state.parkedBuses.map((b) => ({ ...b }));
+    this.exitingVehicles = state.exitingVehicles.map((e) => ({ ...e, bus: { ...e.bus } }));
+    this.roadVehicles = state.roadVehicles.map((v) => ({ ...v, bus: { ...v.bus } }));
+    this.boosters = { ...state.boosters };
+    this.maxRoadSlots = Math.max(this.baseRoadSlots, Math.floor(state.maxRoadSlots));
+    this.extraSlotsUsed = Math.max(0, Math.floor(state.extraSlotsUsed));
+    this.moves = Math.max(0, Math.floor(state.moves));
+    this.elapsedSeconds = Math.max(0, state.elapsedSeconds);
+    this.initialGrains = Math.max(1, state.initialGrains);
+
+    this.exhaustPuffs = [];
+    this.particles = [];
+    this.hopperSplashes = [];
+    this.celebrationParticles = [];
+    this.blockedBumps = [];
+    this.blockerNudges = [];
+    this.revealPops = [];
+    this.shuffleTweens = [];
+    this.unblockPulses = [];
+    this.vacatedBays = [];
+    this.completionFlashes = [];
+    this.undoStack = [];
+    this.liftMode = false;
+    this.lotIntroTimer = 99;
+    this.roadPillShakeTimer = 0;
+    this.roadPillPopTimer = 0;
+    this.winFlashTimer = 0;
+    this.status = 'playing';
+    this.idleSettleTimer = 0;
+    return true;
   }
 
   private getRoadBounds(active: readonly RoadVehicle[]): {

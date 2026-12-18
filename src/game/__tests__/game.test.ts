@@ -5,7 +5,15 @@ import {
   formatFeedbackText,
   submitFeedback,
 } from '../../ui/feedback';
-import { parseSaveData } from '../../ui/storage';
+import {
+  decodeSandRle,
+  decodeSaveCode,
+  detectInAppBrowser,
+  encodeSandRle,
+  encodeSaveCode,
+  mergeSaveData,
+  parseSaveData,
+} from '../../ui/storage';
 import { computeLevelScore, GameEngine } from '../engine';
 import {
   computeExitPathMetrics,
@@ -932,5 +940,148 @@ describe('GameEngine animations, mystery vehicles, and full sweep win', () => {
     expect(calledUrl).toBe('https://script.google.com/macros/s/test/exec');
     expect(init.mode).toBe('no-cors');
     expect(init.headers['Content-Type']).toBe('text/plain;charset=utf-8');
+  });
+
+  it('compresses 320x248 sand with RLE, exports/restores active runs, and detects board clear immediately', () => {
+    const lv1 = getLevel(1);
+    const rle1 = encodeSandRle(lv1.sandCells);
+    expect(rle1.length).toBeLessThan(100_000);
+    const decoded1 = decodeSandRle(rle1, lv1.width * lv1.height);
+    expect(decoded1).not.toBeNull();
+    expect(Array.from(decoded1!)).toEqual(Array.from(lv1.sandCells));
+
+    const lv63 = getLevel(63);
+    const rle63 = encodeSandRle(lv63.sandCells);
+    expect(rle63.length).toBeLessThan(100_000);
+
+    // Rejects malformed RLE
+    expect(decodeSandRle('', 10)).toBeNull();
+    expect(decodeSandRle('1:5,2:3', 10)).toBeNull();
+    expect(decodeSandRle('9:10', 10)).toBeNull();
+    expect(decodeSandRle('1:abc', 10)).toBeNull();
+
+    // Fresh untouched level exports null
+    const engine = new GameEngine(lv1, new HapticsEngine(false));
+    expect(engine.exportRunState()).toBeNull();
+
+    // Dispatch unblocked vehicles and advance simulation mid-drain
+    for (let k = 0; k < 2; k++) {
+      const clear = engine.parkedBuses.find(
+        (b) => checkBusPath(b, engine.parkedBuses, lv1.config.cols, lv1.config.rows).unblocked
+      );
+      expect(clear).toBeDefined();
+      expect(engine.tapBus(clear!.id).ok).toBe(true);
+    }
+    engine.useExtraSlot();
+    for (let f = 0; f < 90; f++) {
+      engine.update(0.03, f * 30);
+    }
+
+    const exported = engine.exportRunState();
+    expect(exported).not.toBeNull();
+    expect(exported!.levelId).toBe(1);
+    expect(exported!.moves).toBe(engine.moves);
+    expect(exported!.maxRoadSlots).toBe(6);
+
+    // Restore into a fresh GameEngine instance
+    const resumed = new GameEngine(getLevel(1), new HapticsEngine(false));
+    expect(resumed.restoreRunState(exported!)).toBe(true);
+    expect(Array.from(resumed.sand.cells)).toEqual(Array.from(engine.sand.cells));
+    expect(resumed.parkedBuses).toEqual(engine.parkedBuses);
+    expect(resumed.roadVehicles).toEqual(engine.roadVehicles);
+    expect(resumed.exitingVehicles).toEqual(engine.exitingVehicles);
+    expect(resumed.boosters).toEqual(engine.boosters);
+    expect(resumed.moves).toBe(engine.moves);
+    expect(resumed.elapsedSeconds).toBeCloseTo(engine.elapsedSeconds, 6);
+    expect(resumed.maxRoadSlots).toBe(engine.maxRoadSlots);
+
+    // isBoardCleared returns true as soon as all sand drains even while a vehicle is still on road
+    resumed.sand.cells.fill(0);
+    resumed.exitingVehicles = [];
+    resumed.roadVehicles = [
+      {
+        id: 'still-exiting',
+        bus: { id: 'still-exiting', x: 0, y: 0, length: 2, dir: 'E', color: 1, capacity: 100, kind: 'car' },
+        roadX: 0.7,
+        speed: 0.82,
+        filled: 100,
+        displayFilled: 100,
+        completed: true,
+        laneProgress: 1,
+        vacuumTimer: 0,
+        pourStrength: 0,
+        pourOffsetX: 0,
+        completePopTimer: 0,
+        turboPuffTimer: 0,
+      },
+    ];
+    expect(resumed.status).toBe('playing');
+    expect(resumed.isBoardCleared()).toBe(true);
+  });
+
+  it('round-trips SAND1 save codes, merges save progress monotonically, and detects in-app WebViews', () => {
+    const a = parseSaveData(
+      JSON.stringify({
+        highestUnlocked: 5,
+        completedLevels: [1, 2, 4],
+        perfectLevels: [1, 4],
+        bestMovesByLevel: { 1: 14, 2: 18 },
+        bestTimeByLevel: { 1: 22 },
+        bestScoreByLevel: { 1: 100, 2: 75 },
+        totalLevelsCleared: 3,
+        highestEndlessCleared: 0,
+        currentLevelId: 4,
+        updatedAt: 1000,
+      })
+    );
+    const b = parseSaveData(
+      JSON.stringify({
+        highestUnlocked: 8,
+        completedLevels: [2, 3, 5, 64],
+        perfectLevels: [2, 5],
+        bestMovesByLevel: { 1: 12, 2: 20, 5: 25 },
+        bestTimeByLevel: { 1: 25, 5: 41 },
+        bestScoreByLevel: { 2: 100, 5: 100 },
+        totalLevelsCleared: 6,
+        highestEndlessCleared: 64,
+        hapticsEnabled: false,
+        currentLevelId: 7,
+        updatedAt: 2000,
+      })
+    );
+
+    const merged = mergeSaveData(a, b);
+    expect(merged.highestUnlocked).toBe(8);
+    expect(merged.completedLevels).toEqual([1, 2, 3, 4, 5, 64]);
+    expect(merged.perfectLevels).toEqual([1, 2, 4, 5]);
+    expect(merged.bestMovesByLevel).toEqual({ 1: 12, 2: 18, 5: 25 });
+    expect(merged.bestTimeByLevel).toEqual({ 1: 22, 5: 41 });
+    expect(merged.bestScoreByLevel).toEqual({ 1: 100, 2: 100, 5: 100 });
+    expect(merged.totalLevelsCleared).toBe(6);
+    expect(merged.highestEndlessCleared).toBe(64);
+    expect(merged.hapticsEnabled).toBe(false);
+    expect(merged.currentLevelId).toBe(7);
+
+    const code = encodeSaveCode(merged);
+    expect(code.startsWith('SAND1-')).toBe(true);
+    const decoded = decodeSaveCode(code);
+    expect(decoded).not.toBeNull();
+    expect(decoded!.highestUnlocked).toBe(8);
+    expect(decoded!.completedLevels).toEqual([1, 2, 3, 4, 5, 64]);
+    expect(decoded!.perfectLevels).toEqual([1, 2, 4, 5]);
+    expect(decoded!.bestScoreByLevel).toEqual({ 1: 100, 2: 100, 5: 100 });
+    expect(decodeSaveCode('INVALID-CODE')).toBeNull();
+
+    // In-app browser detection vs normal Safari / Chrome
+    expect(detectInAppBrowser('Mozilla/5.0 Teams/1415.0.0.1 Mobile Safari/537.36')).toBe('Microsoft Teams');
+    expect(detectInAppBrowser('Mozilla/5.0 Slack/24.11.0 iPhone')).toBe('Slack');
+    expect(detectInAppBrowser('Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) FBAN/FBIOS;FBAV/480.0')).toBe('Facebook');
+    expect(detectInAppBrowser('Mozilla/5.0 (Linux; Android 14; Pixel 8; wv) AppleWebKit/537.36 Chrome/130.0.0.0')).toBe('in-app browser');
+    expect(
+      detectInAppBrowser('Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 Version/18.1 Mobile/15E148 Safari/604.1')
+    ).toBeNull();
+    expect(
+      detectInAppBrowser('Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 Chrome/130.0.0.0 Mobile Safari/537.36')
+    ).toBeNull();
   });
 });
