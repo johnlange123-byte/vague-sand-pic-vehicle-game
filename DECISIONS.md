@@ -5,7 +5,7 @@ Dated log of key architecture and gameplay choices so future sessions do not reg
 ## 2026-12-17 — Core Architecture & UX
 - **Silent Haptics Only (No Audio):** Tactile vibration feedback only (`navigator.vibrate` + optional experimental iOS 18+ switch fallback in `src/game/haptics.ts`). Never add Web Audio or sound files.
 - **Sunlit Boardwalk `unslop` Aesthetic:** Warm parchment/sandstone surfaces (`#EAE4D9` desk, `#F6F3EC` shell, `#DDD6C8` tarmac), terracotta primary accent (`#C85A32`), single stroke-`1.75` SVG icon set, zero emojis, tabular figures, and sentence-case copy.
-- **Zero-Booster Solvability Invariant:** Every stage is constructed from simulated bottom-up drain chunks and verified winnable with 5 road slots and 0 boosters via `verifyLevelSolvable`.
+- **Zero-Booster Solvability Invariant:** Every stage is constructed from simulated bottom-up drain chunks and verified winnable with its starting road slots (`4` or `5`) and 0 boosters via `verifyLevelSolvable`.
 
 ## 2026-12-17 — Looping Road & Top-Down 1:1 Vehicles
 - **Drive-Off -> Looping Horizontal Road:** Vehicles drive off-screen along their exit arrows (`'N'` uses a `C¹`-smooth arc-length quarter-turn onto the top apron) before entering the left side of a two-lane horizontal asphalt road, sweep left-to-right collecting matching sand directly overhead (`popReachableGrainsNearX`), wrap around if partially full, and merge into the lower passing lane upon reaching `100%` (`✓`).

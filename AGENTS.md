@@ -14,12 +14,12 @@ Authoritative project guide for the **Vague Sand Pic Vehicle Game** repository (
 - `src/game/photoToLevel.ts` — Client-side k-means++ photo-to-sand converter (full-frame `160×124`)
 - `src/game/engine.ts` — Game loop state machine (snappy `EXIT_EASE_KNEE` exit -> length-aware looping road sweep -> hopper-aligned funnel pour -> passing-lane burst), scoring (`100` Perfect / `-25` per extra slot up to 2 slots), deep Undo snapshots, Mystery `?` reveal, boosters, win/gridlock logic
 - `src/game/renderer.ts` — High-DPI unified `<canvas>` playfield renderer (responsive `14–38px` `1:1` top-down wheel-free `car`/`pickup`/`bus` silhouettes, vertical granular sand waterfalls, mineral-speckled convex hopper mounds, landing splashes, no suction cones)
-- `src/main.ts` / `src/styles.css` — Mobile-first `100dvh` sunlit `unslop` Home Menu, active play HUD, 4-chapter Levels modal, Scores modal, Settings modal, Photo modal, and `localStorage` persistence (`vspvg-save-v1`)
+- `src/main.ts` / `src/styles.css` — Mobile-first `100dvh` sunlit `unslop` Home Menu, active play HUD, 5-chapter Levels modal, Scores modal, Settings modal, Photo modal, and `localStorage` persistence (`vspvg-save-v1`)
 - `deploy/` & `deploy-beelink.ps1` — Optional self-hosted static PWA server (`:8097`), systemd unit template (`vspvg.service`), and Tailscale HTTPS (`:8443`) deploy script (reads gitignored `.deploy.local.json`)
 
 ## Hard Invariants
 1. **Zero audio:** Never add `AudioContext`, `<audio>`, or sound effects; use `HapticsEngine` only.
-2. **Zero paywalls or ads:** All 36+ levels, Photo Mode, Undo, and boosters remain free.
+2. **Zero paywalls or ads:** All 45+ levels, Photo Mode, Undo, and boosters remain free.
 3. **100% top-down, wheel-free, 1:1 vehicles:** Vehicles in the parking lot and on the horizontal road share the exact same physical `cellSize`-derived dimensions and top-down `drawVehicleCentered` renderer—no wheels, no suction cones, no rubber squash/stretch. Keep parked-vehicle direction arrows clear of windshields (roof center on cars/buses, ribbed cargo bed center on pickups) and verify renderer edits with a real mobile screenshot.
 4. **Full-frame packed levels (`0%` stability):** Built-in stages fill all `160×124` cells edge-to-edge (`totalGrains() === 19,840`, `0` initial slump) so pixel art never collapses before the first vehicle drains sand.
 5. **Provable 0-booster solvability:** Every built-in stage (`1..45`), endless stage (`46+`), and custom photo stage must satisfy exact capacity-to-grain equality and pass `verifyLevelSolvable(..., maxDockSlots)`.

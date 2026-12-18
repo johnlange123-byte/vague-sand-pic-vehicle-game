@@ -2,7 +2,8 @@
 
 **Last updated:** 2026-12-17  
 **Repository:** `johnlange123-byte/vague-sand-pic-vehicle-game`  
-**Public PWA:** `https://johnlange123-byte.github.io/vague-sand-pic-vehicle-game/`
+**Public PWA:** `https://johnlange123-byte.github.io/vague-sand-pic-vehicle-game/`  
+**Current Checkpoint:** Feature commit `689cfe7` deployed and verified live on GitHub Pages (`npm run typecheck` clean, `21/21` Vitest tests passing across 45 campaign + 5 endless stages, mobile screenshots verified).
 
 ## Current Inventory
 - **Sand Engine & Pouring Visuals:** `160×124` mineral-textured cellular automata (`7` colors including Cream `#EFE4CA`) with color-edge pixel micro-bevels, `4`-pass silky cascade + `recentMoved` glint, `2×` integer-snapped scaling on standard phones, gentle shallow-slope dune relaxation, hopper-aligned vertical granular waterfalls, landing splash motes, and mineral-speckled convex mounding hopper sand.
@@ -22,3 +23,7 @@
 ## Next Polish Ideas (Optional)
 - Add custom color-blind pattern symbols or toggleable high-contrast badges on vehicles.
 - Add optional level share code / seed export for custom Photo Mode stages.
+
+## Where We Left Off
+- **Live Baseline (`689cfe7`):** Per-level scoring (`100` Perfect / `-25` per extra slot up to 2 slots), Chapter 5 `Master Lots` (`#37–#45`) with `13×10` grids and `4`-slot challenges, upgraded rotating procedural Endless (`#46+`), snappier launch/road animation snap (`EXIT_EASE_KNEE = 0.18`), and `2×` integer-snapped beveled pixel sand with cascade glint.
+- **Git State:** `main` is synced with `origin/main` and clean.
