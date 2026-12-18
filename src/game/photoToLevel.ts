@@ -137,6 +137,14 @@ export function imageDataToSandLevel(
     centroidToColorId[ci] = bestId;
   }
 
+  // Organic sand-grain ordered dither matrix (used strictly along soft color transitions)
+  const BAYER_4X4 = [
+    0, 8, 2, 10,
+    12, 4, 14, 6,
+    3, 11, 1, 9,
+    15, 7, 13, 5,
+  ] as const;
+
   const cells = new Uint8Array(SAND_WIDTH * SAND_HEIGHT);
   for (let i = 0; i < sampledRgb.length; i++) {
     const pt = sampledRgb[i];
@@ -147,14 +155,41 @@ export function imageDataToSandLevel(
 
     let bestCi = 0;
     let bestD = Infinity;
+    let secondCi = 0;
+    let secondD = Infinity;
     for (let ci = 0; ci < centroids.length; ci++) {
       const d = perceptualDistSq(pt, centroids[ci]!);
       if (d < bestD) {
+        secondD = bestD;
+        secondCi = bestCi;
         bestD = d;
         bestCi = ci;
+      } else if (d < secondD) {
+        secondD = d;
+        secondCi = ci;
       }
     }
-    cells[i] = centroidToColorId[bestCi] ?? 1;
+
+    let chosenCi = bestCi;
+    // Soft photo gradients (where pixel sits genuinely between two centroids) get fine granular sand dithering
+    if (centroids.length > 1 && secondD < Infinity && bestD > 0) {
+      const ratio = Math.sqrt(bestD / secondD); // 0..1 (1 = exact midpoint)
+      if (ratio >= 0.72) {
+        const y = Math.floor(i / SAND_WIDTH);
+        const x = i - y * SAND_WIDTH;
+        const bayer = (BAYER_4X4[(y & 3) * 4 + (x & 3)]! + 0.5) / 16;
+        const grainHash =
+          (Math.imul(x * 374761393 + y * 668265263, 1274126177) >>> 24) / 255;
+        const threshold = bayer * 0.65 + grainHash * 0.35;
+        // Probability of picking secondCi ramps smoothly from 0 at ratio=0.72 to 0.5 at ratio=1.0
+        const blendProb = ((ratio - 0.72) / 0.28) * 0.5;
+        if (threshold < blendProb) {
+          chosenCi = secondCi;
+        }
+      }
+    }
+
+    cells[i] = centroidToColorId[chosenCi] ?? 1;
   }
 
   SandGrid.cleanupTinyClusters(cells, SAND_WIDTH, SAND_HEIGHT, 120);

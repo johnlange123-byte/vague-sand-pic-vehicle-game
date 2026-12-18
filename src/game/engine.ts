@@ -102,6 +102,7 @@ export class GameEngine {
   exitPads: ExitPads = { ...DEFAULT_EXIT_PADS };
 
   private idleSettleTimer = 0;
+  private sandSimAccum = 0;
   private hasCustomStageMetrics = false;
   readonly haptics: HapticsEngine;
 
@@ -193,6 +194,7 @@ export class GameEngine {
     this.moves = 0;
     this.elapsedSeconds = 0;
     this.idleSettleTimer = 0;
+    this.sandSimAccum = 0;
   }
 
   canAddExtraSlot(): boolean {
@@ -295,6 +297,7 @@ export class GameEngine {
     this.winFlashTimer = 0;
     this.status = 'playing';
     this.idleSettleTimer = 0;
+    this.sandSimAccum = 0;
     return true;
   }
 
@@ -513,6 +516,7 @@ export class GameEngine {
     this.winFlashTimer = 0;
     this.status = 'playing';
     this.idleSettleTimer = 0;
+    this.sandSimAccum = 0;
     this.haptics.tapDispatch();
     return true;
   }
@@ -765,11 +769,12 @@ export class GameEngine {
         this.spawnLotExhaustPuff(ex);
       }
       if (ex.progress >= 1) {
+        const overflowSec = Math.max(0, (ex.progress - 1) * ex.duration);
         this.exitingVehicles.splice(i, 1);
         this.roadVehicles.push({
           id: ex.bus.id,
           bus: ex.bus,
-          roadX: this.computeSafeSpawnX(ex.bus),
+          roadX: this.computeSafeSpawnX(ex.bus) + ROAD_BASE_SPEED * overflowSec,
           speed: ROAD_BASE_SPEED,
           filled: 0,
           displayFilled: 0,
@@ -859,19 +864,81 @@ export class GameEngine {
       }
     }
 
-    // Hopper-aligned vertical funnel vacuuming directly above each active vehicle's open cargo bed
-    const sandCounts = this.sand.countByColor();
+    // Coupled fixed-120Hz sand drain + physics sub-ticks (native 120fps motion & 60Hz/120Hz parity)
+    const SAND_SUBTICK_DT = 1 / 120;
+    this.sandSimAccum += dt;
+    const subTicks = Math.min(6, Math.floor(this.sandSimAccum / SAND_SUBTICK_DT + 1e-6));
+    if (subTicks > 0) {
+      this.sandSimAccum = Math.max(0, this.sandSimAccum - subTicks * SAND_SUBTICK_DT);
+    }
+
+    const resScale = Math.max(1, (this.sand.width * this.sand.height) / (160 * 124));
+    const maxPopPerSubTick = Math.max(1, Math.round(17 * resScale)); // 68/subtick @ 120Hz == 136/frame @ 60Hz
+    const dt60Scale = Math.max(0.45, Math.min(1.6, dt * 60));
+    const poppedByVehicle = new Map<string, Array<{ x: number; y: number; shade: number }>>();
+    const activePoppedIds = new Set<string>();
     let anyPopped = false;
+
+    for (let st = 0; st < subTicks; st++) {
+      // Interpolate hopper X backward across sub-ticks so 60Hz sweeps the exact same X positions as 120Hz
+      const backtrackSec = (subTicks - 1 - st) * SAND_SUBTICK_DT;
+      let poppedThisSubTick = false;
+      for (const v of this.roadVehicles) {
+        if (v.completed) continue;
+        const remainingNeed = v.bus.capacity - v.filled;
+        if (remainingNeed <= 0) {
+          this.markVehicleCompleted(v);
+          continue;
+        }
+
+        const halfLen = this.getVehicleRoadLength(v.bus) * 0.5;
+        const subRoadX = v.roadX - v.speed * backtrackSec;
+        const hopperRoadX = subRoadX - halfLen * getHopperBackFraction(v.bus.kind);
+        const hopperHalfNorm = Math.max(
+          0.036,
+          Math.min(0.064, halfLen * (v.bus.kind === 'pickup' ? 0.36 : 0.46))
+        );
+
+        if (hopperRoadX >= -hopperHalfNorm && hopperRoadX <= 1 + hopperHalfNorm) {
+          const sandNormX = Math.max(0, Math.min(1, hopperRoadX));
+          const popped = this.sand.popReachableGrainsNearX(
+            v.bus.color,
+            Math.min(maxPopPerSubTick, remainingNeed),
+            sandNormX,
+            hopperHalfNorm
+          );
+          if (popped.length > 0) {
+            anyPopped = true;
+            poppedThisSubTick = true;
+            activePoppedIds.add(v.id);
+            v.filled += popped.length;
+            const bucket = poppedByVehicle.get(v.id);
+            if (bucket) {
+              for (const g of popped) bucket.push(g);
+            } else {
+              poppedByVehicle.set(v.id, popped);
+            }
+          }
+        }
+      }
+
+      // Immediately refill curved funnel cavities on every sub-tick (extra substep on active drain keeps lip flush)
+      if (st === 0 || poppedThisSubTick || this.sand.lastMovedCount > 0) {
+        const substeps =
+          this.sand.height >= 200 ? (poppedThisSubTick ? 3 : 2) : poppedThisSubTick ? 2 : 1;
+        this.sand.stepPhysics(substeps, true, st === 0);
+      }
+    }
+
+    const sandCounts = this.sand.countByColor();
+    let totalLeft = 0;
+    for (const cStr in sandCounts) {
+      totalLeft += sandCounts[Number(cStr)] ?? 0;
+    }
 
     for (const v of this.roadVehicles) {
       if (v.completed) {
         v.pourStrength = Math.max(0, v.pourStrength - dt * 14);
-        continue;
-      }
-
-      const remainingNeed = v.bus.capacity - v.filled;
-      if (remainingNeed <= 0) {
-        this.markVehicleCompleted(v);
         continue;
       }
 
@@ -881,93 +948,90 @@ export class GameEngine {
         0.036,
         Math.min(0.064, halfLen * (v.bus.kind === 'pickup' ? 0.36 : 0.46))
       );
+      const sandNormX = Math.max(0, Math.min(1, hopperRoadX));
+      const popped = poppedByVehicle.get(v.id);
 
-      let poppedCount = 0;
-      if (hopperRoadX >= -hopperHalfNorm && hopperRoadX <= 1 + hopperHalfNorm) {
-        const sandNormX = Math.max(0, Math.min(1, hopperRoadX));
-        const resScale = Math.max(1, (this.sand.width * this.sand.height) / (160 * 124));
-        const maxPop = Math.round(34 * resScale);
-        const popped = this.sand.popReachableGrainsNearX(
-          v.bus.color,
-          Math.min(maxPop, remainingNeed),
-          sandNormX,
-          hopperHalfNorm
-        );
+      if (popped && popped.length > 0) {
+        v.vacuumTimer = 0.14;
+        v.pourStrength = Math.min(1, v.pourStrength + dt * 24);
 
-        if (popped.length > 0) {
-          poppedCount = popped.length;
-          anyPopped = true;
-          v.filled += popped.length;
-          v.vacuumTimer = 0.14;
-          v.pourStrength = Math.min(1, v.pourStrength + dt * 24);
+        // Track actual center of draining matching grains so the lip chute never sits over a different color
+        let sumX = 0;
+        for (const g of popped) sumX += g.x;
+        const meanNormX = sumX / popped.length / Math.max(1, this.sand.width - 1);
+        const maxOffset = Math.min(0.052, hopperHalfNorm * 0.94);
+        const clampedOffset = Math.max(-maxOffset, Math.min(maxOffset, meanNormX - sandNormX));
+        v.pourOffsetX += (clampedOffset - v.pourOffsetX) * Math.min(1, dt * 26);
 
-          // Track exact center of draining funnel clamped neatly inside the open hopper mouth
-          let sumX = 0;
-          for (const g of popped) sumX += g.x;
-          const meanNormX = sumX / popped.length / Math.max(1, this.sand.width - 1);
-          const clampedOffset = Math.max(
-            -hopperHalfNorm * 0.32,
-            Math.min(hopperHalfNorm * 0.32, meanNormX - sandNormX)
-          );
-          v.pourOffsetX += (clampedOffset - v.pourOffsetX) * Math.min(1, dt * 18);
-
-          // Emit crisp vertical falling grains right from the bottom basin lip directly over the bed
-          const maxSpawns = this.reducedMotion ? 4 : 8;
+        // Emit crisp falling mineral grains right from the bottom basin lip directly under matching sand
+        if (this.particles.length < 140) {
+          const maxSpawns = this.reducedMotion
+            ? Math.max(2, Math.round(4 * dt60Scale))
+            : Math.max(4, Math.round(11 * dt60Scale));
           const stride = Math.max(1, Math.ceil(popped.length / maxSpawns));
-          for (let p = 0; p < popped.length; p += stride) {
+          const streamAnchorX = Math.max(0.01, Math.min(0.99, sandNormX + clampedOffset));
+          for (let p = 0; p < popped.length && this.particles.length < 140; p += stride) {
             const grain = popped[p]!;
             const rawGx = grain.x / Math.max(1, this.sand.width - 1);
-            // Keep grain spawn strictly within the vertical pour funnel above the hopper (zero sideways zipping)
+            // Keep grain spawn centered on the actual matching drain mouth (never over adjacent different colors)
             const funnelX = Math.max(
               0.01,
               Math.min(
                 0.99,
                 Math.max(
-                  sandNormX - hopperHalfNorm * 0.18,
-                  Math.min(sandNormX + hopperHalfNorm * 0.18, rawGx)
+                  sandNormX - maxOffset,
+                  Math.min(
+                    sandNormX + maxOffset,
+                    Math.max(streamAnchorX - 0.012, Math.min(streamAnchorX + 0.012, rawGx))
+                  )
                 )
               )
             );
             this.particles.push({
               sx: funnelX,
-              sy: 0.94 + (p % 4) * 0.018,
+              sy: 0.972 + (p % 3) * 0.01,
               targetVehicleId: v.id,
               fallbackTx: sandNormX,
               t: 0,
-              duration: 0.07 + (p % 3) * 0.01,
+              duration: 0.095 + (p % 4) * 0.015,
               color: v.bus.color,
-              size: 1.5 + (p % 3) * 0.3,
-              arcOffset: ((p % 5) - 2) * 0.35,
-              shadeDelta: ((p % 3) - 1) * 12,
+              size: 1.35 + (p % 3) * 0.35,
+              arcOffset: ((p % 5) - 2) * 0.36,
+              shadeDelta: grain.shade !== 0 ? grain.shade : ((p % 3) - 1) * 16,
             });
           }
-
-          // Emit tiny tactile landing splash grains inside the open cargo bed
-          if (!this.reducedMotion && this.hopperSplashes.length < 64) {
-            const splashCount = Math.min(3, Math.ceil(popped.length / 10));
-            for (let s = 0; s < splashCount; s++) {
-              const ang = (s / splashCount) * Math.PI * 2 + (nowMs * 0.013 + pHash(v.id, s));
-              const spd = 5 + (s % 3) * 2.5;
-              this.hopperSplashes.push({
-                vehicleId: v.id,
-                localX: (Math.random() - 0.5) * 2.2,
-                localY: (Math.random() - 0.5) * 1.4,
-                vx: Math.cos(ang) * spd * 0.75,
-                vy: Math.sin(ang) * spd * 0.35 - 3.5,
-                age: 0,
-                maxAge: 0.11 + (s % 2) * 0.035,
-                color: v.bus.color,
-                size: 1.2 + (s % 2) * 0.3,
-                shadeDelta: s % 2 === 0 ? 18 : -12,
-              });
-            }
-          }
-
-          this.haptics.sandTick(nowMs);
         }
-      }
 
-      if (poppedCount === 0) {
+        // Emit lively tactile landing splash grains inside the open cargo bed
+        if (!this.reducedMotion && this.hopperSplashes.length < 88) {
+          const baseCount = Math.min(4, Math.ceil(popped.length / 18));
+          const splashCount = Math.max(1, Math.min(4, Math.round(baseCount * dt60Scale)));
+          for (let s = 0; s < splashCount && this.hopperSplashes.length < 88; s++) {
+            const ang = (s / splashCount) * Math.PI * 2 + (nowMs * 0.015 + pHash(v.id, s));
+            const spd = 4.5 + (s % 4) * 2.4;
+            const sampleGrain = popped[(s * 7) % popped.length];
+            this.hopperSplashes.push({
+              vehicleId: v.id,
+              localX: (Math.random() - 0.5) * 2.6,
+              localY: (Math.random() - 0.5) * 1.5,
+              vx: Math.cos(ang) * spd * 0.78,
+              vy: Math.sin(ang) * spd * 0.36 - 3.8,
+              age: 0,
+              maxAge: 0.13 + (s % 3) * 0.035,
+              color: v.bus.color,
+              size: 1.15 + (s % 3) * 0.28,
+              shadeDelta:
+                sampleGrain && sampleGrain.shade !== 0
+                  ? sampleGrain.shade
+                  : s % 2 === 0
+                    ? 24
+                    : -18,
+            });
+          }
+        }
+
+        this.haptics.sandTick(nowMs);
+      } else if (subTicks > 0 && !activePoppedIds.has(v.id)) {
         v.pourStrength = Math.max(0, v.pourStrength - dt * 11);
       }
 
@@ -992,17 +1056,13 @@ export class GameEngine {
       sp.age += dt;
       sp.localX += sp.vx * dt;
       sp.localY += sp.vy * dt;
-      sp.vy += 48 * dt;
+      sp.vy += 52 * dt;
       if (sp.age >= sp.maxAge) {
         this.hopperSplashes.splice(i, 1);
       }
     }
 
-    // Step cohesive kinetic-sand physics AFTER draining so cavities refill smoothly on the same frame
-    this.sand.stepPhysics(this.sand.height >= 200 ? 4 : 3);
-
-    // Win check
-    const totalLeft = this.sand.totalGrains();
+    // Win check (reuses totalLeft summed from sandCounts above without a second 79k scan)
     if (this.status === 'playing' && totalLeft === 0 && this.exitingVehicles.length === 0) {
       for (const v of this.roadVehicles) {
         if (!v.completed) {

@@ -28,43 +28,94 @@ function writeMineralSandPixels(
   sw: number,
   sh: number
 ): void {
+  const sw2 = sw * 2;
+  const sw3 = sw * 3;
+  const sw4 = sw * 4;
+  const sw5 = sw * 5;
+
   for (let y = 0; y < sh; y++) {
     const row = y * sw;
+    const yHash = Math.imul(y + 19, 668265263);
+    const topAo = y < 5 ? -(5 - y) * 1.4 : 0;
+    const botAo = y >= sh - 3 ? -(3 - (sh - 1 - y)) * 2 : 0;
+
     for (let x = 0; x < sw; x++) {
       const i = row + x;
       const p = i * 4;
       const c = cells[i]!;
       if (c === 0) {
-        data[p] = 236;
-        data[p + 1] = 231;
-        data[p + 2] = 220;
+        // Warm matte sand-box backing with subtle paper grain, inner bezel shadow, and sand-edge cast shadow
+        const h = (Math.imul(Math.imul(x + 11, 374761393) ^ yHash, 1274126177) >>> 29) - 3; // -3..+4
+        const sideAo =
+          x < 4 ? -(4 - x) * 1.3 : x >= sw - 4 ? -(4 - (sw - 1 - x)) * 1.3 : 0;
+        let castShadow = 0;
+        if ((x > 0 && cells[i - 1] !== 0) || (y > 0 && cells[i - sw] !== 0)) {
+          castShadow = -9;
+        } else if (
+          (x > 1 && cells[i - 2] !== 0) ||
+          (x > 0 && y > 0 && cells[i - sw - 1] !== 0)
+        ) {
+          castShadow = -4;
+        }
+        const bgDelta = Math.round(h * 0.55 + topAo + sideAo + castShadow);
+        const br = 236 + bgDelta;
+        const bg = 231 + bgDelta;
+        const bb = 220 + bgDelta;
+        data[p] = br < 0 ? 0 : br > 255 ? 255 : br;
+        data[p + 1] = bg < 0 ? 0 : bg > 255 ? 255 : bg;
+        data[p + 2] = bb < 0 ? 0 : bb > 255 ? 255 : bb;
         data[p + 3] = 255;
       } else {
         const rgb = PALETTE_RGB[c] ?? PALETTE_RGB[1]!;
         const s = shade[i] ?? 0;
 
-        // Restrict sunlit crest strictly to open sky (3+ empty rows above) so internal avalanches never flash
-        const openSky1 =
-          y > 2 && cells[i - sw] === 0 && cells[i - sw * 2] === 0 && cells[i - sw * 3] === 0;
-        const openSky2 =
-          !openSky1 &&
+        // Restrict sunlit dune-slope relief strictly to open sky (3+ empty rows above) so internal avalanches never flash
+        let crest = 0;
+        if (y > 2 && cells[i - sw] === 0 && cells[i - sw2] === 0 && cells[i - sw3] === 0) {
+          const airUL = x > 1 && cells[i - sw - 1] === 0 && cells[i - sw2 - 1] === 0;
+          const airUR = x < sw - 2 && cells[i - sw + 1] === 0 && cells[i - sw2 + 1] === 0;
+          crest = airUL && !airUR ? 17 : !airUL && airUR ? -5 : 11;
+        } else if (
           y > 3 &&
           cells[i - sw] !== 0 &&
-          cells[i - sw * 2] === 0 &&
-          cells[i - sw * 3] === 0 &&
-          cells[i - sw * 4] === 0;
-        const crest = openSky1 ? 10 : openSky2 ? 4 : 0;
-        const delta = s + crest;
-
-        if (delta >= 0) {
-          data[p] = clampByte(rgb[0] + delta);
-          data[p + 1] = clampByte(rgb[1] + Math.round(delta * 0.94));
-          data[p + 2] = clampByte(rgb[2] + Math.round(delta * 0.8));
-        } else {
-          data[p] = clampByte(rgb[0] + Math.round(delta * 0.92));
-          data[p + 1] = clampByte(rgb[1] + Math.round(delta * 0.96));
-          data[p + 2] = clampByte(rgb[2] + delta);
+          cells[i - sw2] === 0 &&
+          cells[i - sw3] === 0 &&
+          cells[i - sw4] === 0
+        ) {
+          const airUL = x > 1 && cells[i - sw2 - 1] === 0;
+          const airUR = x < sw - 2 && cells[i - sw2 + 1] === 0;
+          crest = !airUL && airUR ? -2 : 6;
+        } else if (
+          y > 4 &&
+          cells[i - sw] !== 0 &&
+          cells[i - sw2] !== 0 &&
+          cells[i - sw3] === 0 &&
+          cells[i - sw4] === 0 &&
+          cells[i - sw5] === 0
+        ) {
+          crest = 2;
         }
+
+        const edgeAo =
+          botAo +
+          (x < 3 ? -(3 - x) * 2 : x >= sw - 3 ? -(3 - (sw - 1 - x)) * 2 : 0);
+        const delta = s + crest + edgeAo;
+
+        let r: number;
+        let g: number;
+        let b: number;
+        if (delta >= 0) {
+          r = rgb[0] + Math.round(delta * 1.04);
+          g = rgb[1] + Math.round(delta * 0.96);
+          b = rgb[2] + Math.round(delta * 0.80);
+        } else {
+          r = rgb[0] + Math.round(delta * 0.88);
+          g = rgb[1] + Math.round(delta * 0.93);
+          b = rgb[2] + Math.round(delta * 1.02);
+        }
+        data[p] = r < 0 ? 0 : r > 255 ? 255 : r;
+        data[p + 1] = g < 0 ? 0 : g > 255 ? 255 : g;
+        data[p + 2] = b < 0 ? 0 : b > 255 ? 255 : b;
         data[p + 3] = 255;
       }
     }
@@ -81,15 +132,24 @@ export function renderSandPreview(
   height: number,
   seed = 1337
 ): void {
-  canvas.width = width;
-  canvas.height = height;
-  const ctx = canvas.getContext('2d');
-  if (!ctx) return;
+  const srcCanvas = document.createElement('canvas');
+  srcCanvas.width = width;
+  srcCanvas.height = height;
+  const srcCtx = srcCanvas.getContext('2d');
+  if (!srcCtx) return;
 
   const grid = new SandGrid(width, height, cells, seed);
-  const img = ctx.createImageData(width, height);
+  const img = srcCtx.createImageData(width, height);
   writeMineralSandPixels(img.data, cells, grid.shade, width, height);
-  ctx.putImageData(img, 0, 0);
+  srcCtx.putImageData(img, 0, 0);
+
+  // 2x crisp pre-scale so browser downscaling stays razor-crisp with zero dropped rows
+  canvas.width = width * 2;
+  canvas.height = height * 2;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+  ctx.imageSmoothingEnabled = false;
+  ctx.drawImage(srcCanvas, 0, 0, width * 2, height * 2);
 }
 
 export interface Rect {
@@ -347,6 +407,8 @@ function dirToAngle(dir: Dir): number {
 export class GameRenderer {
   private sandCanvas: HTMLCanvasElement;
   private sandCtx: CanvasRenderingContext2D;
+  private sandCanvas2x: HTMLCanvasElement;
+  private sandCtx2x: CanvasRenderingContext2D;
   private sandImgData: ImageData | null = null;
   private lastLayout: StageLayout | null = null;
 
@@ -355,6 +417,11 @@ export class GameRenderer {
     const ctx = this.sandCanvas.getContext('2d');
     if (!ctx) throw new Error('Could not create offscreen 2D context');
     this.sandCtx = ctx;
+
+    this.sandCanvas2x = document.createElement('canvas');
+    const ctx2x = this.sandCanvas2x.getContext('2d');
+    if (!ctx2x) throw new Error('Could not create 2x offscreen 2D context');
+    this.sandCtx2x = ctx2x;
   }
 
   getLayout(): StageLayout | null {
@@ -433,7 +500,7 @@ export class GameRenderer {
     ctx.scale(dpr, dpr);
     ctx.clearRect(0, 0, cssW, cssH);
 
-    this.drawSandBasin(ctx, layout, engine);
+    this.drawSandBasin(ctx, layout, engine, nowMs);
     this.drawRoadZone(ctx, layout, engine, nowMs);
     this.drawParkingLot(ctx, layout, engine, nowMs);
     this.drawExhaustPuffs(ctx, layout, engine);
@@ -449,9 +516,10 @@ export class GameRenderer {
   private drawSandBasin(
     ctx: CanvasRenderingContext2D,
     layout: StageLayout,
-    engine: GameEngine
+    engine: GameEngine,
+    nowMs: number
   ): void {
-    const { sandFrame, sandInner } = layout;
+    const { sandFrame, sandInner, cellSize, gutter } = layout;
 
     roundRectPath(ctx, sandFrame.x, sandFrame.y, sandFrame.w, sandFrame.h, 16);
     ctx.fillStyle = '#E5DFD3';
@@ -473,6 +541,8 @@ export class GameRenderer {
     if (needsResize) {
       this.sandCanvas.width = sw;
       this.sandCanvas.height = sh;
+      this.sandCanvas2x.width = sw * 2;
+      this.sandCanvas2x.height = sh * 2;
       this.sandImgData = this.sandCtx.createImageData(sw, sh);
     }
 
@@ -485,22 +555,76 @@ export class GameRenderer {
         sh
       );
       this.sandCtx.putImageData(this.sandImgData!, 0, 0);
+      // 2x nearest pre-scale eliminates non-integer row/column stretch shimmer while preserving crisp sand grains
+      this.sandCtx2x.imageSmoothingEnabled = false;
+      this.sandCtx2x.drawImage(this.sandCanvas, 0, 0, sw * 2, sh * 2);
       engine.sand.renderDirty = false;
     }
 
     ctx.save();
     roundRectPath(ctx, sandInner.x, sandInner.y, sandInner.w, sandInner.h, 8);
     ctx.clip();
-    ctx.imageSmoothingEnabled = false;
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
     ctx.drawImage(
-      this.sandCanvas,
+      this.sandCanvas2x,
       sandInner.x,
       sandInner.y,
       sandInner.w,
       sandInner.h
     );
+
+    // Subtle recessed glass-frame depth shadow at top + whisper-soft warm rim along bottom bezel
     ctx.fillStyle = 'rgba(31, 28, 24, 0.08)';
     ctx.fillRect(sandInner.x, sandInner.y, sandInner.w, 4);
+    ctx.fillStyle = 'rgba(31, 28, 24, 0.05)';
+    ctx.fillRect(sandInner.x, sandInner.y + sandInner.h - 2, sandInner.w, 2);
+
+    // Subtle in-basin hourglass pull convergence right above actively pulling vehicles
+    const localW = Math.max(10, cellSize - gutter);
+    const lipY = sandInner.y + sandInner.h;
+    for (const rv of engine.roadVehicles) {
+      if (rv.completed || rv.pourStrength <= 0.05) continue;
+      const s = rv.pourStrength;
+      const def = getColorDef(rv.bus.color);
+      const rawHopperX = this.getRoadVehicleHopperCenterX(layout, rv);
+      const pourX = Math.max(
+        sandInner.x + 6,
+        Math.min(sandInner.x + sandInner.w - 6, rawHopperX + rv.pourOffsetX * sandInner.w)
+      );
+      const mouthW = Math.min(9.5, Math.max(5.0, localW * 0.30)) * (0.65 + 0.35 * s);
+      const funnelR = mouthW * 0.95;
+
+      // Soft recessed funnel dimple strictly at the bottom lip throat
+      const dimple = ctx.createRadialGradient(pourX, lipY, 0.5, pourX, lipY - 1, funnelR);
+      dimple.addColorStop(0, `rgba(31, 28, 24, ${(0.22 * s).toFixed(3)})`);
+      dimple.addColorStop(0.55, `rgba(31, 28, 24, ${(0.08 * s).toFixed(3)})`);
+      dimple.addColorStop(1, 'rgba(31, 28, 24, 0)');
+      ctx.fillStyle = dimple;
+      ctx.fillRect(pourX - funnelR, lipY - funnelR, funnelR * 2, funnelR);
+
+      // Animated mineral grains converging strictly within the matching-color drain lip throat
+      if (!engine.reducedMotion) {
+        const seed = hashBusId(rv.bus.id) ^ 0x9e3779b9;
+        const count = 14;
+        for (let i = 0; i < count; i++) {
+          const h = Math.imul(seed ^ (i * 2246822519), 3266489917) >>> 0;
+          const phase = ((nowMs * 0.0062 + (h % 1000) / 1000) % 1 + 1) % 1;
+          const ease = phase * phase;
+          const sideFrac = ((h >> 10) % 100) / 50 - 1;
+          const startSpread = mouthW * 0.85 * sideFrac;
+          const endSpread = mouthW * 0.28 * sideFrac;
+          const gx = pourX + startSpread + (endSpread - startSpread) * ease;
+          const gy = lipY - (1 - ease) * (mouthW * 0.72 + ((h >> 18) % 3));
+          const tone = (h >> 22) % 3;
+          ctx.fillStyle = tone === 0 ? def.lightHex : tone === 1 ? def.darkHex : def.hex;
+          ctx.globalAlpha = Math.min(0.85, s * Math.sin(phase * Math.PI) * 0.9);
+          const sz = 1.05 + ((h >> 25) % 2) * 0.4;
+          ctx.fillRect(gx - sz * 0.5, gy - sz * 0.5, sz, sz);
+        }
+        ctx.globalAlpha = 1;
+      }
+    }
 
     if (engine.winFlashTimer > 0 && !engine.reducedMotion) {
       const p = 1 - engine.winFlashTimer / 0.55;
@@ -1400,88 +1524,115 @@ export class GameRenderer {
 
     if (fillRatio > 0.002) {
       const clamped = Math.max(0, Math.min(1, fillRatio));
-      const fillH = Math.max(2.5, bh * clamped);
-      const fillTop = by + bh - fillH;
+      const baseSeed = hashBusId(busId);
       const ripple =
         pourStrength > 0.08 && nowMs > 0
-          ? Math.sin(nowMs * 0.022 + hashBusId(busId)) * 1.1 * pourStrength
+          ? Math.sin(nowMs * 0.022 + baseSeed) * 1.0 * pourStrength
           : 0;
-      const moundBulge =
-        Math.sin(clamped * Math.PI) * Math.min(4.5, bh * 0.16) + pourStrength * 2.0 + ripple;
+      const centerX = bx + bw * 0.5;
+      const centerY = by + bh * 0.5;
 
-      // Organic convex sand mound instead of a flat progress bar
-      ctx.beginPath();
-      ctx.moveTo(bx, by + bh);
-      ctx.lineTo(bx, fillTop + moundBulge * 0.45);
-      ctx.quadraticCurveTo(
-        bx + bw * 0.5,
-        fillTop - moundBulge,
-        bx + bw,
-        fillTop + moundBulge * 0.45
-      );
-      ctx.lineTo(bx + bw, by + bh);
-      ctx.closePath();
+      // Top-down physical sand cone expanding symmetrically from the waterfall impact center
+      // Uses sqrt spread so granular sand visibly blankets the bed beyond the % badge even at 10-25%
+      const spreadT = Math.sqrt(clamped);
+      const moundW = clamped >= 0.98 ? bw : bw * (0.64 + 0.36 * spreadT);
+      const moundH =
+        clamped >= 0.98
+          ? bh
+          : Math.min(bh, Math.max(6, bh * (0.26 + 0.74 * spreadT) + pourStrength * 1.4 + ripple));
+      const moundX = centerX - moundW * 0.5;
+      const moundY = centerY - moundH * 0.5;
+      const moundR = clamped >= 0.94 ? 2.5 : Math.min(moundW * 0.46, moundH * 0.44, 7.5);
+
+      roundRectPath(ctx, moundX, moundY, moundW, moundH, moundR);
 
       ctx.save();
-      ctx.fillStyle = isCream ? def.hex : def.hex;
+      ctx.fillStyle = def.hex;
       ctx.fill();
       ctx.clip();
 
-      // Deterministic mineral sand flecks locked solidly inside the vehicle bed
-      const baseSeed = hashBusId(busId);
-      const step = 3.0;
-      const startRow = Math.max(0, Math.floor((fillTop - moundBulge - by) / step));
-      const rows = Math.ceil(bh / step);
+      // Deterministic high-density mineral sand flecks locked solidly inside the vehicle bed
+      const step = 2.0;
+      const startRow = Math.max(0, Math.floor((moundY - by) / step));
+      const endRow = Math.min(Math.ceil(bh / step), Math.ceil((moundY + moundH - by) / step) + 1);
       const cols = Math.ceil(bw / step);
 
-      for (let r = startRow; r < rows; r++) {
+      for (let r = startRow; r < endRow; r++) {
         for (let c = 0; c < cols; c++) {
           const h = Math.imul(baseSeed ^ (r * 374761393 + c * 668265263), 1274126177) >>> 0;
-          const mod = h % 7;
+          const mod = h % 8;
           if (mod === 0 || mod === 1) {
             ctx.fillStyle = isCream
-              ? 'rgba(255, 252, 244, 0.42)'
-              : 'rgba(252, 251, 248, 0.28)';
+              ? 'rgba(255, 252, 244, 0.52)'
+              : 'rgba(252, 251, 248, 0.36)';
           } else if (mod === 2 || mod === 3) {
-            ctx.fillStyle = 'rgba(31, 28, 24, 0.16)';
+            ctx.fillStyle = 'rgba(31, 28, 24, 0.22)';
+          } else if (mod === 4) {
+            ctx.fillStyle = def.lightHex;
+          } else if (mod === 5) {
+            ctx.fillStyle = def.darkHex;
           } else {
             continue;
           }
-          const gx = bx + c * step + ((h >> 8) % 10) * 0.16;
-          const gy = by + r * step + ((h >> 12) % 10) * 0.16;
-          ctx.fillRect(gx, gy, 1.7, 1.7);
+          const gx = bx + c * step + ((h >> 8) % 10) * 0.14;
+          const gy = by + r * step + ((h >> 12) % 10) * 0.14;
+          const sz = 1.15 + ((h >> 16) % 2) * 0.4;
+          ctx.fillRect(gx, gy, sz, sz);
         }
       }
 
-      // Subtle deeper shadow near rear tailgate for tactile bed depth
-      ctx.fillStyle = 'rgba(31, 28, 24, 0.10)';
-      ctx.fillRect(bx, by + bh - 2.5, bw, 2.5);
+      // Soft sunlit center-dome gradient giving the piled sand cone 3D top-down height
+      const coneGrad = ctx.createRadialGradient(
+        centerX - moundW * 0.12,
+        centerY - moundH * 0.08,
+        0.5,
+        centerX,
+        centerY,
+        Math.max(moundW, moundH) * 0.62
+      );
+      coneGrad.addColorStop(0, isCream ? 'rgba(255, 253, 246, 0.36)' : 'rgba(252, 251, 248, 0.26)');
+      coneGrad.addColorStop(0.55, 'rgba(252, 251, 248, 0)');
+      coneGrad.addColorStop(1, 'rgba(31, 28, 24, 0.18)');
+      ctx.fillStyle = coneGrad;
+      ctx.fillRect(moundX, moundY, moundW, moundH);
       ctx.restore();
 
-      // Sunlit mineral dune-crest highlight along the rising organic edge
-      ctx.strokeStyle =
-        pourStrength > 0.08
-          ? `rgba(252, 251, 248, ${(0.34 + pourStrength * 0.30).toFixed(3)})`
-          : 'rgba(252, 251, 248, 0.30)';
-      ctx.lineWidth = 1.4;
-      ctx.beginPath();
-      ctx.moveTo(bx + 0.5, fillTop + moundBulge * 0.45);
-      ctx.quadraticCurveTo(
-        bx + bw * 0.5,
-        fillTop - moundBulge,
-        bx + bw - 0.5,
-        fillTop + moundBulge * 0.45
-      );
-      ctx.stroke();
+      // Organic granular perimeter grains along the expanding mound edges (breaks smooth vector outline)
+      if (clamped < 0.97) {
+        const edgeGrains = Math.max(8, Math.ceil((moundW + moundH) / 3.2));
+        for (let ei = 0; ei < edgeGrains; ei++) {
+          const ang = (ei / edgeGrains) * Math.PI * 2;
+          const h = Math.imul(baseSeed ^ (ei * 2654435761), 1597334677) >>> 0;
+          const jitter = 0.92 + ((h >> 8) % 16) * 0.01;
+          const ex = centerX + Math.cos(ang) * moundW * 0.49 * jitter;
+          const ey = centerY + Math.sin(ang) * moundH * 0.49 * jitter;
+          const sz = 1.15 + ((h >> 14) % 3) * 0.28;
+          ctx.fillStyle = (h & 3) === 0 ? def.lightHex : (h & 3) === 1 ? def.darkHex : def.hex;
+          ctx.globalAlpha = 0.88;
+          ctx.fillRect(ex - sz * 0.5, ey - sz * 0.5, sz, sz);
+        }
+        ctx.globalAlpha = 1;
+      }
 
-      // Small bright impact crest where pouring grains land inside the bed
+      // Active granular landing crown right at the cone apex where pouring grains impact and scatter outward
       if (pourStrength > 0.08) {
-        const impactY = Math.max(by + 3, Math.min(by + bh - 3, fillTop + 1));
-        ctx.fillStyle = def.lightHex;
-        ctx.globalAlpha = Math.min(0.85, pourStrength * 0.85);
-        ctx.beginPath();
-        ctx.arc(bx + bw * 0.5, impactY, Math.max(2.2, bw * 0.22), 0, Math.PI * 2);
-        ctx.fill();
+        const crownSeed = baseSeed ^ 0x517cc1b7;
+        const crownGrains = 12;
+        for (let gi = 0; gi < crownGrains; gi++) {
+          const h = Math.imul(crownSeed ^ (gi * 2246822519), 668265263) >>> 0;
+          const phase = ((nowMs * 0.011 + (h % 1000) / 1000) % 1 + 1) % 1;
+          const ang = ((gi / crownGrains) * Math.PI * 2) + ((h >> 8) % 20) * 0.05;
+          const dist = 0.8 + phase * Math.min(5.6, bw * 0.40);
+          const sz = 1.1 + ((h >> 10) % 2) * 0.35;
+          ctx.fillStyle = gi % 3 === 0 ? '#FCFBF8' : gi % 3 === 1 ? def.lightHex : def.darkHex;
+          ctx.globalAlpha = Math.min(0.92, pourStrength * (1 - phase * 0.65));
+          ctx.fillRect(
+            centerX + Math.cos(ang) * dist - sz * 0.5,
+            centerY + Math.sin(ang) * dist - sz * 0.5,
+            sz,
+            sz
+          );
+        }
         ctx.globalAlpha = 1;
       }
     }
@@ -1655,86 +1806,138 @@ export class GameRenderer {
     const localW = Math.max(10, cellSize - gutter);
     const lipY = sandInner.y + sandInner.h - 1;
 
-    // 1. Cohesive gravity-tapering vertical granular waterfall directly from basin lip into open hopper
+    // 1. Multi-grain braided gravity waterfall exiting the bottom bezel into each open hopper
     for (const rv of engine.roadVehicles) {
       if (rv.completed || rv.pourStrength <= 0.04) continue;
       const def = getColorDef(rv.bus.color);
+      const [cr, cg, cb] = def.rgb;
       const s = rv.pourStrength;
       const rawHopperX = this.getRoadVehicleHopperCenterX(layout, rv);
       const pourX = Math.max(
         sandInner.x + 6,
-        Math.min(sandInner.x + sandInner.w - 6, rawHopperX + rv.pourOffsetX * sandInner.w * 0.35 - 1.5)
+        Math.min(sandInner.x + sandInner.w - 6, rawHopperX + rv.pourOffsetX * sandInner.w)
       );
       const landX = rawHopperX;
       const landY = this.getRoadVehicleCenterY(layout, rv);
       const spanY = Math.max(8, landY - lipY);
 
-      const topW = Math.min(8.5, Math.max(3.8, localW * 0.28)) * (0.52 + 0.48 * s);
-      const botW = topW * 0.78; // Narrows naturally under gravity (never flares like a suction cone)
+      const topW = Math.min(9.4, Math.max(4.6, localW * 0.32)) * (0.55 + 0.45 * s);
+      const midW = topW * 0.66; // Real Venturi gravity necking as grains accelerate
+      const botW = topW * 0.84; // Slight flare right on hopper mound impact
+      // Natural motion-lag Bezier control point (grains fall straighter at top while truck glides right)
+      const ctrlX = pourX * 0.72 + landX * 0.28;
+      const ctrlY = lipY + spanY * 0.46;
 
-      // Subtle dark drain-lip chute recess + warm rim highlight where sand spills out of the bottom bezel
-      ctx.fillStyle = `rgba(31, 28, 24, ${(0.28 * s).toFixed(3)})`;
-      roundRectPath(ctx, pourX - topW * 0.66, lipY - 1.5, topW * 1.32, 3.5, 1.5);
+      // Machined drain-lip chute recess + sunlit spill rim on bottom bezel
+      ctx.fillStyle = `rgba(31, 28, 24, ${(0.36 * s).toFixed(3)})`;
+      roundRectPath(ctx, pourX - topW * 0.68, lipY - 1.5, topW * 1.36, 3.6, 1.6);
       ctx.fill();
-      ctx.fillStyle = `rgba(252, 251, 248, ${(0.32 * s).toFixed(3)})`;
-      ctx.fillRect(pourX - topW * 0.45, lipY - 2, topW * 0.9, 1);
+      ctx.fillStyle = `rgba(252, 251, 248, ${(0.38 * s).toFixed(3)})`;
+      ctx.fillRect(pourX - topW * 0.48, lipY - 2, topW * 0.96, 1);
 
-      // Dense inner mineral sand ribbon connecting basin lip straight into open cargo bed
+      // Softly feathered translucent sand-dust core (zero hard flat beam edges — grains carry the surface)
+      const minX = Math.min(pourX, landX) - topW * 0.65;
+      const maxX = Math.max(pourX, landX) + topW * 0.65;
+      const coreGrad = ctx.createLinearGradient(minX, lipY, maxX, lipY);
+      const centerFrac = Math.max(0.15, Math.min(0.85, ((pourX + landX) * 0.5 - minX) / Math.max(1, maxX - minX)));
+      coreGrad.addColorStop(0, `rgba(${cr}, ${cg}, ${cb}, 0)`);
+      coreGrad.addColorStop(centerFrac, `rgba(${cr}, ${cg}, ${cb}, ${(0.46 * s).toFixed(3)})`);
+      coreGrad.addColorStop(1, `rgba(${cr}, ${cg}, ${cb}, 0)`);
+
       ctx.beginPath();
-      ctx.moveTo(pourX - topW * 0.5, lipY);
-      ctx.lineTo(pourX + topW * 0.5, lipY);
-      ctx.lineTo(landX + botW * 0.5, landY);
-      ctx.lineTo(landX - botW * 0.5, landY);
+      ctx.moveTo(pourX - topW * 0.46, lipY);
+      ctx.quadraticCurveTo(ctrlX - midW * 0.46, ctrlY, landX - botW * 0.46, landY);
+      ctx.lineTo(landX + botW * 0.46, landY);
+      ctx.quadraticCurveTo(ctrlX + midW * 0.46, ctrlY, pourX + topW * 0.46, lipY);
       ctx.closePath();
-      ctx.fillStyle = def.hex;
-      ctx.globalAlpha = 0.88 * s;
+      ctx.fillStyle = coreGrad;
       ctx.fill();
 
-      // Subtle inner sunlit thread so stream reads as solid flowing sand
-      ctx.beginPath();
-      ctx.moveTo(pourX - topW * 0.18, lipY);
-      ctx.lineTo(pourX + topW * 0.18, lipY);
-      ctx.lineTo(landX + botW * 0.17, landY);
-      ctx.lineTo(landX - botW * 0.17, landY);
-      ctx.closePath();
-      ctx.fillStyle = def.lightHex;
-      ctx.globalAlpha = 0.28 * s;
-      ctx.fill();
-      ctx.globalAlpha = 1;
-
-      // Individual gravity-accelerated falling mineral grains along the waterfall
+      // Layered multi-tone gravity-accelerating mineral sand grains (core + mid + loose sunlit fringe)
       const seed = hashBusId(rv.bus.id);
-      const grainCount = engine.reducedMotion ? 18 : 42;
-      const flowSpeed = 0.0052; // cycles per ms (~190ms drop across bezel)
-      for (let i = 0; i < grainCount; i++) {
-        const h = Math.imul(seed ^ (i * 2654435761), 1597334677) >>> 0;
-        const phase = ((nowMs * flowSpeed + (h % 1000) / 1000) % 1 + 1) % 1;
-        // Real gravity acceleration curve (faster near bottom)
-        const gy = lipY + spanY * (0.28 * phase + 0.72 * phase * phase);
-        const halfWAtY = (topW * (1 - phase) + botW * phase) * 0.5;
-        const laneFrac = (((h >> 10) % 100) / 50 - 1) * 0.78;
-        const centerAtY = pourX + (landX - pourX) * phase;
-        const gx = centerAtY + laneFrac * halfWAtY;
+      const coreCount = engine.reducedMotion ? 22 : 64;
+      const midCount = engine.reducedMotion ? 22 : 64;
+      const fringeCount = engine.reducedMotion ? 10 : 28;
+      const totalGrains = coreCount + midCount + fringeCount;
 
-        const shadePick = (h >> 18) % 4;
-        ctx.fillStyle =
-          shadePick === 0 ? def.lightHex : shadePick === 1 ? def.darkHex : def.hex;
-        ctx.globalAlpha = Math.min(1, s * (0.72 + (1 - Math.abs(laneFrac) * 0.35) * 0.28));
-        const sz = 1.25 + ((h >> 22) % 3) * 0.3;
-        ctx.fillRect(gx - sz * 0.5, gy - sz * 0.5, sz, sz * (1.1 + phase * 0.35));
+      for (let i = 0; i < totalGrains; i++) {
+        const h = Math.imul(seed ^ (i * 2654435761), 1597334677) >>> 0;
+        const isCore = i < coreCount;
+        const isFringe = i >= coreCount + midCount;
+
+        // Core falls slightly faster than loose outer fringe grains for authentic granular shear
+        const speedJitter = 0.88 + ((h >> 4) % 25) * 0.01;
+        const flowSpeed = (isCore ? 0.0056 : isFringe ? 0.0044 : 0.0051) * speedJitter;
+        const phase = ((nowMs * flowSpeed + (h % 1000) / 1000) % 1 + 1) % 1;
+
+        // Real gravity drop curve (accelerates downward) + curved Bezier spine
+        const dropFrac = 0.20 * phase + 0.80 * phase * phase;
+        const omt = 1 - dropFrac;
+        const centerX = omt * omt * pourX + 2 * omt * dropFrac * ctrlX + dropFrac * dropFrac * landX;
+        const gy = omt * omt * lipY + 2 * omt * dropFrac * ctrlY + dropFrac * dropFrac * landY;
+
+        // Venturi neck width along the drop (pinches in middle, slight landing fan at bottom)
+        const widthAtY =
+          dropFrac < 0.72
+            ? topW + (midW - topW) * (dropFrac / 0.72)
+            : midW + (botW - midW) * ((dropFrac - 0.72) / 0.28);
+        const halfW = widthAtY * 0.5;
+
+        const rawLane = ((h >> 10) % 200) / 100 - 1; // -1..+1
+        let laneFrac: number;
+        if (isCore) {
+          laneFrac = rawLane * 0.58;
+        } else if (isFringe) {
+          const sign = rawLane >= 0 ? 1 : -1;
+          laneFrac = sign * (0.64 + Math.abs(rawLane) * 0.44 * (0.55 + dropFrac * 0.45));
+        } else {
+          laneFrac = rawLane * 0.86;
+        }
+        const microWobble = Math.sin(phase * Math.PI * 3 + (h & 7)) * (isFringe ? 0.55 : 0.25);
+        const gx = centerX + laneFrac * halfW + microWobble;
+
+        const tonePick = (h >> 18) % 6;
+        if (isCore) {
+          ctx.fillStyle = tonePick <= 2 ? def.darkHex : def.hex;
+        } else if (isFringe) {
+          ctx.fillStyle = tonePick <= 2 ? def.lightHex : tonePick === 3 ? '#FCFBF8' : def.hex;
+        } else {
+          ctx.fillStyle =
+            tonePick === 0 || tonePick === 1
+              ? def.lightHex
+              : tonePick === 2 || tonePick === 3
+                ? def.darkHex
+                : def.hex;
+        }
+
+        const edgeFade = isFringe ? 0.76 * (1 - dropFrac * 0.22) : 0.94;
+        ctx.globalAlpha = Math.min(1, s * edgeFade);
+        const sz = isCore
+          ? 1.35 + ((h >> 22) % 3) * 0.28
+          : isFringe
+            ? 1.0 + ((h >> 22) % 2) * 0.35
+            : 1.15 + ((h >> 22) % 3) * 0.28;
+        const stretch = 1.0 + dropFrac * (isFringe ? 0.18 : 0.34);
+        ctx.fillRect(gx - sz * 0.5, gy - sz * 0.5, sz, sz * stretch);
       }
       ctx.globalAlpha = 1;
 
-      // Tiny sunlit mineral landing crown where the stream hits the bed
-      ctx.fillStyle = def.lightHex;
-      ctx.globalAlpha = 0.78 * s;
-      ctx.beginPath();
-      ctx.ellipse(landX, landY, botW * 0.58, Math.max(2, botW * 0.36), 0, 0, Math.PI * 2);
-      ctx.fill();
+      // Crisp granular landing cluster right where the waterfall meets the hopper mound
+      const impactCount = engine.reducedMotion ? 5 : 11;
+      for (let k = 0; k < impactCount; k++) {
+        const hk = Math.imul(seed ^ (k * 3266489917), 2246822519) >>> 0;
+        const p = ((nowMs * 0.0085 + (hk % 1000) / 1000) % 1 + 1) % 1;
+        const ox = ((((hk >> 8) % 100) / 50) - 1) * botW * 0.62;
+        const oy = -Math.sin(p * Math.PI) * 1.8 + (((hk >> 16) % 100) / 50 - 1) * 1.4;
+        const sz = 1.1 + ((hk >> 22) % 2) * 0.4;
+        ctx.fillStyle = k % 3 === 0 ? '#FCFBF8' : k % 3 === 1 ? def.lightHex : def.hex;
+        ctx.globalAlpha = Math.min(0.92, s * (0.95 - p * 0.35));
+        ctx.fillRect(landX + ox - sz * 0.5, landY + oy - sz * 0.5, sz, sz);
+      }
       ctx.globalAlpha = 1;
     }
 
-    // 2. Crisp popped sand grains falling vertically from the bottom lip into the open bed
+    // 2. Crisp popped sand grains falling from the bottom basin lip along the curved stream into the open bed
     for (const pt of engine.particles) {
       const def = getColorDef(pt.color);
       const sx = sandInner.x + pt.sx * sandInner.w;
@@ -1748,21 +1951,27 @@ export class GameRenderer {
         ? this.getRoadVehicleCenterY(layout, targetVeh)
         : upperLaneY;
 
-      // Keep flight tightly vertical (avoid long diagonal sideways streaks across the bezel)
+      // Keep flight tightly anchored to the gravity-curved vertical waterfall from actual drain mouth
       const rawT = Math.min(1, pt.t);
-      const t = rawT * (0.35 + 0.65 * rawT);
-      const clampedStartX = Math.max(tx - 5, Math.min(tx + 5, sx));
-      const px = clampedStartX + (tx - clampedStartX) * t + pt.arcOffset * Math.sin(rawT * Math.PI);
+      const t = rawT * (0.28 + 0.72 * rawT);
+      const clampedStartX = Math.max(tx - 20, Math.min(tx + 20, sx));
+      const ctrlX = clampedStartX * 0.72 + tx * 0.28;
+      const omt = 1 - t;
+      const px =
+        omt * omt * clampedStartX +
+        2 * omt * t * ctrlX +
+        t * t * tx +
+        pt.arcOffset * Math.sin(rawT * Math.PI);
       const py = sy + (ty - sy) * t;
 
-      const r = clampByte(def.rgb[0] + pt.shadeDelta);
-      const g = clampByte(def.rgb[1] + pt.shadeDelta);
-      const b = clampByte(def.rgb[2] + pt.shadeDelta);
-      const alpha = rawT > 0.85 ? (1 - rawT) / 0.15 : 1;
+      const r = clampByte(def.rgb[0] + Math.round(pt.shadeDelta * 1.02));
+      const g = clampByte(def.rgb[1] + Math.round(pt.shadeDelta * 0.96));
+      const b = clampByte(def.rgb[2] + Math.round(pt.shadeDelta * 0.88));
+      const alpha = rawT > 0.84 ? (1 - rawT) / 0.16 : 1;
 
       ctx.globalAlpha = Math.max(0, alpha);
       ctx.fillStyle = `rgb(${r}, ${g}, ${b})`;
-      ctx.fillRect(px - pt.size * 0.5, py - pt.size * 0.5, pt.size, pt.size * 1.25);
+      ctx.fillRect(px - pt.size * 0.5, py - pt.size * 0.5, pt.size, pt.size * (1.05 + t * 0.3));
     }
     ctx.globalAlpha = 1;
 
@@ -1778,7 +1987,7 @@ export class GameRenderer {
       const r = clampByte(def.rgb[0] + sp.shadeDelta);
       const g = clampByte(def.rgb[1] + sp.shadeDelta);
       const b = clampByte(def.rgb[2] + sp.shadeDelta);
-      ctx.globalAlpha = alpha * 0.9;
+      ctx.globalAlpha = alpha * 0.94;
       ctx.fillStyle = `rgb(${r}, ${g}, ${b})`;
       ctx.fillRect(hx - sp.size * 0.5, hy - sp.size * 0.5, sp.size, sp.size);
     }

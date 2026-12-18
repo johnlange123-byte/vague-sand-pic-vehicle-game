@@ -6,7 +6,7 @@ Authoritative project guide for the **Vague Sand Pic Vehicle Game** repository (
 - `src/game/types.ts` — Core types (`Bus`, `VehicleKind`, `ExitingVehicle`, `RoadVehicle`, `HopperSplash`, `LevelDef`, `GameSnapshot`, `SaveData`)
 - `src/game/palette.ts` — 7-color sunlit matte palette (including Color `7` Cream `#EFE4CA`) and perceptual RGB distance
 - `src/game/haptics.ts` — Silent `navigator.vibrate` haptic controller + optional experimental iOS 18+ Safari switch tap fallback (zero audio)
-- `src/game/sandGrid.ts` — Ultra-fine `320×248` (`79,360`-grain) falling-sand cellular automata with `initVisuals` solver fast-path, `renderDirty` cache flag, `vy` gravity acceleration, `dirBias` loose beach tumble momentum, `~26–28°` dune repose, proportional `getDrainZoneRows()`, mineral strata shading, and floor-lip hourglass X-sweep (`popReachableGrainsNearX`)
+- `src/game/sandGrid.ts` — Ultra-fine `320×248` (`79,360`-grain) falling-sand cellular automata with `initVisuals` solver fast-path, `renderDirty` cache flag, color-aware Mullins void diffusion, steep-spire dune rounding, zero-mean quartz facet tumbling, `~45°` kinetic repose, proportional `getDrainZoneRows()`, mineral strata shading, and curved parabolic hourglass X-sweep (`popReachableGrainsNearX`)
 - `src/game/exitKinematics.ts` — Shared `C¹`-smooth arc-length exit curves & rear tailpipe pose calculations used by both engine and renderer
 - `src/game/parkingLot.ts` — Directional `N/S/E/W` raycast blocking, cycle detection (`peelParkingLot`), and capacity-preserving shuffle
 - `src/game/solver.ts` — Pure chunk-first exact drain builder (`buildExactDrainChunks`) with intra-wave largest-chunk pairing, strict non-overlapping `car <= pickup <= bus` capacity enforcement, and `O(N)` construction/peel-order + bounded beam-search solvability verifier (`verifyLevelSolvable`)
@@ -26,6 +26,7 @@ Authoritative project guide for the **Vague Sand Pic Vehicle Game** repository (
 5. **Provable 0-booster solvability:** Every built-in stage (`1..63`), endless stage (`64+`), and custom photo stage must satisfy exact capacity-to-grain equality and pass `verifyLevelSolvable(..., maxDockSlots)`.
 6. **Relative PWA asset paths:** Keep Vite `base: './'` and relative `./` paths in HTML, manifest, and service worker so GitHub Pages subpath hosting and root hosting both work identically.
 7. **Self-hosting isolation:** Never call `tailscale serve reset` or modify unrelated co-hosted services. Keep hostnames and target credentials in gitignored `.deploy.local.json`.
+8. **Frame-rate-independent sand & mid-pull visual checks:** Keep sand draining and `stepPhysics` coupled on a fixed sub-tick accumulator (`60Hz`/`120Hz` parity), and verify sand-physics/renderer edits with mid-pull `390×844` screenshots checking for vertical shear seams, cross-color pour alignment, and flush bottom-lip refill.
 
 ## Standard Verification Loop
 ```powershell

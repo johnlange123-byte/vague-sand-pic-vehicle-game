@@ -58,15 +58,26 @@ export class SandGrid {
     if (!this.initVisuals) return;
     const w = this.width;
     const len = this.cells.length;
+    let prevNoise = 0;
     for (let i = 0; i < len; i++) {
       const y = Math.floor(i / w);
       const x = i - y * w;
-      const strata = Math.round(Math.sin(y * 0.22 + Math.sin(x * 0.05) * 1.4) * 2.5);
-      const base = Math.floor(this.nextRand() * 23) - 11; // -11..+11
+      if (x === 0) prevNoise = 0;
+      // Gentle sedimentary bedding wave so hourglass funnel stretching stays visibly legible
+      const strata = Math.round(
+        Math.sin(y * 0.17 + Math.sin(x * 0.045) * 1.7 + Math.cos(x * 0.019) * 0.8) * 3.5
+      );
+      const rawNoise = this.nextRand() * 30 - 15; // -15..+15
+      const base = Math.round(rawNoise * 0.78 + prevNoise * 0.22);
+      prevNoise = rawNoise;
       const r = this.nextRand();
       const fleck =
-        r < 0.06 ? 10 + Math.floor(this.nextRand() * 5) : r > 0.95 ? -(8 + Math.floor(this.nextRand() * 5)) : 0;
-      const val = Math.max(-20, Math.min(20, base + strata + fleck));
+        r < 0.075
+          ? 11 + Math.floor(this.nextRand() * 8)
+          : r > 0.925
+            ? -(11 + Math.floor(this.nextRand() * 8))
+            : 0;
+      const val = Math.max(-34, Math.min(34, base + strata + fleck));
       this.shade[i] = val;
     }
   }
@@ -107,7 +118,7 @@ export class SandGrid {
     this.renderDirty = true;
   }
 
-  private swap(a: number, b: number, markMoved = false): void {
+  private swap(a: number, b: number, markMoved = false, tumbleFacet = false): void {
     const tmpCell = this.cells[a]!;
     this.cells[a] = this.cells[b]!;
     this.cells[b] = tmpCell;
@@ -118,13 +129,12 @@ export class SandGrid {
     this.shade[a] = this.shade[b]!;
     this.shade[b] = tmpShade;
 
-    const tmpVy = this.vy[a]!;
-    this.vy[a] = this.vy[b]!;
-    this.vy[b] = tmpVy;
-
-    const tmpBias = this.dirBias[a]!;
-    this.dirBias[a] = this.dirBias[b]!;
-    this.dirBias[b] = tmpBias;
+    // Zero-mean quartz facet rotation on rolling grains (alive sparkle without bright diagonal streaks)
+    if (tumbleFacet && this.cells[b] !== 0 && this.nextRand() < 0.26) {
+      const nudge = this.nextRand() < 0.5 ? 5 : -5;
+      const nextShade = this.shade[b]! + nudge;
+      this.shade[b] = nextShade < -34 ? -34 : nextShade > 34 ? 34 : nextShade;
+    }
 
     if (markMoved) {
       if (this.cells[b] !== 0) {
@@ -141,79 +151,128 @@ export class SandGrid {
   /**
    * Advances cohesive kinetic-sand cellular automata by `substeps` passes.
    * Enforces 1-row vertical steps (zero mid-air tearing), blocked-side diagonal
-   * checks (no corner-tunneling), ~45 deg repose, and same-color cohesion while
-   * keeping full-frame packed images at 0% initial slump.
+   * checks (no corner-tunneling), Mullins void diffusion inside packed sand,
+   * ~45 deg repose, and same-color cohesion while keeping full-frame packed images at 0% initial slump.
    */
-  stepPhysics(substeps = 2): number {
+  stepPhysics(substeps = 2, visual = substeps >= 2, decayMoved = true): number {
     const w = this.width;
     const h = this.height;
-    const trackGlint = this.initVisuals && substeps >= 2;
+    const cells = this.cells;
+    const trackGlint = this.initVisuals && visual;
     let totalMoved = 0;
 
-    if (trackGlint && this.hasRecentMoved) {
+    if (decayMoved && trackGlint && this.hasRecentMoved) {
+      const rm = this.recentMoved;
       let any = false;
-      for (let i = 0; i < this.recentMoved.length; i++) {
-        const v = this.recentMoved[i]!;
+      for (let i = 0; i < rm.length; i++) {
+        const v = rm[i]!;
         if (v > 0) {
           const nv = v - 1;
-          this.recentMoved[i] = nv;
+          rm[i] = nv;
           if (nv > 0) any = true;
         }
       }
       this.hasRecentMoved = any;
     }
 
+    let minScanY = 0;
     for (let s = 0; s < substeps; s++) {
       this.tickCount++;
       const leftToRight = (this.tickCount & 1) === 0;
       let moved = 0;
+      let highestNonZeroY = h;
 
-      for (let y = h - 2; y >= 0; y--) {
+      for (let y = h - 2; y >= minScanY; y--) {
         const rowOffset = y * w;
-        const belowOffset = (y + 1) * w;
+        const belowOffset = rowOffset + w;
+        let rowHasSand = false;
 
         for (let i = 0; i < w; i++) {
           const x = leftToRight ? i : w - 1 - i;
           const idx = rowOffset + x;
-          if (this.cells[idx] === 0) continue;
+          const c = cells[idx]!;
+          if (c === 0) continue;
+          rowHasSand = true;
 
           const belowIdx = belowOffset + x;
-          if (this.cells[belowIdx] === 0) {
-            if (this.initVisuals) this.vy[idx] = 0;
+          if (cells[belowIdx] === 0) {
+            // Mullins kinematic void diffusion inside packed sand: breaks rigid vertical laser-cut
+            // shear seams into organic curved hourglass streamlines while keeping color boundaries crisp.
+            if (
+              trackGlint &&
+              x > 0 &&
+              x < w - 1 &&
+              y > 0 &&
+              cells[idx - 1] !== 0 &&
+              cells[idx + 1] !== 0 &&
+              cells[idx - w] !== 0 &&
+              this.nextRand() < 0.22
+            ) {
+              const leftSame = cells[idx - 1] === c;
+              const rightSame = cells[idx + 1] === c;
+              let goLeft: boolean;
+              if (leftSame && !rightSame) {
+                goLeft = this.nextRand() < 0.78;
+              } else if (rightSame && !leftSame) {
+                goLeft = this.nextRand() >= 0.78;
+              } else {
+                goLeft = this.nextRand() < 0.5;
+              }
+              this.swap(idx + (goLeft ? -1 : 1), belowIdx, true, true);
+              moved++;
+              continue;
+            }
             this.swap(idx, belowIdx, trackGlint);
             moved++;
             continue;
           }
 
-          // Fast interior resting skip: surrounded on bottom & sides -> cannot slide
-          const belowLeftBlocked = x === 0 || this.cells[belowIdx - 1] !== 0;
-          const belowRightBlocked = x === w - 1 || this.cells[belowIdx + 1] !== 0;
-          const sideLeftBlocked = x === 0 || this.cells[idx - 1] !== 0;
-          const sideRightBlocked = x === w - 1 || this.cells[idx + 1] !== 0;
-          if (belowLeftBlocked && belowRightBlocked && sideLeftBlocked && sideRightBlocked) {
-            if (this.initVisuals) {
-              this.vy[idx] = 0;
-              this.dirBias[idx] = 0;
+          // Fast interior resting skip: both diagonals below occupied -> skip unless exposed top surface
+          const belowLeftBlocked = x === 0 || cells[belowIdx - 1] !== 0;
+          const belowRightBlocked = x === w - 1 || cells[belowIdx + 1] !== 0;
+          if (belowLeftBlocked && belowRightBlocked) {
+            if (!trackGlint || y + 2 >= h || (y > 0 && cells[idx - w] !== 0)) {
+              continue;
+            }
+            // Round sharp exposed spikes & steeper-than-45° cliff shoulders into organic dune crests
+            const below2Offset = belowOffset + w;
+            const roundLeft =
+              x >= 2 &&
+              cells[idx - 1] === 0 &&
+              cells[idx - 2] === 0 &&
+              cells[belowIdx - 2] === 0 &&
+              cells[below2Offset + x - 2] === 0;
+            const roundRight =
+              x <= w - 3 &&
+              cells[idx + 1] === 0 &&
+              cells[idx + 2] === 0 &&
+              cells[belowIdx + 2] === 0 &&
+              cells[below2Offset + x + 2] === 0;
+            if ((roundLeft || roundRight) && this.nextRand() < 0.45) {
+              const goLeft = roundLeft && roundRight ? this.nextRand() < 0.5 : roundLeft;
+              this.swap(idx, idx + (goLeft ? -1 : 1), true, true);
+              moved++;
             }
             continue;
           }
 
           // Require both side and diagonal-below to be empty (no corner-tunneling, ~45 deg repose)
+          const sideLeftBlocked = x === 0 || cells[idx - 1] !== 0;
+          const sideRightBlocked = x === w - 1 || cells[idx + 1] !== 0;
           const canLeft = !belowLeftBlocked && !sideLeftBlocked;
           const canRight = !belowRightBlocked && !sideRightBlocked;
 
           if (canLeft && canRight) {
-            const c = this.cells[idx]!;
-            const sameAbove = y > 0 && this.cells[(y - 1) * w + x] === c;
-            if (!trackGlint || this.nextRand() < (sameAbove ? 0.80 : 0.95)) {
+            const sameAbove = y > 0 && cells[idx - w] === c;
+            if (!trackGlint || this.nextRand() < (sameAbove ? 0.78 : 0.94)) {
               let goLeft: boolean;
               if (trackGlint) {
                 const leftMatch =
-                  (x >= 2 && this.cells[belowIdx - 2] === c) ||
-                  (y + 2 < h && this.cells[(y + 2) * w + x - 1] === c);
+                  (x >= 2 && cells[belowIdx - 2] === c) ||
+                  (y + 2 < h && cells[belowOffset + w + x - 1] === c);
                 const rightMatch =
-                  (x <= w - 3 && this.cells[belowIdx + 2] === c) ||
-                  (y + 2 < h && this.cells[(y + 2) * w + x + 1] === c);
+                  (x <= w - 3 && cells[belowIdx + 2] === c) ||
+                  (y + 2 < h && cells[belowOffset + w + x + 1] === c);
                 if (leftMatch && !rightMatch) {
                   goLeft = this.nextRand() < 0.82;
                 } else if (rightMatch && !leftMatch) {
@@ -224,46 +283,35 @@ export class SandGrid {
               } else {
                 goLeft = this.nextRand() < 0.5;
               }
-              if (this.initVisuals) {
-                this.dirBias[idx] = 0;
-                this.vy[idx] = 0;
-              }
-              this.swap(idx, belowIdx + (goLeft ? -1 : 1), trackGlint);
+              this.swap(idx, belowIdx + (goLeft ? -1 : 1), trackGlint, trackGlint);
               moved++;
             }
           } else if (canLeft) {
-            const c = this.cells[idx]!;
             const sameCling =
-              (x < w - 1 && this.cells[idx + 1] === c) ||
-              (y > 0 && this.cells[(y - 1) * w + x] === c);
-            if (!trackGlint || this.nextRand() < (sameCling ? 0.80 : 0.95)) {
-              if (this.initVisuals) {
-                this.dirBias[idx] = 0;
-                this.vy[idx] = 0;
-              }
-              this.swap(idx, belowIdx - 1, trackGlint);
+              (x < w - 1 && cells[idx + 1] === c) ||
+              (y > 0 && cells[idx - w] === c);
+            if (!trackGlint || this.nextRand() < (sameCling ? 0.78 : 0.94)) {
+              this.swap(idx, belowIdx - 1, trackGlint, trackGlint);
               moved++;
             }
           } else if (canRight) {
-            const c = this.cells[idx]!;
             const sameCling =
-              (x > 0 && this.cells[idx - 1] === c) ||
-              (y > 0 && this.cells[(y - 1) * w + x] === c);
-            if (!trackGlint || this.nextRand() < (sameCling ? 0.80 : 0.95)) {
-              if (this.initVisuals) {
-                this.dirBias[idx] = 0;
-                this.vy[idx] = 0;
-              }
-              this.swap(idx, belowIdx + 1, trackGlint);
+              (x > 0 && cells[idx - 1] === c) ||
+              (y > 0 && cells[idx - w] === c);
+            if (!trackGlint || this.nextRand() < (sameCling ? 0.78 : 0.94)) {
+              this.swap(idx, belowIdx + 1, trackGlint, trackGlint);
               moved++;
             }
-          } else if (this.initVisuals) {
-            this.dirBias[idx] = 0;
           }
         }
+        if (rowHasSand) highestNonZeroY = y;
       }
 
+      if (highestNonZeroY > minScanY && highestNonZeroY < h) {
+        minScanY = highestNonZeroY;
+      }
       totalMoved += moved;
+      if (moved === 0) break;
     }
 
     if (totalMoved > 0) this.renderDirty = true;
@@ -354,13 +402,33 @@ export class SandGrid {
   }
 
   countByColor(): Record<number, number> {
-    const counts: Record<number, number> = {};
-    for (let i = 0; i < this.cells.length; i++) {
-      const c = this.cells[i]!;
-      if (c > 0) {
-        counts[c] = (counts[c] ?? 0) + 1;
+    const cells = this.cells;
+    let c1 = 0;
+    let c2 = 0;
+    let c3 = 0;
+    let c4 = 0;
+    let c5 = 0;
+    let c6 = 0;
+    let c7 = 0;
+    for (let i = 0; i < cells.length; i++) {
+      switch (cells[i]!) {
+        case 1: c1++; break;
+        case 2: c2++; break;
+        case 3: c3++; break;
+        case 4: c4++; break;
+        case 5: c5++; break;
+        case 6: c6++; break;
+        case 7: c7++; break;
       }
     }
+    const counts: Record<number, number> = {};
+    if (c1 > 0) counts[1] = c1;
+    if (c2 > 0) counts[2] = c2;
+    if (c3 > 0) counts[3] = c3;
+    if (c4 > 0) counts[4] = c4;
+    if (c5 > 0) counts[5] = c5;
+    if (c6 > 0) counts[6] = c6;
+    if (c7 > 0) counts[7] = c7;
     return counts;
   }
 
@@ -410,21 +478,21 @@ export class SandGrid {
     color: number,
     maxCount: number,
     targetNormX = 0.5
-  ): Array<{ x: number; y: number }> {
+  ): Array<{ x: number; y: number; shade: number }> {
     return this.popReachableGrainsNearX(color, maxCount, targetNormX, 1.5);
   }
 
   /**
    * Pops up to `maxCount` reachable grains matching `color` whose normalized X
-   * sits within `radiusNormX` of `centerNormX`, prioritizing deepest row first
-   * and closest X to the passing vehicle.
+   * sits within `radiusNormX` of `centerNormX`, carving a smooth curved hourglass
+   * arch deepest directly above the passing vehicle spout.
    */
   popReachableGrainsNearX(
     color: number,
     maxCount: number,
     centerNormX = 0.5,
     radiusNormX = 0.14
-  ): Array<{ x: number; y: number }> {
+  ): Array<{ x: number; y: number; shade: number }> {
     if (maxCount <= 0) return [];
     const w = this.width;
     const h = this.height;
@@ -435,15 +503,20 @@ export class SandGrid {
     const maxX = Math.min(w - 1, Math.ceil(centerX + radiusPx));
 
     const candidates: Array<{ idx: number; x: number; y: number; score: number }> = [];
+    const tickSalt = Math.imul(this.tickCount + 1, 1442695041);
 
     for (let y = h - 1; y >= startY; y--) {
       const row = y * w;
+      const rowFromFloor = h - 1 - y;
+      const ySalt = Math.imul(y + 31, 668265263) ^ tickSalt;
       for (let x = minX; x <= maxX; x++) {
         const idx = row + x;
         if (this.cells[idx] === color) {
-          // Strong floor-lip priority draws cleanly from the bottom hourglass spout first
-          const jitter = (((x * 7 + y * 13) & 3) - 1.5) * 0.14;
-          const score = (h - 1 - y) * 6.5 + Math.abs(x - centerX) * 1.15 + jitter;
+          // Curved parabolic hourglass arch + non-repeating spatial jitter for organic granular draw
+          const hMix = (Math.imul(Math.imul(x + 17, 374761393) ^ ySalt, 1274126177) >>> 24) / 255;
+          const jitter = (hMix - 0.5) * 0.55;
+          const dx = Math.abs(x - centerX);
+          const score = rowFromFloor * 6.2 + dx * 0.55 + dx * dx * 0.055 + jitter;
           candidates.push({ idx, x, y, score });
         }
       }
@@ -452,16 +525,17 @@ export class SandGrid {
     if (candidates.length === 0) return [];
     candidates.sort((a, b) => a.score - b.score);
 
-    const popped: Array<{ x: number; y: number }> = [];
+    const popped: Array<{ x: number; y: number; shade: number }> = [];
     const limit = Math.min(maxCount, candidates.length);
     for (let i = 0; i < limit; i++) {
       const pick = candidates[i]!;
+      const grainShade = this.initVisuals ? (this.shade[pick.idx] ?? 0) : 0;
       this.cells[pick.idx] = 0;
       if (this.initVisuals) {
         this.vy[pick.idx] = 0;
         this.dirBias[pick.idx] = 0;
       }
-      popped.push({ x: pick.x, y: pick.y });
+      popped.push({ x: pick.x, y: pick.y, shade: grainShade });
     }
     if (popped.length > 0) this.renderDirty = true;
     return popped;

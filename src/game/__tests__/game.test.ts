@@ -1084,4 +1084,123 @@ describe('GameEngine animations, mystery vehicles, and full sweep win', () => {
       detectInAppBrowser('Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 Chrome/130.0.0.0 Mobile Safari/537.36')
     ).toBeNull();
   });
+
+  it('keeps dt-normalized 60Hz vs 120Hz sand drain & physics consistent, carves parabolic hourglass spouts, and dithers Photo Mode gradients', () => {
+    // 1. 60Hz vs 120Hz drain and physics parity over identical elapsed wall time
+    const lv1 = getLevel(1);
+    const engine60 = new GameEngine(lv1, new HapticsEngine(false));
+    const engine120 = new GameEngine(lv1, new HapticsEngine(false));
+    const reachable = engine60.sand.getReachableColors();
+    const targetBus = engine60.parkedBuses.find(
+      (b) =>
+        reachable.has(b.color) &&
+        checkBusPath(b, engine60.parkedBuses, lv1.config.cols, lv1.config.rows).unblocked
+    );
+    expect(targetBus).toBeDefined();
+    expect(engine60.tapBus(targetBus!.id).ok).toBe(true);
+    expect(engine120.tapBus(targetBus!.id).ok).toBe(true);
+
+    for (let f = 0; f < 150; f++) {
+      engine60.update(1 / 60, Math.round((f * 1000) / 60));
+    }
+    for (let f = 0; f < 300; f++) {
+      engine120.update(1 / 120, Math.round((f * 1000) / 120));
+    }
+
+    const drained60 = engine60.initialGrains - engine60.sand.totalGrains();
+    const drained120 = engine120.initialGrains - engine120.sand.totalGrains();
+    expect(drained60).toBeGreaterThan(200);
+    expect(drained120).toBeGreaterThan(200);
+    const relDiff = Math.abs(drained60 - drained120) / Math.max(drained60, drained120);
+    expect(relDiff).toBeLessThan(0.08);
+
+    // 2. Parabolic hourglass spout carves deeper at center than shoulders and carries valid mineral shade
+    const block = new Uint8Array(SAND_WIDTH * SAND_HEIGHT);
+    const cx = Math.floor(SAND_WIDTH * 0.5);
+    for (let y = SAND_HEIGHT - 10; y < SAND_HEIGHT; y++) {
+      for (let x = cx - 22; x <= cx + 22; x++) block[y * SAND_WIDTH + x] = 2;
+    }
+    const funnelGrid = new SandGrid(SAND_WIDTH, SAND_HEIGHT, block, 77);
+    const popped = funnelGrid.popReachableGrainsNearX(2, 95, 0.5, 0.08);
+    expect(popped).toHaveLength(95);
+    let minCenterY = SAND_HEIGHT;
+    let minShoulderY = SAND_HEIGHT;
+    for (const g of popped) {
+      expect(g.shade).toBeGreaterThanOrEqual(-34);
+      expect(g.shade).toBeLessThanOrEqual(34);
+      if (Math.abs(g.x - cx) <= 2) minCenterY = Math.min(minCenterY, g.y);
+      if (Math.abs(g.x - cx) >= 13) minShoulderY = Math.min(minShoulderY, g.y);
+    }
+    expect(minCenterY).toBeLessThan(minShoulderY);
+
+    // 3. Tall pillar settles cleanly to 0 moved with zero-mean facet tumbling (no uniform white-streak shift)
+    const pillar = new Uint8Array(SAND_WIDTH * SAND_HEIGHT);
+    for (let y = SAND_HEIGHT - 36; y < SAND_HEIGHT; y++) {
+      for (let x = 157; x < 163; x++) pillar[y * SAND_WIDTH + x] = 4;
+    }
+    const pillarGrid = new SandGrid(SAND_WIDTH, SAND_HEIGHT, pillar, 88);
+    const beforeCount = pillarGrid.totalGrains();
+    let sumBefore = 0;
+    for (let i = 0; i < pillarGrid.cells.length; i++) {
+      if (pillarGrid.cells[i]! > 0) sumBefore += pillarGrid.shade[i]!;
+    }
+    let settled = false;
+    for (let i = 0; i < 240; i++) {
+      if (pillarGrid.stepPhysics(4) === 0) {
+        settled = true;
+        break;
+      }
+    }
+    expect(settled).toBe(true);
+    expect(pillarGrid.totalGrains()).toBe(beforeCount);
+    let sumAfter = 0;
+    for (let i = 0; i < pillarGrid.cells.length; i++) {
+      if (pillarGrid.cells[i]! > 0) sumAfter += pillarGrid.shade[i]!;
+    }
+    const meanShift = Math.abs(sumAfter / beforeCount - sumBefore / beforeCount);
+    expect(meanShift).toBeLessThan(3.5);
+
+    // 4. Photo Mode organic grain dithering blends smooth gradients while preserving 0-booster solvability
+    const gw = 160;
+    const gh = 124;
+    const gradData = new Uint8ClampedArray(gw * gh * 4);
+    for (let y = 0; y < gh; y++) {
+      const t = y / (gh - 1);
+      for (let x = 0; x < gw; x++) {
+        const i = (y * gw + x) * 4;
+        gradData[i] = Math.round(224 * (1 - t) + 46 * t);
+        gradData[i + 1] = Math.round(82 * (1 - t) + 116 * t);
+        gradData[i + 2] = Math.round(75 * (1 - t) + 192 * t);
+        gradData[i + 3] = 255;
+      }
+    }
+    const photoLevel = imageDataToSandLevel(
+      { width: gw, height: gh, data: gradData },
+      3,
+      'casual',
+      'Gradient Sky'
+    );
+    // Count horizontal color transitions across the middle band — dithering creates organic granular transitions
+    let transitions = 0;
+    for (let y = 40; y < SAND_HEIGHT - 40; y++) {
+      const row = y * SAND_WIDTH;
+      for (let x = 1; x < SAND_WIDTH; x++) {
+        if (photoLevel.sandCells[row + x] !== photoLevel.sandCells[row + x - 1]) {
+          transitions++;
+        }
+      }
+    }
+    expect(transitions).toBeGreaterThan(200);
+    const photoCheck = verifyLevelSolvable(
+      photoLevel.sandCells,
+      photoLevel.width,
+      photoLevel.height,
+      photoLevel.buses,
+      photoLevel.config.cols,
+      photoLevel.config.rows,
+      5,
+      300
+    );
+    expect(photoCheck.solvable).toBe(true);
+  });
 });
