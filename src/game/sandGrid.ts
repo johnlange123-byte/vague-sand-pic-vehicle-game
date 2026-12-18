@@ -1,5 +1,9 @@
 export const SAND_WIDTH = 160;
 export const SAND_HEIGHT = 124;
+export const SAND_WIDTH_GRAND = 192;
+export const SAND_HEIGHT_GRAND = 148;
+export const SAND_WIDTH_COLOSSUS = 224;
+export const SAND_HEIGHT_COLOSSUS = 172;
 export const DRAIN_ZONE_ROWS = 8;
 
 export class SandGrid {
@@ -226,13 +230,22 @@ export class SandGrid {
   }
 
   /**
+   * Scales bottom drain-zone thickness proportionally with grid height.
+   */
+  getDrainZoneRows(): number {
+    return this.height <= SAND_HEIGHT
+      ? DRAIN_ZONE_ROWS
+      : Math.max(DRAIN_ZONE_ROWS, Math.round(this.height * 0.068));
+  }
+
+  /**
    * Zero-allocation drain-zone popper used by solver checks.
    */
   popReachableGrainsFast(color: number, maxCount: number): number {
     if (maxCount <= 0) return 0;
     const w = this.width;
     const h = this.height;
-    const startY = Math.max(0, h - DRAIN_ZONE_ROWS);
+    const startY = Math.max(0, h - this.getDrainZoneRows());
     let popped = 0;
 
     for (let y = h - 1; y >= startY && popped < maxCount; y--) {
@@ -276,7 +289,8 @@ export class SandGrid {
     const reachable = new Set<number>();
     const w = this.width;
     const h = this.height;
-    const startY = Math.max(0, h - DRAIN_ZONE_ROWS);
+    const drainRows = this.getDrainZoneRows();
+    const startY = Math.max(0, h - drainRows);
 
     for (let y = startY; y < h; y++) {
       const row = y * w;
@@ -289,11 +303,12 @@ export class SandGrid {
     // Also include the lowest exposed grain in each column within the lower drain lip
     // so sparse edges remain clean without letting upper floating layers leak early.
     if (reachable.size === 0) {
+      const fallbackStartY = Math.max(0, h - Math.round(drainRows * 1.5));
       for (let x = 0; x < w; x++) {
         for (let y = h - 1; y >= 0; y--) {
           const c = this.cells[y * w + x]!;
           if (c > 0) {
-            if (y >= h - 12) reachable.add(c);
+            if (y >= fallbackStartY) reachable.add(c);
             break;
           }
         }
@@ -329,7 +344,7 @@ export class SandGrid {
     if (maxCount <= 0) return [];
     const w = this.width;
     const h = this.height;
-    const startY = Math.max(0, h - DRAIN_ZONE_ROWS);
+    const startY = Math.max(0, h - this.getDrainZoneRows());
     const centerX = centerNormX * (w - 1);
     const radiusPx = radiusNormX * (w - 1);
     const minX = Math.max(0, Math.floor(centerX - radiusPx));

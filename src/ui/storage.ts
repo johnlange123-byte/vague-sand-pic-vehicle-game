@@ -1,3 +1,4 @@
+import { CAMPAIGN_LEVEL_COUNT } from '../game/levels';
 import type { SaveData } from '../game/types';
 
 export const STORAGE_KEY = 'vspvg-save-v1';
@@ -48,7 +49,10 @@ export function parseSaveData(raw: string | null): SaveData {
       if (sc >= 100) rawPerfect.push(Number(idStr));
     }
     const perfectLevels = Array.from(new Set(rawPerfect)).sort((a, b) => a - b);
-    const inferredEndless = completedLevels.reduce((m, id) => (id > 45 && id > m ? id : m), 0);
+    const inferredEndless = completedLevels.reduce(
+      (m, id) => (id > CAMPAIGN_LEVEL_COUNT && id > m ? id : m),
+      0
+    );
 
     return {
       highestUnlocked:

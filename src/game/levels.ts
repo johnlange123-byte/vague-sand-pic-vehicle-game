@@ -1,4 +1,12 @@
-import { SAND_HEIGHT, SAND_WIDTH, SandGrid } from './sandGrid';
+import {
+  SAND_HEIGHT,
+  SAND_HEIGHT_COLOSSUS,
+  SAND_HEIGHT_GRAND,
+  SAND_WIDTH,
+  SAND_WIDTH_COLOSSUS,
+  SAND_WIDTH_GRAND,
+  SandGrid,
+} from './sandGrid';
 import { generateSolvableParkingLot } from './solver';
 import type { ChapterName, LevelConfig, LevelDef } from './types';
 
@@ -13,20 +21,22 @@ interface CampaignBlueprint {
   config: LevelConfig;
   seed: number;
   desiredBuses: number;
+  width?: number;
+  height?: number;
   paint: PixelPainter;
 }
 
-function buildMosaic(paint: PixelPainter): Uint8Array {
-  const cells = new Uint8Array(SAND_WIDTH * SAND_HEIGHT);
+function buildMosaic(paint: PixelPainter, width = SAND_WIDTH, height = SAND_HEIGHT): Uint8Array {
+  const cells = new Uint8Array(width * height);
   const setPixel: SetPx = (x, y, color) => {
     const ix = Math.round(x);
     const iy = Math.round(y);
-    if (ix < 0 || ix >= SAND_WIDTH || iy < 0 || iy >= SAND_HEIGHT) return;
-    cells[iy * SAND_WIDTH + ix] = color;
+    if (ix < 0 || ix >= width || iy < 0 || iy >= height) return;
+    cells[iy * width + ix] = color;
   };
-  paint(setPixel, SAND_WIDTH, SAND_HEIGHT);
-  const grid = new SandGrid(SAND_WIDTH, SAND_HEIGHT, cells, 1);
-  grid.settleCompletely(160);
+  paint(setPixel, width, height);
+  const grid = new SandGrid(width, height, cells, 1);
+  grid.settleCompletely(180);
   return new Uint8Array(grid.cells);
 }
 
@@ -1268,6 +1278,509 @@ const BLUEPRINTS: CampaignBlueprint[] = [
       fillCircle(set, cx, cy, 5, 7);
     },
   },
+  // Chapter 6: Grand Lots (46..54, 192x148)
+  {
+    id: 46,
+    name: 'Canyon Viaduct',
+    chapter: 'Grand Lots',
+    mysteryCount: 9,
+    config: { cols: 13, rows: 10, colorCount: 7, maxDockSlots: 5 },
+    seed: 4646,
+    desiredBuses: 52,
+    width: SAND_WIDTH_GRAND,
+    height: SAND_HEIGHT_GRAND,
+    paint: (set, w, h) => {
+      fillBg(set, w, h, 7);
+      fillRect(set, 0, 0, w, h * 0.42, 6);
+      fillCircle(set, w * 0.78, h * 0.22, w * 0.085, 3);
+      fillTriangle(set, 0, h * 0.56, w * 0.36, h * 0.56, w * 0.14, h * 0.24, 1);
+      fillTriangle(set, w * 0.62, h * 0.56, w, h * 0.56, w * 0.85, h * 0.26, 5);
+      // Viaduct deck & arches
+      fillRect(set, 0, h * 0.48, w, h * 0.12, 1);
+      fillRect(set, 0, h * 0.60, w, h * 0.40, 2);
+      for (let i = 0; i < 4; i++) {
+        const ax = w * (0.14 + i * 0.24);
+        fillRect(set, ax - w * 0.06, h * 0.56, w * 0.12, h * 0.28, 7);
+        fillCircle(set, ax, h * 0.56, w * 0.06, 7);
+      }
+      fillRect(set, 0, h * 0.84, w, h * 0.16, 4);
+    },
+  },
+  {
+    id: 47,
+    name: 'Stained Rose',
+    chapter: 'Grand Lots',
+    mysteryCount: 9,
+    config: { cols: 14, rows: 10, colorCount: 7, maxDockSlots: 4 },
+    seed: 4747,
+    desiredBuses: 54,
+    width: SAND_WIDTH_GRAND,
+    height: SAND_HEIGHT_GRAND,
+    paint: (set, w, h) => {
+      fillBg(set, w, h, 2);
+      const cx = w * 0.5;
+      const cy = h * 0.5;
+      for (let y = 0; y < h; y++) {
+        for (let x = 0; x < w; x++) {
+          const dx = x - cx;
+          const dy = y - cy;
+          const r = Math.hypot(dx, dy);
+          const ang = Math.atan2(dy, dx) + Math.PI;
+          const petal = Math.floor((ang / (Math.PI * 2)) * 12);
+          if (r < h * 0.46) {
+            set(x, y, 1 + ((petal + Math.floor(r / 15)) % 7));
+          } else {
+            set(x, y, (Math.floor(x / 18) + Math.floor(y / 18)) % 2 === 0 ? 5 : 6);
+          }
+        }
+      }
+      fillCircle(set, cx, cy, h * 0.14, 7);
+      fillStar(set, cx, cy, h * 0.12, h * 0.055, 6, 3);
+    },
+  },
+  {
+    id: 48,
+    name: 'Harbor Cranes',
+    chapter: 'Grand Lots',
+    mysteryCount: 10,
+    config: { cols: 14, rows: 10, colorCount: 7, maxDockSlots: 5 },
+    seed: 4848,
+    desiredBuses: 56,
+    width: SAND_WIDTH_GRAND,
+    height: SAND_HEIGHT_GRAND,
+    paint: (set, w, h) => {
+      fillBg(set, w, h, 7);
+      fillRect(set, 0, 0, w, h * 0.32, 3);
+      fillCircle(set, w * 0.2, h * 0.2, w * 0.075, 1);
+      // Cranes
+      for (const [cx, cc] of [
+        [w * 0.28, 1],
+        [w * 0.68, 5],
+      ] as const) {
+        fillRect(set, cx - w * 0.025, h * 0.18, w * 0.05, h * 0.56, cc);
+        fillStrokeLine(set, cx, h * 0.20, cx + w * 0.22, h * 0.12, w * 0.018, cc);
+        fillStrokeLine(set, cx + w * 0.18, h * 0.14, cx + w * 0.18, h * 0.42, 1.5, 4);
+      }
+      // Stacked containers
+      fillRect(set, w * 0.08, h * 0.58, w * 0.22, h * 0.16, 4);
+      fillRect(set, w * 0.34, h * 0.58, w * 0.24, h * 0.16, 6);
+      fillRect(set, w * 0.62, h * 0.58, w * 0.28, h * 0.16, 1);
+      fillRect(set, 0, h * 0.74, w, h * 0.26, 2);
+    },
+  },
+  {
+    id: 49,
+    name: 'Botanical Terrarium',
+    chapter: 'Grand Lots',
+    mysteryCount: 10,
+    config: { cols: 14, rows: 11, colorCount: 7, maxDockSlots: 4 },
+    seed: 4949,
+    desiredBuses: 58,
+    width: SAND_WIDTH_GRAND,
+    height: SAND_HEIGHT_GRAND,
+    paint: (set, w, h) => {
+      fillBg(set, w, h, 7);
+      // Glass dome
+      fillCircle(set, w * 0.5, h * 0.48, h * 0.42, 6);
+      fillCircle(set, w * 0.5, h * 0.48, h * 0.36, 7);
+      // Layered soil & moss
+      fillRect(set, 0, h * 0.78, w, h * 0.22, 5);
+      fillRect(set, 0, h * 0.70, w, h * 0.08, 4);
+      // Succulents & blossoms
+      fillCircle(set, w * 0.32, h * 0.54, w * 0.09, 4);
+      fillCircle(set, w * 0.68, h * 0.52, w * 0.095, 4);
+      fillStar(set, w * 0.5, h * 0.36, w * 0.11, w * 0.05, 6, 1);
+      fillCircle(set, w * 0.5, h * 0.36, w * 0.04, 3);
+      fillCircle(set, w * 0.15, h * 0.24, w * 0.06, 2);
+      fillCircle(set, w * 0.85, h * 0.24, w * 0.06, 2);
+    },
+  },
+  {
+    id: 50,
+    name: 'Skyline Tram',
+    chapter: 'Grand Lots',
+    mysteryCount: 10,
+    config: { cols: 14, rows: 11, colorCount: 7, maxDockSlots: 5 },
+    seed: 5050,
+    desiredBuses: 60,
+    width: SAND_WIDTH_GRAND,
+    height: SAND_HEIGHT_GRAND,
+    paint: (set, w, h) => {
+      fillBg(set, w, h, 6);
+      fillRect(set, 0, 0, w, h * 0.28, 3);
+      // City towers
+      const towers: Array<[number, number, number, number]> = [
+        [0.05, 0.14, 0.32, 2],
+        [0.21, 0.15, 0.22, 5],
+        [0.39, 0.16, 0.28, 7],
+        [0.58, 0.14, 0.20, 2],
+        [0.76, 0.18, 0.30, 4],
+      ];
+      for (const [tx, tw, ty, tc] of towers) {
+        fillRect(set, w * tx, h * ty, w * tw, h * (0.76 - ty), tc);
+      }
+      // Cable & suspended tram
+      fillStrokeLine(set, 0, h * 0.28, w, h * 0.18, 2, 7);
+      fillRect(set, w * 0.42, h * 0.28, w * 0.18, h * 0.16, 1);
+      fillRect(set, w * 0.45, h * 0.31, w * 0.12, h * 0.06, 7);
+      fillRect(set, 0, h * 0.76, w, h * 0.24, 4);
+    },
+  },
+  {
+    id: 51,
+    name: 'Clockwork Orrery',
+    chapter: 'Grand Lots',
+    mysteryCount: 11,
+    config: { cols: 14, rows: 11, colorCount: 7, maxDockSlots: 4 },
+    seed: 5151,
+    desiredBuses: 61,
+    width: SAND_WIDTH_GRAND,
+    height: SAND_HEIGHT_GRAND,
+    paint: (set, w, h) => {
+      fillBg(set, w, h, 2);
+      const cx = w * 0.5;
+      const cy = h * 0.5;
+      for (let y = 0; y < h; y++) {
+        for (let x = 0; x < w; x++) {
+          const d = Math.hypot(x - cx, y - cy);
+          if (Math.abs(d - h * 0.40) < 3 || Math.abs(d - h * 0.26) < 3) {
+            set(x, y, 7);
+          }
+        }
+      }
+      fillStar(set, cx, cy, h * 0.20, h * 0.10, 8, 3);
+      fillCircle(set, cx, cy, h * 0.11, 1);
+      fillCircle(set, cx - h * 0.26, cy - h * 0.08, h * 0.08, 6);
+      fillCircle(set, cx + h * 0.36, cy + h * 0.14, h * 0.09, 4);
+      fillCircle(set, cx + h * 0.14, cy - h * 0.34, h * 0.07, 5);
+    },
+  },
+  {
+    id: 52,
+    name: 'Terracotta Bazaar',
+    chapter: 'Grand Lots',
+    mysteryCount: 11,
+    config: { cols: 15, rows: 11, colorCount: 7, maxDockSlots: 5 },
+    seed: 5252,
+    desiredBuses: 62,
+    width: SAND_WIDTH_GRAND,
+    height: SAND_HEIGHT_GRAND,
+    paint: (set, w, h) => {
+      fillBg(set, w, h, 7);
+      fillRect(set, 0, 0, w, h * 0.28, 6);
+      // Striped market awnings
+      for (let i = 0; i < 6; i++) {
+        const ax = (w / 6) * i;
+        fillRect(set, ax, h * 0.28, w / 6 + 1, h * 0.16, i % 2 === 0 ? 1 : 3);
+      }
+      // Archways & spice bowls
+      fillRect(set, 0, h * 0.44, w, h * 0.34, 5);
+      for (let i = 0; i < 3; i++) {
+        const cx = w * (0.20 + i * 0.30);
+        fillCircle(set, cx, h * 0.62, w * 0.09, 2 + (i % 3));
+        fillCircle(set, cx, h * 0.62, w * 0.055, i === 0 ? 3 : i === 1 ? 4 : 1);
+      }
+      fillRect(set, 0, h * 0.78, w, h * 0.22, 4);
+    },
+  },
+  {
+    id: 53,
+    name: 'Glacier Fjord',
+    chapter: 'Grand Lots',
+    mysteryCount: 12,
+    config: { cols: 15, rows: 11, colorCount: 7, maxDockSlots: 4 },
+    seed: 5353,
+    desiredBuses: 63,
+    width: SAND_WIDTH_GRAND,
+    height: SAND_HEIGHT_GRAND,
+    paint: (set, w, h) => {
+      fillBg(set, w, h, 5);
+      // Aurora bands
+      for (let x = 0; x < w; x++) {
+        const ay = h * 0.16 + Math.sin(x * 0.045) * h * 0.06;
+        fillRect(set, x, ay, 1, h * 0.08, 4);
+        fillRect(set, x, ay + h * 0.06, 1, h * 0.05, 6);
+      }
+      // Snow peaks
+      fillTriangle(set, 0, h * 0.68, w * 0.52, h * 0.68, w * 0.22, h * 0.26, 7);
+      fillTriangle(set, w * 0.44, h * 0.68, w, h * 0.68, w * 0.76, h * 0.24, 7);
+      fillTriangle(set, w * 0.26, h * 0.68, w * 0.72, h * 0.68, w * 0.48, h * 0.34, 6);
+      // Deep fjord water & boat
+      fillRect(set, 0, h * 0.68, w, h * 0.32, 2);
+      fillQuad(set, w * 0.38, h * 0.74, w * 0.62, h * 0.74, w * 0.57, h * 0.83, w * 0.43, h * 0.83, 1);
+      fillTriangle(set, w * 0.49, h * 0.54, w * 0.49, h * 0.73, w * 0.61, h * 0.73, 3);
+    },
+  },
+  {
+    id: 54,
+    name: 'Grand Mosaic',
+    chapter: 'Grand Lots',
+    mysteryCount: 12,
+    config: { cols: 15, rows: 11, colorCount: 7, maxDockSlots: 4 },
+    seed: 5454,
+    desiredBuses: 64,
+    width: SAND_WIDTH_GRAND,
+    height: SAND_HEIGHT_GRAND,
+    paint: (set, w, h) => {
+      fillBg(set, w, h, 7);
+      const cx = w * 0.5;
+      const cy = h * 0.5;
+      for (let y = 0; y < h; y++) {
+        for (let x = 0; x < w; x++) {
+          const dx = Math.abs(x - cx);
+          const dy = Math.abs(y - cy);
+          const ring = Math.floor((dx * 0.8 + dy) / 14);
+          const check = (Math.floor(x / 16) + Math.floor(y / 16)) % 2;
+          set(x, y, 1 + ((ring + check * 2) % 7));
+        }
+      }
+      fillCircle(set, cx, cy, h * 0.19, 2);
+      fillStar(set, cx, cy, h * 0.15, h * 0.07, 8, 3);
+      fillCircle(set, cx, cy, h * 0.05, 7);
+    },
+  },
+  // Chapter 7: Colossus Lots (55..63, 224x172)
+  {
+    id: 55,
+    name: 'Venetian Canal',
+    chapter: 'Colossus Lots',
+    mysteryCount: 11,
+    config: { cols: 15, rows: 11, colorCount: 7, maxDockSlots: 4 },
+    seed: 5555,
+    desiredBuses: 64,
+    width: SAND_WIDTH_COLOSSUS,
+    height: SAND_HEIGHT_COLOSSUS,
+    paint: (set, w, h) => {
+      fillBg(set, w, h, 6);
+      fillCircle(set, w * 0.5, h * 0.22, h * 0.11, 3);
+      // Canal facades
+      fillRect(set, 0, h * 0.14, w * 0.28, h * 0.54, 1);
+      fillRect(set, w * 0.12, h * 0.24, w * 0.18, h * 0.44, 7);
+      fillRect(set, w * 0.72, h * 0.14, w * 0.28, h * 0.54, 5);
+      fillRect(set, w * 0.66, h * 0.26, w * 0.16, h * 0.42, 3);
+      // Canal water & arched bridge
+      fillRect(set, 0, h * 0.66, w, h * 0.34, 2);
+      fillRect(set, w * 0.30, h * 0.52, w * 0.40, h * 0.16, 7);
+      fillCircle(set, w * 0.5, h * 0.68, h * 0.11, 2);
+      fillQuad(set, w * 0.26, h * 0.80, w * 0.56, h * 0.80, w * 0.50, h * 0.89, w * 0.32, h * 0.89, 4);
+    },
+  },
+  {
+    id: 56,
+    name: 'Coral Atoll',
+    chapter: 'Colossus Lots',
+    mysteryCount: 11,
+    config: { cols: 15, rows: 11, colorCount: 7, maxDockSlots: 5 },
+    seed: 5656,
+    desiredBuses: 66,
+    width: SAND_WIDTH_COLOSSUS,
+    height: SAND_HEIGHT_COLOSSUS,
+    paint: (set, w, h) => {
+      fillBg(set, w, h, 2);
+      const cx = w * 0.5;
+      const cy = h * 0.52;
+      fillEllipse(set, cx, cy, w * 0.40, h * 0.36, 6);
+      fillEllipse(set, cx, cy, w * 0.30, h * 0.27, 7);
+      fillEllipse(set, cx, cy, w * 0.21, h * 0.18, 4);
+      fillEllipse(set, cx, cy, w * 0.13, h * 0.11, 6);
+      // Reef blooms
+      fillCircle(set, w * 0.22, h * 0.36, w * 0.055, 1);
+      fillCircle(set, w * 0.78, h * 0.66, w * 0.06, 1);
+      fillCircle(set, w * 0.72, h * 0.28, w * 0.05, 3);
+      fillCircle(set, w * 0.28, h * 0.74, w * 0.05, 5);
+    },
+  },
+  {
+    id: 57,
+    name: 'Silk Pagoda',
+    chapter: 'Colossus Lots',
+    mysteryCount: 12,
+    config: { cols: 15, rows: 12, colorCount: 7, maxDockSlots: 4 },
+    seed: 5757,
+    desiredBuses: 67,
+    width: SAND_WIDTH_COLOSSUS,
+    height: SAND_HEIGHT_COLOSSUS,
+    paint: (set, w, h) => {
+      fillBg(set, w, h, 7);
+      fillRect(set, 0, 0, w, h * 0.44, 3);
+      fillCircle(set, w * 0.20, h * 0.22, h * 0.11, 1);
+      // 3-tier pagoda
+      for (let tier = 0; tier < 3; tier++) {
+        const ty = h * (0.28 + tier * 0.17);
+        const halfW = w * (0.14 + tier * 0.06);
+        fillTriangle(set, w * 0.5 - halfW - w * 0.06, ty + h * 0.07, w * 0.5 + halfW + w * 0.06, ty + h * 0.07, w * 0.5, ty - h * 0.05, 1);
+        fillRect(set, w * 0.5 - halfW * 0.72, ty + h * 0.07, halfW * 1.44, h * 0.11, 5);
+      }
+      fillRect(set, 0, h * 0.78, w, h * 0.22, 2);
+      fillCircle(set, w * 0.18, h * 0.86, h * 0.07, 4);
+      fillCircle(set, w * 0.82, h * 0.86, h * 0.07, 6);
+    },
+  },
+  {
+    id: 58,
+    name: 'Mediterranean Cove',
+    chapter: 'Colossus Lots',
+    mysteryCount: 12,
+    config: { cols: 15, rows: 12, colorCount: 7, maxDockSlots: 5 },
+    seed: 5858,
+    desiredBuses: 68,
+    width: SAND_WIDTH_COLOSSUS,
+    height: SAND_HEIGHT_COLOSSUS,
+    paint: (set, w, h) => {
+      fillBg(set, w, h, 6);
+      fillCircle(set, w * 0.82, h * 0.18, h * 0.10, 3);
+      // Hillside villas
+      fillTriangle(set, 0, h * 0.72, w * 0.44, h * 0.72, 0, h * 0.22, 4);
+      fillRect(set, w * 0.06, h * 0.34, w * 0.14, h * 0.16, 7);
+      fillTriangle(set, w * 0.05, h * 0.34, w * 0.21, h * 0.34, w * 0.13, h * 0.26, 1);
+      fillRect(set, w * 0.18, h * 0.48, w * 0.15, h * 0.16, 7);
+      fillTriangle(set, w * 0.17, h * 0.48, w * 0.34, h * 0.48, w * 0.255, h * 0.40, 1);
+      // Cove water & sailboat
+      fillRect(set, 0, h * 0.68, w, h * 0.32, 2);
+      fillRect(set, 0, h * 0.86, w, h * 0.14, 5);
+      fillTriangle(set, w * 0.64, h * 0.42, w * 0.64, h * 0.68, w * 0.80, h * 0.68, 7);
+      fillQuad(set, w * 0.56, h * 0.69, w * 0.84, h * 0.69, w * 0.78, h * 0.77, w * 0.62, h * 0.77, 1);
+    },
+  },
+  {
+    id: 59,
+    name: 'Astral Observatory',
+    chapter: 'Colossus Lots',
+    mysteryCount: 12,
+    config: { cols: 16, rows: 11, colorCount: 7, maxDockSlots: 4 },
+    seed: 5959,
+    desiredBuses: 70,
+    width: SAND_WIDTH_COLOSSUS,
+    height: SAND_HEIGHT_COLOSSUS,
+    paint: (set, w, h) => {
+      fillBg(set, w, h, 2);
+      // Starfield
+      fillStar(set, w * 0.18, h * 0.20, h * 0.06, h * 0.025, 5, 3);
+      fillStar(set, w * 0.82, h * 0.24, h * 0.07, h * 0.03, 5, 3);
+      fillCrescent(set, w * 0.28, h * 0.34, h * 0.11, h * 0.04, -h * 0.02, 7);
+      // Ringed planet
+      fillCircle(set, w * 0.72, h * 0.36, h * 0.12, 1);
+      fillStrokeLine(set, w * 0.56, h * 0.42, w * 0.88, h * 0.30, 2.5, 6);
+      // Observatory dome & hillside
+      fillRect(set, 0, h * 0.78, w, h * 0.22, 4);
+      fillRect(set, w * 0.34, h * 0.64, w * 0.32, h * 0.16, 5);
+      fillCircle(set, w * 0.5, h * 0.64, w * 0.14, 7);
+      fillStrokeLine(set, w * 0.54, h * 0.56, w * 0.66, h * 0.44, 3.5, 2);
+    },
+  },
+  {
+    id: 60,
+    name: 'Autumn Viaduct',
+    chapter: 'Colossus Lots',
+    mysteryCount: 13,
+    config: { cols: 16, rows: 11, colorCount: 7, maxDockSlots: 5 },
+    seed: 6060,
+    desiredBuses: 71,
+    width: SAND_WIDTH_COLOSSUS,
+    height: SAND_HEIGHT_COLOSSUS,
+    paint: (set, w, h) => {
+      fillBg(set, w, h, 7);
+      fillRect(set, 0, 0, w, h * 0.36, 6);
+      fillCircle(set, w * 0.5, h * 0.28, h * 0.13, 3);
+      // Autumn foliage hills
+      fillCircle(set, w * 0.20, h * 0.52, w * 0.22, 1);
+      fillCircle(set, w * 0.80, h * 0.50, w * 0.24, 3);
+      fillCircle(set, w * 0.50, h * 0.58, w * 0.20, 4);
+      // Stone rail bridge & river
+      fillRect(set, 0, h * 0.60, w, h * 0.08, 5);
+      fillRect(set, 0, h * 0.68, w, h * 0.32, 2);
+      for (let i = 0; i < 5; i++) {
+        fillRect(set, w * (0.08 + i * 0.20), h * 0.68, w * 0.06, h * 0.32, 7);
+      }
+      fillRect(set, w * 0.34, h * 0.53, w * 0.32, h * 0.07, 1);
+    },
+  },
+  {
+    id: 61,
+    name: 'Ceramic Alhambra',
+    chapter: 'Colossus Lots',
+    mysteryCount: 13,
+    config: { cols: 16, rows: 12, colorCount: 7, maxDockSlots: 4 },
+    seed: 6161,
+    desiredBuses: 72,
+    width: SAND_WIDTH_COLOSSUS,
+    height: SAND_HEIGHT_COLOSSUS,
+    paint: (set, w, h) => {
+      fillBg(set, w, h, 7);
+      for (let y = 0; y < h; y++) {
+        for (let x = 0; x < w; x++) {
+          const tx = Math.abs((x % 32) - 16);
+          const ty = Math.abs((y % 32) - 16);
+          const d = tx + ty;
+          if (d < 8) set(x, y, 1);
+          else if (d < 14) set(x, y, 3);
+          else if (d < 20) set(x, y, 6);
+          else set(x, y, 2);
+        }
+      }
+      fillCircle(set, w * 0.5, h * 0.5, h * 0.22, 5);
+      fillStar(set, w * 0.5, h * 0.5, h * 0.17, h * 0.08, 8, 7);
+      fillCircle(set, w * 0.5, h * 0.5, h * 0.07, 4);
+    },
+  },
+  {
+    id: 62,
+    name: 'Metropolis Harbor',
+    chapter: 'Colossus Lots',
+    mysteryCount: 14,
+    config: { cols: 16, rows: 12, colorCount: 7, maxDockSlots: 4 },
+    seed: 6262,
+    desiredBuses: 73,
+    width: SAND_WIDTH_COLOSSUS,
+    height: SAND_HEIGHT_COLOSSUS,
+    paint: (set, w, h) => {
+      fillBg(set, w, h, 5);
+      fillCircle(set, w * 0.78, h * 0.18, h * 0.10, 3);
+      // Towers & suspension bridge
+      const heights = [0.42, 0.24, 0.34, 0.18, 0.30, 0.26, 0.40];
+      for (let i = 0; i < heights.length; i++) {
+        const bx = w * (0.04 + i * 0.135);
+        const by = h * heights[i]!;
+        fillRect(set, bx, by, w * 0.11, h * 0.72 - by, i % 2 === 0 ? 7 : 6);
+      }
+      fillRect(set, 0, h * 0.62, w, h * 0.06, 1);
+      fillRect(set, w * 0.24, h * 0.28, w * 0.035, h * 0.36, 1);
+      fillRect(set, w * 0.72, h * 0.28, w * 0.035, h * 0.36, 1);
+      fillRect(set, 0, h * 0.68, w, h * 0.32, 2);
+      fillQuad(set, w * 0.36, h * 0.78, w * 0.64, h * 0.78, w * 0.58, h * 0.87, w * 0.42, h * 0.87, 4);
+    },
+  },
+  {
+    id: 63,
+    name: 'Colossus Mandala',
+    chapter: 'Colossus Lots',
+    mysteryCount: 14,
+    config: { cols: 16, rows: 12, colorCount: 7, maxDockSlots: 4 },
+    seed: 6363,
+    desiredBuses: 74,
+    width: SAND_WIDTH_COLOSSUS,
+    height: SAND_HEIGHT_COLOSSUS,
+    paint: (set, w, h) => {
+      fillBg(set, w, h, 7);
+      const cx = w * 0.5;
+      const cy = h * 0.5;
+      for (let y = 0; y < h; y++) {
+        for (let x = 0; x < w; x++) {
+          const dx = x - cx;
+          const dy = y - cy;
+          const d = Math.hypot(dx, dy);
+          const ang = Math.atan2(dy, dx) + Math.PI;
+          const sector = Math.floor((ang / (Math.PI * 2)) * 20);
+          const ring = Math.floor(d / 16);
+          const diamond = Math.floor((Math.abs(dx) + Math.abs(dy)) / 18);
+          set(x, y, 1 + ((sector + ring + diamond) % 7));
+        }
+      }
+      fillCircle(set, cx, cy, h * 0.22, 2);
+      fillStar(set, cx, cy, h * 0.18, h * 0.08, 10, 3);
+      fillCircle(set, cx, cy, h * 0.06, 7);
+    },
+  },
 ];
 
 export const CAMPAIGN_LEVEL_COUNT = BLUEPRINTS.length;
@@ -1286,11 +1799,13 @@ export function getLevel(levelId: number): LevelDef {
 
   const blueprint = BLUEPRINTS.find((b) => b.id === levelId);
   if (blueprint) {
-    const sandCells = buildMosaic(blueprint.paint);
+    const sandW = blueprint.width ?? SAND_WIDTH;
+    const sandH = blueprint.height ?? SAND_HEIGHT;
+    const sandCells = buildMosaic(blueprint.paint, sandW, sandH);
     const buses = generateSolvableParkingLot(
       sandCells,
-      SAND_WIDTH,
-      SAND_HEIGHT,
+      sandW,
+      sandH,
       blueprint.config.cols,
       blueprint.config.rows,
       blueprint.seed,
@@ -1302,8 +1817,8 @@ export function getLevel(levelId: number): LevelDef {
       id: blueprint.id,
       name: blueprint.name,
       chapter: blueprint.chapter,
-      width: SAND_WIDTH,
-      height: SAND_HEIGHT,
+      width: sandW,
+      height: sandH,
       sandCells,
       buses,
       config: { ...blueprint.config },
@@ -1316,19 +1831,21 @@ export function getLevel(levelId: number): LevelDef {
     };
   }
 
-  // Endless deterministic escalating Master/Mega stages (46+)
+  // Endless deterministic escalating Colossus stages (64+)
   const endlessIndex = Math.max(0, levelId - CAMPAIGN_LEVEL_COUNT - 1);
-  const colorCount = Math.min(7, 6 + (levelId % 2));
+  const colorCount = 7;
   const dims = [
-    { cols: 12, rows: 9 },
-    { cols: 13, rows: 9 },
-    { cols: 13, rows: 10 },
+    { cols: 14, rows: 11 },
+    { cols: 15, rows: 11 },
+    { cols: 16, rows: 12 },
   ][endlessIndex % 3]!;
   const { cols, rows } = dims;
   const maxDockSlots = levelId % 3 === 0 ? 4 : 5;
-  const mysteryCount = 6 + (endlessIndex % 4);
-  const desiredBuses = 40 + (endlessIndex % 9);
+  const mysteryCount = 10 + (endlessIndex % 5);
+  const desiredBuses = 60 + (endlessIndex % 15);
   const seed = levelId * 9973 + 42;
+  const sandW = SAND_WIDTH_COLOSSUS;
+  const sandH = SAND_HEIGHT_COLOSSUS;
 
   const sandCells = buildMosaic((set, w, h) => {
     fillBg(set, w, h, 7);
@@ -1343,52 +1860,60 @@ export function getLevel(levelId: number): LevelDef {
 
     if (mode === 0) {
       // Kaleidoscope wedges & concentric rings
-      const wedges = 10 + (endlessIndex % 3) * 2;
+      const wedges = 12 + (endlessIndex % 3) * 2;
       for (let y = 0; y < h; y++) {
         for (let x = 0; x < w; x++) {
           const d = Math.hypot(x - cx, y - cy);
           const ang = Math.atan2(y - cy, x - cx) + Math.PI;
-          const idx = Math.floor(d / 15) + Math.floor((ang / (Math.PI * 2)) * wedges);
+          const idx = Math.floor(d / (h * 0.10)) + Math.floor((ang / (Math.PI * 2)) * wedges);
           set(x, y, 1 + (idx % colorCount));
         }
       }
-      fillStar(set, cx, cy, 18, 8, 6, 3);
+      fillStar(set, cx, cy, h * 0.15, h * 0.065, 6, 3);
     } else if (mode === 1) {
       // Diagonal tartan quilt + center medallion
+      const pitch = Math.round(h * 0.13);
       for (let y = 0; y < h; y++) {
         for (let x = 0; x < w; x++) {
-          const u = Math.floor((x + y) / 18);
-          const v = Math.floor((x - y + 200) / 18);
+          const u = Math.floor((x + y) / pitch);
+          const v = Math.floor((x - y + w * 2) / pitch);
           set(x, y, 1 + ((u * 2 + v) % colorCount));
         }
       }
-      fillCircle(set, cx, cy, 20, 7);
-      fillCircle(set, cx, cy, 12, 1);
+      fillCircle(set, cx, cy, h * 0.16, 7);
+      fillCircle(set, cx, cy, h * 0.10, 1);
     } else if (mode === 2) {
       // Layered horizon mountain bands + sun/moon
       const skyColor = 2 + (endlessIndex % 2) * 3;
       fillBg(set, w, h, skyColor);
-      fillCircle(set, 28 + rnd() * (w - 56), 24, 13, 3);
+      fillCircle(set, w * 0.18 + rnd() * (w * 0.64), h * 0.20, h * 0.11, 3);
       for (let band = 0; band < 4; band++) {
-        const baseY = 48 + band * 18;
+        const baseY = h * (0.38 + band * 0.145);
         const c = 1 + ((band + endlessIndex) % colorCount);
-        const freq = 0.045 + band * 0.012;
+        const freq = 0.036 + band * 0.01;
         const phase = rnd() * Math.PI * 2;
         for (let x = 0; x < w; x++) {
-          const yTop = Math.round(baseY + Math.sin(x * freq + phase) * 9);
+          const yTop = Math.round(baseY + Math.sin(x * freq + phase) * (h * 0.075));
           fillRect(set, x, yTop, 1, h - yTop, c);
         }
       }
     } else if (mode === 3) {
       // Concentric ripple bullseye + floating circles
+      const step = Math.max(10, Math.round(h * 0.085));
       for (let y = 0; y < h; y++) {
         for (let x = 0; x < w; x++) {
           const d = Math.hypot(x - cx, y - cy);
-          set(x, y, 1 + (Math.floor(d / 11) % colorCount));
+          set(x, y, 1 + (Math.floor(d / step) % colorCount));
         }
       }
       for (let i = 0; i < 6; i++) {
-        fillCircle(set, 20 + rnd() * (w - 40), 18 + rnd() * (h - 36), 9, 1 + ((i + 3) % colorCount));
+        fillCircle(
+          set,
+          w * 0.14 + rnd() * (w * 0.72),
+          h * 0.16 + rnd() * (h * 0.68),
+          h * 0.075,
+          1 + ((i + 3) % colorCount)
+        );
       }
     } else {
       // Dual spiral mosaic
@@ -1396,18 +1921,18 @@ export function getLevel(levelId: number): LevelDef {
         for (let x = 0; x < w; x++) {
           const d = Math.hypot(x - cx, y - cy);
           const ang = Math.atan2(y - cy, x - cx) + Math.PI;
-          const swirl = Math.floor((ang / (Math.PI * 2)) * colorCount + d * 0.075);
+          const swirl = Math.floor((ang / (Math.PI * 2)) * colorCount + d * 0.06);
           set(x, y, 1 + (swirl % colorCount));
         }
       }
-      fillCircle(set, cx, cy, 13, 7);
+      fillCircle(set, cx, cy, h * 0.11, 7);
     }
-  });
+  }, sandW, sandH);
 
   const buses = generateSolvableParkingLot(
     sandCells,
-    SAND_WIDTH,
-    SAND_HEIGHT,
+    sandW,
+    sandH,
     cols,
     rows,
     seed,
@@ -1419,8 +1944,8 @@ export function getLevel(levelId: number): LevelDef {
   const def: LevelDef = {
     id: levelId,
     name: `Mosaic ${levelId}`,
-    width: SAND_WIDTH,
-    height: SAND_HEIGHT,
+    width: sandW,
+    height: sandH,
     sandCells,
     buses,
     config: { cols, rows, colorCount, maxDockSlots },

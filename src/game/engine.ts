@@ -57,8 +57,8 @@ export type DispatchResult =
   | { ok: true }
   | { ok: false; reason: 'not_playing' | 'not_found' | 'road_full' | 'blocked' };
 
-const ROAD_BASE_SPEED = 0.42; // road widths per second
-const ROAD_EXIT_SPEED = 1.24;
+const ROAD_BASE_SPEED = 0.44; // road widths per second
+const ROAD_EXIT_SPEED = 1.30;
 const EXIT_CRUISE_CELLS_PER_SEC = 18.0;
 
 export class GameEngine {
@@ -78,6 +78,10 @@ export class GameEngine {
   unblockPulses: UnblockPulse[] = [];
   vacatedBays: VacatedBay[] = [];
   completionFlashes: CompletionFlash[] = [];
+  lotIntroTimer = 0;
+  roadPillShakeTimer = 0;
+  roadPillPopTimer = 0;
+  winFlashTimer = 0;
   undoStack: GameSnapshot[] = [];
 
   boosters: BoosterCounts = { lift: 2, extraSlot: 2, shuffle: 2 };
@@ -109,7 +113,7 @@ export class GameEngine {
    * and off-screen exit distances match the actual rendered canvas 1:1.
    */
   setStageMetrics(roadCellNorm: number, exitPads: ExitPads): void {
-    this.roadCellNorm = Math.max(0.045, Math.min(0.18, roadCellNorm));
+    this.roadCellNorm = Math.max(0.032, Math.min(0.18, roadCellNorm));
     this.exitPads = { ...exitPads };
     this.hasCustomStageMetrics = true;
   }
@@ -124,7 +128,7 @@ export class GameEngine {
   }
 
   getRoadBumperGap(): number {
-    return Math.max(0.045, this.roadCellNorm * 0.52);
+    return Math.max(0.032, this.roadCellNorm * 0.42);
   }
 
   getMinPairGap(a: Pick<Bus, 'length'>, b: Pick<Bus, 'length'>): number {
@@ -172,6 +176,10 @@ export class GameEngine {
     this.unblockPulses = [];
     this.vacatedBays = [];
     this.completionFlashes = [];
+    this.lotIntroTimer = this.reducedMotion ? 99 : 0;
+    this.roadPillShakeTimer = 0;
+    this.roadPillPopTimer = 0;
+    this.winFlashTimer = 0;
     this.undoStack = [];
 
     this.boosters = { lift: 2, extraSlot: 2, shuffle: 2 };
@@ -299,6 +307,7 @@ export class GameEngine {
     if (idx < 0) return { ok: false, reason: 'not_found' };
 
     if (this.getActiveRoadCount() >= this.maxRoadSlots) {
+      this.roadPillShakeTimer = 0.26;
       this.haptics.blockedBump();
       return { ok: false, reason: 'road_full' };
     }
@@ -423,6 +432,10 @@ export class GameEngine {
     this.unblockPulses = [];
     this.vacatedBays = [];
     this.completionFlashes = [];
+    this.lotIntroTimer = 99;
+    this.roadPillShakeTimer = 0;
+    this.roadPillPopTimer = 0;
+    this.winFlashTimer = 0;
     this.status = 'playing';
     this.idleSettleTimer = 0;
     this.haptics.tapDispatch();
@@ -445,6 +458,7 @@ export class GameEngine {
     this.boosters.extraSlot--;
     this.maxRoadSlots++;
     this.extraSlotsUsed++;
+    this.roadPillPopTimer = 0.26;
     this.status = 'playing';
     this.idleSettleTimer = 0;
     this.haptics.boosterUse();
@@ -533,16 +547,16 @@ export class GameEngine {
     if (this.reducedMotion) return;
     const nx = Math.max(0.06, Math.min(0.94, 0.08 + roadX * 0.84));
     const ny = 0.43;
-    for (let i = 0; i < 7; i++) {
-      const ang = -Math.PI * (0.2 + (i / 6) * 0.6);
-      const spd = 0.14 + (i % 3) * 0.05;
+    for (let i = 0; i < 9; i++) {
+      const ang = -Math.PI * (0.15 + (i / 8) * 0.7);
+      const spd = 0.14 + (i % 3) * 0.055;
       this.celebrationParticles.push({
         nx,
         ny,
         vx: Math.cos(ang) * spd,
         vy: Math.sin(ang) * spd,
         age: 0,
-        maxAge: 0.52,
+        maxAge: 0.56,
         color,
         size: 4 + (i % 2),
         rot: i * 0.5,
@@ -555,17 +569,17 @@ export class GameEngine {
     if (this.reducedMotion) return;
     const paletteIds = Array.from(new Set(this.level.buses.map((b) => b.color)));
     const colors = paletteIds.length > 0 ? paletteIds : [1, 2, 3, 4, 6, 7];
-    for (let i = 0; i < 28; i++) {
-      const nx = 0.15 + ((i * 37) % 70) / 100;
+    for (let i = 0; i < 42; i++) {
+      const nx = 0.10 + ((i * 29) % 80) / 100;
       const ny = 0.36;
-      const spread = ((i % 7) - 3) * 0.09;
+      const spread = ((i % 9) - 4) * 0.075;
       this.celebrationParticles.push({
         nx,
         ny,
         vx: spread,
-        vy: -0.28 - (i % 4) * 0.07,
+        vy: -0.28 - (i % 5) * 0.065,
         age: 0,
-        maxAge: 0.95,
+        maxAge: 1.0,
         color: colors[i % colors.length] ?? 1,
         size: 4 + (i % 3),
         rot: i * 0.4,
@@ -601,6 +615,10 @@ export class GameEngine {
     if (this.status === 'playing') {
       this.elapsedSeconds += dt;
     }
+    this.lotIntroTimer = Math.min(99, this.lotIntroTimer + dt);
+    this.roadPillShakeTimer = Math.max(0, this.roadPillShakeTimer - dt);
+    this.roadPillPopTimer = Math.max(0, this.roadPillPopTimer - dt);
+    this.winFlashTimer = Math.max(0, this.winFlashTimer - dt);
 
     // Advance blocked bumps, delayed blocker nudges, reveal pops, and shuffle wave tweens
     for (let i = this.blockedBumps.length - 1; i >= 0; i--) {
@@ -652,8 +670,8 @@ export class GameEngine {
       }
     }
 
-    // Step falling sand physics (4 passes/frame for silky cascades)
-    this.sand.stepPhysics(4);
+    // Step falling sand physics (4-5 passes/frame for silky cascades)
+    this.sand.stepPhysics(this.sand.height > 150 ? 5 : 4);
 
     // Advance exhaust puffs
     for (let i = this.exhaustPuffs.length - 1; i >= 0; i--) {
@@ -795,9 +813,12 @@ export class GameEngine {
       let poppedCount = 0;
       if (hopperRoadX >= -hopperHalfNorm && hopperRoadX <= 1 + hopperHalfNorm) {
         const sandNormX = Math.max(0, Math.min(1, hopperRoadX));
+        const resScale = Math.max(1, (this.sand.width * this.sand.height) / (160 * 124));
+        const kindMult = v.bus.kind === 'bus' ? 1.35 : v.bus.kind === 'pickup' ? 1.15 : 1.0;
+        const maxPop = Math.round(34 * resScale * kindMult);
         const popped = this.sand.popReachableGrainsNearX(
           v.bus.color,
-          Math.min(34, remainingNeed),
+          Math.min(maxPop, remainingNeed),
           sandNormX,
           hopperHalfNorm
         );
@@ -916,6 +937,7 @@ export class GameEngine {
       }
       if (this.roadVehicles.length === 0) {
         this.status = 'won';
+        this.winFlashTimer = 0.55;
         this.spawnWinConfetti();
         this.haptics.levelWin();
         return;

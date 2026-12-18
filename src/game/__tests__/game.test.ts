@@ -13,7 +13,15 @@ import { CAMPAIGN_LEVEL_COUNT, getLevel } from '../levels';
 import { checkBusPath, peelParkingLot } from '../parkingLot';
 import { imageDataToSandLevel } from '../photoToLevel';
 import { computeStageExitPads, computeStageLayout } from '../renderer';
-import { SAND_HEIGHT, SAND_WIDTH, SandGrid } from '../sandGrid';
+import {
+  SAND_HEIGHT,
+  SAND_HEIGHT_COLOSSUS,
+  SAND_HEIGHT_GRAND,
+  SAND_WIDTH,
+  SAND_WIDTH_COLOSSUS,
+  SAND_WIDTH_GRAND,
+  SandGrid,
+} from '../sandGrid';
 import { verifyLevelSolvable } from '../solver';
 import type { Bus } from '../types';
 
@@ -111,7 +119,7 @@ function assertLevelRangeSolvable(startId: number, endId: number): void {
     const level = getLevel(id);
     const grid = new SandGrid(level.width, level.height, level.sandCells, 1);
     expect(grid.totalGrains(), `Level ${id} must be packed full-frame`).toBe(
-      SAND_WIDTH * SAND_HEIGHT
+      level.width * level.height
     );
     expect(grid.stepPhysics(4), `Level ${id} must have 0% slump at start`).toBe(0);
     const sandCounts = grid.countByColor();
@@ -144,7 +152,7 @@ function assertLevelRangeSolvable(startId: number, endId: number): void {
 
 describe('Campaign, endless, and Photo Mode 0-booster solvability', () => {
   it('verifies Coastal chapter (levels 1..9) 0-booster solvability', () => {
-    expect(CAMPAIGN_LEVEL_COUNT).toBe(45);
+    expect(CAMPAIGN_LEVEL_COUNT).toBe(63);
     assertLevelRangeSolvable(1, 9);
   });
 
@@ -179,9 +187,74 @@ describe('Campaign, endless, and Photo Mode 0-booster solvability', () => {
     15000
   );
 
-  it('verifies Endless Master Lot levels (46..50, including 4-slot rounds) 0-booster solvability', () => {
-    assertLevelRangeSolvable(46, 50);
-    expect(getLevel(48).config.maxDockSlots).toBe(4);
+  it(
+    'verifies Grand Lots chapter (levels 46..54, 192x148) 0-booster solvability',
+    () => {
+      assertLevelRangeSolvable(46, 54);
+      for (const id of [47, 49, 51, 53, 54]) {
+        expect(getLevel(id).config.maxDockSlots).toBe(4);
+      }
+      const finale = getLevel(54);
+      expect(finale.width).toBe(SAND_WIDTH_GRAND);
+      expect(finale.height).toBe(SAND_HEIGHT_GRAND);
+      expect(finale.config.cols).toBe(15);
+      expect(finale.config.rows).toBe(11);
+      expect(finale.buses.length).toBeGreaterThanOrEqual(55);
+    },
+    30000
+  );
+
+  it(
+    'verifies Colossus Lots chapter (levels 55..63, 224x172) 0-booster solvability',
+    () => {
+      assertLevelRangeSolvable(55, 63);
+      for (const id of [55, 57, 59, 61, 62, 63]) {
+        expect(getLevel(id).config.maxDockSlots).toBe(4);
+      }
+      const finale = getLevel(63);
+      expect(finale.width).toBe(SAND_WIDTH_COLOSSUS);
+      expect(finale.height).toBe(SAND_HEIGHT_COLOSSUS);
+      expect(finale.config.cols).toBe(16);
+      expect(finale.config.rows).toBe(12);
+      expect(finale.buses.length).toBeGreaterThanOrEqual(64);
+    },
+    45000
+  );
+
+  it(
+    'verifies Endless Colossus levels (64..68, including 4-slot rounds) 0-booster solvability',
+    () => {
+      assertLevelRangeSolvable(64, 68);
+      const lv64 = getLevel(64);
+      expect(lv64.width).toBe(SAND_WIDTH_COLOSSUS);
+      expect(lv64.height).toBe(SAND_HEIGHT_COLOSSUS);
+      expect(getLevel(66).config.maxDockSlots).toBe(4);
+    },
+    30000
+  );
+
+  it('matches vehicle sand capacities strictly to vehicle size (car < pickup < bus)', () => {
+    for (const id of [1, 15, 36, 45, 54, 63]) {
+      const level = getLevel(id);
+      const cars = level.buses.filter((b) => b.kind === 'car');
+      const pickups = level.buses.filter((b) => b.kind === 'pickup');
+      const buses = level.buses.filter((b) => b.kind === 'bus');
+
+      expect(cars.length).toBeGreaterThan(0);
+      expect(pickups.length).toBeGreaterThan(0);
+      const maxCar = Math.max(...cars.map((b) => b.capacity));
+      const minPickup = Math.min(...pickups.map((b) => b.capacity));
+      expect(minPickup).toBeGreaterThanOrEqual(maxCar);
+
+      const avgCar = cars.reduce((s, b) => s + b.capacity, 0) / cars.length;
+      const avgPickup = pickups.reduce((s, b) => s + b.capacity, 0) / pickups.length;
+      expect(avgPickup).toBeGreaterThan(avgCar);
+
+      if (buses.length > 0) {
+        const avgBus = buses.reduce((s, b) => s + b.capacity, 0) / buses.length;
+        expect(avgBus).toBeGreaterThan(avgPickup);
+      }
+    }
   });
 
   it('converts a synthetic photo ImageData into a solvable level', () => {
@@ -238,10 +311,10 @@ describe('GameEngine animations, mystery vehicles, and full sweep win', () => {
     }
 
     // Dispatch unblocked buses until a hidden bus gets uncovered
-    const targetHiddenId = hiddenBuses[0]!.id;
-    let revealed = false;
-    for (let step = 0; step < 12 && !revealed; step++) {
-      for (let f = 0; f < 250; f++) {
+    const hiddenIds = new Set(hiddenBuses.map((b) => b.id));
+    let revealedId: string | null = null;
+    for (let step = 0; step < level.buses.length && !revealedId; step++) {
+      for (let f = 0; f < 400; f++) {
         if (engine.getActiveRoadCount() < engine.maxRoadSlots) break;
         engine.update(0.03, f * 30);
       }
@@ -250,17 +323,20 @@ describe('GameEngine animations, mystery vehicles, and full sweep win', () => {
       );
       if (!nextClear) break;
       expect(engine.tapBus(nextClear.id).ok).toBe(true);
-      const targetNow = engine.parkedBuses.find((b) => b.id === targetHiddenId);
-      if (targetNow && !targetNow.hidden) {
-        revealed = true;
-        expect(engine.revealPops.some((r) => r.busId === targetHiddenId)).toBe(true);
+      for (const hid of hiddenIds) {
+        const targetNow = engine.parkedBuses.find((b) => b.id === hid);
+        if (targetNow && !targetNow.hidden) {
+          revealedId = hid;
+          expect(engine.revealPops.some((r) => r.busId === hid)).toBe(true);
+          break;
+        }
       }
     }
-    expect(revealed).toBe(true);
+    expect(revealedId).not.toBeNull();
 
     // Undo restores hidden: true cleanly
     expect(engine.undo()).toBe(true);
-    expect(engine.parkedBuses.find((b) => b.id === targetHiddenId)?.hidden).toBe(true);
+    expect(engine.parkedBuses.find((b) => b.id === revealedId)?.hidden).toBe(true);
   });
 
   it('triggers blockerNudges on blocked taps and celebrationParticles on road completion & win', () => {
@@ -298,7 +374,7 @@ describe('GameEngine animations, mystery vehicles, and full sweep win', () => {
 
     let sawPopCelebration = false;
     for (const busId of solution.moveOrder) {
-      for (let f = 0; f < 800; f++) {
+      for (let f = 0; f < 1600; f++) {
         if (engine.getActiveRoadCount() < engine.maxRoadSlots) break;
         engine.update(0.03, f * 30);
         if (engine.celebrationParticles.length > 0) sawPopCelebration = true;
@@ -330,20 +406,23 @@ describe('GameEngine animations, mystery vehicles, and full sweep win', () => {
       { w: 390, h: 724, cols: 7, rows: 5 },
       { w: 390, h: 724, cols: 12, rows: 9 },
       { w: 390, h: 724, cols: 13, rows: 10 },
+      { w: 390, h: 724, cols: 15, rows: 11 },
+      { w: 390, h: 724, cols: 16, rows: 12 },
       { w: 360, h: 520, cols: 13, rows: 10 },
+      { w: 360, h: 520, cols: 16, rows: 12 },
       { w: 360, h: 440, cols: 12, rows: 9 },
       { w: 440, h: 740, cols: 7, rows: 5 },
     ];
 
     const layouts = cases.map((c) => computeStageLayout(c.w, c.h, c.cols, c.rows, true));
     // Early 7x5 lot scales substantially larger than 12x9 Mega Lot on the same phone viewport
-    expect(layouts[0]!.cellSize).toBeGreaterThanOrEqual(36);
+    expect(layouts[0]!.cellSize).toBeGreaterThanOrEqual(34);
     expect(layouts[0]!.cellSize).toBeGreaterThan(layouts[1]!.cellSize);
 
     for (let i = 0; i < cases.length; i++) {
       const c = cases[i]!;
       const l = layouts[i]!;
-      const vehThick = Math.max(12, l.cellSize - l.gutter);
+      const vehThick = Math.max(10, l.cellSize - l.gutter);
       const midRoadY = l.roadZone.y + l.roadZone.h * 0.5;
 
       // Grid stays strictly inside lotFrame
@@ -622,17 +701,46 @@ describe('GameEngine animations, mystery vehicles, and full sweep win', () => {
     expect(masterEngine.exhaustPuffs.length).toBeGreaterThanOrEqual(1);
   });
 
+  it('drives lotIntroTimer, roadPillShakeTimer, roadPillPopTimer, and winFlashTimer cleanly', () => {
+    const lv1 = getLevel(1);
+    const engine = new GameEngine(lv1, new HapticsEngine(false));
+    expect(engine.lotIntroTimer).toBe(0);
+    engine.update(0.04, 40);
+    expect(engine.lotIntroTimer).toBeGreaterThan(0);
+
+    // Extra slot pop
+    expect(engine.useExtraSlot()).toBe(true);
+    expect(engine.roadPillPopTimer).toBeGreaterThan(0);
+
+    // Fill road to trigger road_full shake
+    while (engine.getActiveRoadCount() < engine.maxRoadSlots) {
+      const b = engine.parkedBuses.find(
+        (bus) => checkBusPath(bus, engine.parkedBuses, lv1.config.cols, lv1.config.rows).unblocked
+      );
+      if (!b) break;
+      expect(engine.tapBus(b.id).ok).toBe(true);
+    }
+    const anyParked = engine.parkedBuses[0]!;
+    expect(engine.tapBus(anyParked.id)).toEqual({ ok: false, reason: 'road_full' });
+    expect(engine.roadPillShakeTimer).toBeGreaterThan(0);
+
+    // Undo skips lot intro replay
+    expect(engine.undo()).toBe(true);
+    expect(engine.lotIntroTimer).toBeGreaterThanOrEqual(99);
+    expect(engine.roadPillShakeTimer).toBe(0);
+  });
+
   it('migrates legacy v1 save payloads cleanly with defaults for Scores & Settings', () => {
     const legacyJson = JSON.stringify({
       highestUnlocked: 8,
-      completedLevels: [1, 2, 3, 46],
+      completedLevels: [1, 2, 3, 64],
       hapticsEnabled: false,
       bestMovesByLevel: { 1: 12, 2: 14 },
       bestScoreByLevel: { 1: 100, 2: 75 },
     });
     const migrated = parseSaveData(legacyJson);
     expect(migrated.highestUnlocked).toBe(8);
-    expect(migrated.completedLevels).toEqual([1, 2, 3, 46]);
+    expect(migrated.completedLevels).toEqual([1, 2, 3, 64]);
     expect(migrated.perfectLevels).toEqual([1]);
     expect(migrated.hapticsEnabled).toBe(false);
     expect(migrated.iosHapticsEnabled).toBe(true);
@@ -641,7 +749,7 @@ describe('GameEngine animations, mystery vehicles, and full sweep win', () => {
     expect(migrated.bestTimeByLevel).toEqual({});
     expect(migrated.bestScoreByLevel).toEqual({ 1: 100, 2: 75 });
     expect(migrated.totalLevelsCleared).toBe(4);
-    expect(migrated.highestEndlessCleared).toBe(46);
+    expect(migrated.highestEndlessCleared).toBe(64);
 
     // Corrupted JSON falls back cleanly to defaults
     const fallback = parseSaveData('{not-json');

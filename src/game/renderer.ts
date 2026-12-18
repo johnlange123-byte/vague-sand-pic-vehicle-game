@@ -103,20 +103,21 @@ export interface StageLayout {
   lowerLaneY: number;
 }
 
-const MAX_CELL_SIZE = 38;
-const MIN_CELL_SIZE = 14;
+const MAX_CELL_SIZE = 34;
+const MIN_CELL_SIZE = 12;
 const ROAD_CURB_H = 4;
 
 export function getVehicleCellGutter(cellSize: number): number {
-  if (cellSize >= 34) return 5;
-  if (cellSize >= 24) return 4;
-  return 3;
+  if (cellSize >= 30) return 5;
+  if (cellSize >= 20) return 4;
+  if (cellSize >= 15) return 3;
+  return 2;
 }
 
 export function getRoadHeightForCell(cellSize: number): number {
-  const vehThick = Math.max(12, cellSize - getVehicleCellGutter(cellSize));
-  const laneH = vehThick + 8; // 4px clearance to curb and 4px to center lane divider
-  return Math.max(54, ROAD_CURB_H * 2 + laneH * 2);
+  const vehThick = Math.max(10, cellSize - getVehicleCellGutter(cellSize));
+  const laneH = vehThick + 6; // 3px clearance to curb and 3px to center lane divider
+  return Math.max(48, ROAD_CURB_H * 2 + laneH * 2);
 }
 
 export function computeStageExitPads(
@@ -125,7 +126,7 @@ export function computeStageExitPads(
   rows: number
 ): ExitPads {
   const { cellSize, gutter, lotGridOrigin, width, height, roadZone } = layout;
-  const localW = Math.max(12, cellSize - gutter);
+  const localW = Math.max(10, cellSize - gutter);
   const gridRight = lotGridOrigin.x + cols * cellSize;
   const gridBottom = lotGridOrigin.y + rows * cellSize;
 
@@ -146,25 +147,27 @@ export function computeStageLayout(
   cssH: number,
   cols: number,
   rows: number,
-  canAddSlot: boolean
+  canAddSlot: boolean,
+  sandWidth = SAND_WIDTH,
+  sandHeight = SAND_HEIGHT
 ): StageLayout {
-  const padX = cssW < 360 ? 8 : 12;
+  const padX = cssW < 360 ? 6 : 10;
   const topPad = 4;
   const bottomPad = 4;
   const usableW = Math.max(240, cssW - padX * 2);
   const usableH = Math.max(340, cssH - topPad - bottomPad);
 
-  const gapAfterSand = 6;
-  const gapAfterRoad = 20; // Gives the N/5 pill clean breathing room off the passing lane
-  const lotMarginX = 8;
-  const lotMarginY = 8;
-  const sandAspect = SAND_WIDTH / SAND_HEIGHT;
-  const innerPad = 6;
+  const gapAfterSand = 5;
+  const gapAfterRoad = 18; // Gives the N/5 pill clean breathing room off the passing lane
+  const lotMarginX = 6;
+  const lotMarginY = 6;
+  const sandAspect = sandWidth / sandHeight;
+  const innerPad = 4;
 
-  // Ideal sand frame avoids wasted vertical bars beyond the 160x124 aspect ratio
+  // Ideal sand frame fills available width cleanly up to 42.5% of stage height
   const maxAspectSandH = Math.round((usableW - innerPad * 2) / sandAspect + innerPad * 2);
-  const idealSandH = Math.round(Math.min(usableH * 0.375, maxAspectSandH));
-  const minSandH = Math.max(116, Math.round(Math.min(idealSandH, usableH * 0.31)));
+  const idealSandH = Math.round(Math.min(usableH * 0.425, maxAspectSandH));
+  const minSandH = Math.max(118, Math.round(Math.min(idealSandH, usableH * 0.32)));
 
   const maxCellW = Math.floor((usableW - lotMarginX * 2) / cols);
   const upperCell = Math.max(MIN_CELL_SIZE, Math.min(MAX_CELL_SIZE, maxCellW));
@@ -184,8 +187,8 @@ export function computeStageLayout(
   let sandH = idealSandH;
   let cellSize = findBestCellForSandH(sandH);
 
-  // On short mobile screens with dense Mega Lots, gently trim sand height so vehicles stay tappable
-  const comfyTarget = Math.min(20, upperCell);
+  // On short mobile screens with dense lots, gently trim sand height so vehicles stay tappable
+  const comfyTarget = Math.min(18, upperCell);
   if (cellSize < comfyTarget && minSandH < idealSandH) {
     const boostedCell = findBestCellForSandH(minSandH);
     if (boostedCell > cellSize) {
@@ -215,9 +218,13 @@ export function computeStageLayout(
     innerH = availInnerH;
     innerW = Math.round(innerH * sandAspect);
   }
-  if (availInnerW >= SAND_WIDTH * 2 && availInnerH >= SAND_HEIGHT * 2) {
-    innerW = SAND_WIDTH * 2;
-    innerH = SAND_HEIGHT * 2;
+  if (
+    availInnerW >= sandWidth * 2 &&
+    availInnerH >= sandHeight * 2 &&
+    availInnerW - sandWidth * 2 <= 16
+  ) {
+    innerW = sandWidth * 2;
+    innerH = sandHeight * 2;
   }
   const sandInner: Rect = {
     x: Math.round(sandFrame.x + (sandFrame.w - innerW) * 0.5),
@@ -402,7 +409,9 @@ export class GameRenderer {
       cssH,
       engine.level.config.cols,
       engine.level.config.rows,
-      canAddSlot
+      canAddSlot,
+      engine.level.width,
+      engine.level.height
     );
     this.lastLayout = layout;
 
@@ -477,6 +486,17 @@ export class GameRenderer {
     );
     ctx.fillStyle = 'rgba(31, 28, 24, 0.08)';
     ctx.fillRect(sandInner.x, sandInner.y, sandInner.w, 4);
+
+    if (engine.winFlashTimer > 0 && !engine.reducedMotion) {
+      const p = 1 - engine.winFlashTimer / 0.55;
+      const sweepX = sandInner.x - sandInner.w * 0.35 + p * sandInner.w * 1.7;
+      const grad = ctx.createLinearGradient(sweepX - 42, sandInner.y, sweepX + 42, sandInner.y + sandInner.h);
+      grad.addColorStop(0, 'rgba(252, 251, 248, 0)');
+      grad.addColorStop(0.5, `rgba(252, 251, 248, ${(0.34 * (1 - p * 0.4)).toFixed(3)})`);
+      grad.addColorStop(1, 'rgba(252, 251, 248, 0)');
+      ctx.fillStyle = grad;
+      ctx.fillRect(sandInner.x, sandInner.y, sandInner.w, sandInner.h);
+    }
     ctx.restore();
   }
 
@@ -557,7 +577,7 @@ export class GameRenderer {
 
     // Exact 1:1 dimensions matching parking lot vehicles, rotated right (+PI/2)
     // Plus realistic steering yaw while banking into the passing lane
-    const localW = Math.max(12, cellSize - gutter);
+    const localW = Math.max(10, cellSize - gutter);
     const localH = rv.bus.length * cellSize - gutter;
     const mergeYaw = rv.completed ? Math.sin(rv.laneProgress * Math.PI) * 0.15 : 0;
 
@@ -596,7 +616,11 @@ export class GameRenderer {
       true,
       fillRatio,
       rv.pourStrength,
-      0
+      0,
+      0,
+      0,
+      0,
+      nowMs
     );
   }
 
@@ -606,7 +630,7 @@ export class GameRenderer {
     engine: GameEngine
   ): void {
     const { cellSize, gutter, roadZone } = layout;
-    const localW = Math.max(12, cellSize - gutter);
+    const localW = Math.max(10, cellSize - gutter);
 
     ctx.save();
     ctx.beginPath();
@@ -668,7 +692,7 @@ export class GameRenderer {
       ctx.restore();
     }
 
-    // Crisp emerald completion ring flash when vehicles reach 100%
+    // Crisp double-ring emerald completion flash when vehicles reach 100%
     for (const cf of engine.completionFlashes) {
       const p = Math.min(1, cf.elapsed / cf.duration);
       const fx = this.getRoadVehicleCenterX(layout, cf.roadX);
@@ -684,6 +708,15 @@ export class GameRenderer {
       ctx.beginPath();
       ctx.arc(fx, fy, radius, 0, Math.PI * 2);
       ctx.stroke();
+
+      if (p > 0.14) {
+        const p2 = Math.min(1, (p - 0.14) / 0.86);
+        ctx.globalAlpha = Math.max(0, (1 - p2) * 0.52);
+        ctx.lineWidth = Math.max(0.5, 1.2 - p2 * 0.8);
+        ctx.beginPath();
+        ctx.arc(fx, fy, 11 + p2 * 22, 0, Math.PI * 2);
+        ctx.stroke();
+      }
       ctx.restore();
     }
 
@@ -699,11 +732,32 @@ export class GameRenderer {
     const active = engine.getActiveRoadCount();
     const max = engine.maxRoadSlots;
 
+    let shakeX = 0;
+    let pillScale = 1;
+    if (!engine.reducedMotion) {
+      if (engine.roadPillShakeTimer > 0) {
+        const p = 1 - engine.roadPillShakeTimer / 0.26;
+        shakeX = Math.sin(p * Math.PI * 5) * (1 - p) * 4.5;
+      }
+      if (engine.roadPillPopTimer > 0) {
+        const p = 1 - engine.roadPillPopTimer / 0.26;
+        pillScale = 1 + Math.sin(p * Math.PI) * 0.14;
+      }
+    }
+
+    const pcx = roadPillRect.x + roadPillRect.w * 0.5;
+    const pcy = roadPillRect.y + roadPillRect.h * 0.5;
+    ctx.save();
+    ctx.translate(pcx + shakeX, pcy);
+    ctx.scale(pillScale, pillScale);
+    ctx.translate(-pcx, -pcy);
+
     roundRectPath(ctx, roadPillRect.x, roadPillRect.y, roadPillRect.w, roadPillRect.h, 10);
     ctx.fillStyle = '#FCFBF8';
     ctx.fill();
-    ctx.strokeStyle = active >= max ? '#C85A32' : 'rgba(31, 28, 24, 0.16)';
-    ctx.lineWidth = 1;
+    ctx.strokeStyle =
+      engine.roadPillShakeTimer > 0 || active >= max ? '#C85A32' : 'rgba(31, 28, 24, 0.16)';
+    ctx.lineWidth = engine.roadPillShakeTimer > 0 ? 1.5 : 1;
     ctx.stroke();
 
     const textCenterX = extraSlotBtnRect
@@ -740,6 +794,8 @@ export class GameRenderer {
       ctx.lineTo(px, py + 3.5);
       ctx.stroke();
     }
+
+    ctx.restore();
   }
 
   private drawParkingLot(
@@ -802,17 +858,19 @@ export class GameRenderer {
     }
 
     const liftPulse = engine.liftMode ? 0.65 + 0.35 * Math.sin(nowMs * 0.006) : 0;
-    const localW = Math.max(12, cellSize - gutter);
+    const localW = Math.max(10, cellSize - gutter);
 
     for (const bus of engine.parkedBuses) {
       const vertical = bus.dir === 'N' || bus.dir === 'S';
       let cx = lotGridOrigin.x + (bus.x + (vertical ? 0.5 : bus.length * 0.5)) * cellSize;
       let cy = lotGridOrigin.y + (bus.y + (vertical ? bus.length * 0.5 : 0.5)) * cellSize;
 
-      // Crisp two-phase mechanical recoil on blocked tap
+      // Crisp two-phase mechanical recoil on blocked tap + brake lights & dust flecks
       const bump = engine.blockedBumps.find((b) => b.busId === bus.id);
+      let brakeFlash = 0;
       if (bump) {
         const p = Math.min(1, bump.elapsed / bump.duration);
+        brakeFlash = Math.sin(p * Math.PI);
         const mag =
           p < 0.32
             ? 4.6 * Math.sin((p / 0.32) * Math.PI * 0.5)
@@ -823,6 +881,19 @@ export class GameRenderer {
         else if (bump.dir === 'S') cy += mag;
         else if (bump.dir === 'W') cx -= mag;
         else cx += mag;
+
+        if (!engine.reducedMotion && p > 0.14 && p < 0.85) {
+          const dp = (p - 0.14) / 0.71;
+          const fx = bump.dir === 'E' ? 1 : bump.dir === 'W' ? -1 : 0;
+          const fy = bump.dir === 'S' ? 1 : bump.dir === 'N' ? -1 : 0;
+          const noseDist = bus.length * cellSize * 0.48;
+          ctx.fillStyle = `rgba(252, 251, 248, ${(0.72 * (1 - dp)).toFixed(3)})`;
+          for (const spread of [-3.5, 0, 3.5]) {
+            const px = cx + fx * (noseDist + dp * 4) + fy * spread * (1 + dp);
+            const py = cy + fy * (noseDist + dp * 4) + fx * spread * (1 + dp);
+            ctx.fillRect(px - 1.2, py - 1.2, 2.4, 2.4);
+          }
+        }
       }
 
       // Impact-delayed nudge on the blocking vehicle
@@ -844,6 +915,15 @@ export class GameRenderer {
         const p = Math.min(1, pop.elapsed / pop.duration);
         scale *= 1 + Math.sin(p * Math.PI) * 0.08;
         tarpAlpha = Math.max(0, 1 - p / 0.58);
+      }
+
+      // Staggered diagonal wave pop-in when a stage loads
+      if (!engine.reducedMotion && engine.lotIntroTimer < 0.65) {
+        const delay = Math.min(0.22, (bus.x + bus.y) * 0.012);
+        const raw = Math.max(0, Math.min(1, (engine.lotIntroTimer - delay) / 0.24));
+        const eased = 1 - Math.pow(1 - raw, 3);
+        scale *= 0.86 + 0.14 * eased;
+        cy += (1 - eased) * 2.5;
       }
 
       // Crisp path-cleared unblock settle pulse on newly freed vehicles
@@ -899,7 +979,10 @@ export class GameRenderer {
         undefined,
         0,
         tarpAlpha,
-        unblockRimAlpha
+        unblockRimAlpha,
+        brakeFlash,
+        0,
+        nowMs
       );
     }
   }
@@ -924,16 +1007,19 @@ export class GameRenderer {
     fillRatio?: number,
     vacuumPulse = 0,
     tarpAlpha = 0,
-    unblockRimAlpha = 0
+    unblockRimAlpha = 0,
+    brakeFlash = 0,
+    headlampBoost = 0,
+    nowMs = 0
   ): void {
     const isCar = bus.kind === 'car';
     const isPickup = bus.kind === 'pickup';
     const isBus = bus.kind === 'bus';
     const def = getColorDef(bus.color);
 
-    const inset = isCar ? Math.max(1.5, Math.round(w * 0.08)) : isPickup ? 0.5 : 0;
-    const vw = Math.max(12, w - inset * 2);
-    const vh = Math.max(22, h - inset * 2);
+    const inset = isCar ? Math.max(1.2, Math.round(w * 0.08)) : isPickup ? 0.5 : 0;
+    const vw = Math.max(10, w - inset * 2);
+    const vh = Math.max(18, h - inset * 2);
     const x = -vw * 0.5;
     const y = -vh * 0.5;
     const radius = isCar
@@ -970,15 +1056,39 @@ export class GameRenderer {
       ctx.lineWidth = liftHighlight > 0 ? 1.8 : 1.3;
       ctx.stroke();
 
-      // Subtle top-down front headlamp pips (distinct nose cue)
-      const lampW = Math.max(2.2, vw * 0.16);
-      const lampH = Math.max(1.5, Math.min(2.4, vh * 0.04));
-      const lampInset = Math.max(2.5, vw * 0.14);
-      ctx.fillStyle = lampFill;
+      // Subtle top-down front headlamp pips (+ launch flare)
+      const lampW = Math.max(2.0, vw * 0.16);
+      const lampH = Math.max(1.4, Math.min(2.4, vh * 0.04));
+      const lampInset = Math.max(2.2, vw * 0.14);
+      ctx.fillStyle = headlampBoost > 0.05 ? '#FFF9E8' : lampFill;
       roundRectPath(ctx, x + lampInset, y + 1.2, lampW, lampH, 1);
       ctx.fill();
       roundRectPath(ctx, x + vw - lampInset - lampW, y + 1.2, lampW, lampH, 1);
       ctx.fill();
+      if (headlampBoost > 0.05) {
+        ctx.fillStyle = `rgba(255, 248, 224, ${(headlampBoost * 0.36).toFixed(3)})`;
+        ctx.beginPath();
+        ctx.moveTo(x + lampInset, y);
+        ctx.lineTo(x + lampInset + lampW, y);
+        ctx.lineTo(x + lampInset + lampW + 1.5, y - 6);
+        ctx.lineTo(x + lampInset - 1.5, y - 6);
+        ctx.closePath();
+        ctx.fill();
+        ctx.beginPath();
+        ctx.moveTo(x + vw - lampInset - lampW, y);
+        ctx.lineTo(x + vw - lampInset, y);
+        ctx.lineTo(x + vw - lampInset + 1.5, y - 6);
+        ctx.lineTo(x + vw - lampInset - lampW - 1.5, y - 6);
+        ctx.closePath();
+        ctx.fill();
+      }
+      if (brakeFlash > 0.05) {
+        ctx.fillStyle = `rgba(220, 56, 48, ${Math.min(1, brakeFlash).toFixed(3)})`;
+        roundRectPath(ctx, x + lampInset, y + vh - lampH - 1.0, lampW, lampH, 0.8);
+        ctx.fill();
+        roundRectPath(ctx, x + vw - lampInset - lampW, y + vh - lampH - 1.0, lampW, lampH, 0.8);
+        ctx.fill();
+      }
 
       if (isCar) {
         const wsPad = Math.max(2.5, Math.round(vw * 0.18));
@@ -1006,7 +1116,8 @@ export class GameRenderer {
             vacuumPulse,
             false,
             false,
-            bus.id
+            bus.id,
+            nowMs
           );
         } else {
           // Cabin roof deck + distinct rear back-glass
@@ -1076,7 +1187,8 @@ export class GameRenderer {
           onRoad ? vacuumPulse : 0,
           true,
           false,
-          bus.id
+          bus.id,
+          nowMs
         );
       } else if (isBus) {
         const wsPad = Math.max(2.6, Math.round(vw * 0.14));
@@ -1109,7 +1221,8 @@ export class GameRenderer {
             vacuumPulse,
             false,
             true,
-            bus.id
+            bus.id,
+            nowMs
           );
         } else {
           // Elevated coach roof deck with twin roof hatch / AC units
@@ -1236,7 +1349,8 @@ export class GameRenderer {
     pourStrength: number,
     ribbedBed: boolean,
     coachCrossRibs = false,
-    busId = ''
+    busId = '',
+    nowMs = 0
   ): void {
     roundRectPath(ctx, bx, by, bw, bh, 2.5);
     ctx.fillStyle = 'rgba(31, 28, 24, 0.30)';
@@ -1273,8 +1387,12 @@ export class GameRenderer {
       const clamped = Math.max(0, Math.min(1, fillRatio));
       const fillH = Math.max(2.5, bh * clamped);
       const fillTop = by + bh - fillH;
+      const ripple =
+        pourStrength > 0.08 && nowMs > 0
+          ? Math.sin(nowMs * 0.022 + hashBusId(busId)) * 1.1 * pourStrength
+          : 0;
       const moundBulge =
-        Math.sin(clamped * Math.PI) * Math.min(4.5, bh * 0.16) + pourStrength * 2.0;
+        Math.sin(clamped * Math.PI) * Math.min(4.5, bh * 0.16) + pourStrength * 2.0 + ripple;
 
       // Organic convex sand mound instead of a flat progress bar
       ctx.beginPath();
@@ -1425,7 +1543,7 @@ export class GameRenderer {
     const { lotGridOrigin, cellSize, gutter, width, height, roadZone, upperLaneY } = layout;
     const { cols, rows } = engine.level.config;
     const pads = computeStageExitPads(layout, cols, rows);
-    const localW = Math.max(12, cellSize - gutter);
+    const localW = Math.max(10, cellSize - gutter);
 
     for (const ex of engine.exitingVehicles) {
       const bus = ex.bus;
@@ -1488,6 +1606,7 @@ export class GameRenderer {
         cy += Math.cos(pose.angle) * kick;
       }
 
+      const headlampBoost = !engine.reducedMotion && t < 0.24 ? 1 - t / 0.24 : 0;
       this.drawVehicleCentered(
         ctx,
         cx,
@@ -1502,7 +1621,10 @@ export class GameRenderer {
         true,
         undefined,
         0,
-        0
+        0,
+        0,
+        0,
+        headlampBoost
       );
       ctx.restore();
     }
@@ -1515,7 +1637,7 @@ export class GameRenderer {
     nowMs: number
   ): void {
     const { sandInner, upperLaneY, cellSize, gutter } = layout;
-    const localW = Math.max(12, cellSize - gutter);
+    const localW = Math.max(10, cellSize - gutter);
     const lipY = sandInner.y + sandInner.h - 1;
 
     // 1. Cohesive gravity-tapering vertical granular waterfall directly from basin lip into open hopper
@@ -1526,19 +1648,21 @@ export class GameRenderer {
       const rawHopperX = this.getRoadVehicleHopperCenterX(layout, rv);
       const pourX = Math.max(
         sandInner.x + 6,
-        Math.min(sandInner.x + sandInner.w - 6, rawHopperX + rv.pourOffsetX * sandInner.w * 0.35)
+        Math.min(sandInner.x + sandInner.w - 6, rawHopperX + rv.pourOffsetX * sandInner.w * 0.35 - 1.5)
       );
       const landX = rawHopperX;
       const landY = this.getRoadVehicleCenterY(layout, rv);
       const spanY = Math.max(8, landY - lipY);
 
-      const topW = Math.min(12.5, Math.max(5.5, localW * 0.40)) * (0.45 + 0.55 * s);
+      const topW = Math.min(12.5, Math.max(5.0, localW * 0.40)) * (0.45 + 0.55 * s);
       const botW = topW * 0.74; // Narrows naturally under gravity (never flares like a suction cone)
 
-      // Subtle dark drain-lip notch where sand spills out of the bottom bezel
-      ctx.fillStyle = `rgba(31, 28, 24, ${(0.24 * s).toFixed(3)})`;
-      roundRectPath(ctx, pourX - topW * 0.62, lipY - 1, topW * 1.24, 3, 1.5);
+      // Subtle dark drain-lip chute recess + warm rim highlight where sand spills out of the bottom bezel
+      ctx.fillStyle = `rgba(31, 28, 24, ${(0.28 * s).toFixed(3)})`;
+      roundRectPath(ctx, pourX - topW * 0.66, lipY - 1.5, topW * 1.32, 3.5, 1.5);
       ctx.fill();
+      ctx.fillStyle = `rgba(252, 251, 248, ${(0.32 * s).toFixed(3)})`;
+      ctx.fillRect(pourX - topW * 0.45, lipY - 2, topW * 0.9, 1);
 
       // Dense inner mineral sand ribbon connecting basin lip straight into open cargo bed
       ctx.beginPath();

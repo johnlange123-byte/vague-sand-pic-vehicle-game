@@ -9,7 +9,9 @@ export type ChapterName =
   | 'Nature & Play'
   | 'Gallery'
   | 'Mega Lots'
-  | 'Master Lots';
+  | 'Master Lots'
+  | 'Grand Lots'
+  | 'Colossus Lots';
 
 export interface ColorDef {
   id: number; // 1..6

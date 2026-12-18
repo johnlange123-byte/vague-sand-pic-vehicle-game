@@ -9,7 +9,6 @@ import {
   GameRenderer,
   renderSandPreview,
 } from './game/renderer';
-import { SAND_HEIGHT, SAND_WIDTH } from './game/sandGrid';
 import type { LevelDef, SaveData } from './game/types';
 import { ICONS } from './ui/icons';
 import { loadSaveData, resetSaveData, writeSaveData } from './ui/storage';
@@ -90,7 +89,7 @@ app.innerHTML = `
           <h1 class="menu-title">Vague Sand Pic Vehicle Game</h1>
           <p class="menu-tagline">Falling-sand traffic puzzle</p>
         </div>
-        <div class="menu-progress-chip" id="menu-progress-chip">0 / 45</div>
+        <div class="menu-progress-chip" id="menu-progress-chip">0 / ${CAMPAIGN_LEVEL_COUNT}</div>
       </div>
 
       <div class="menu-stage-card">
@@ -194,7 +193,7 @@ app.innerHTML = `
             ${ICONS.close}
           </button>
         </div>
-        <p class="modal-subtitle" id="levels-subtitle">Cleared 0 of 45 stages. Every stage is winnable without boosters.</p>
+        <p class="modal-subtitle" id="levels-subtitle">Cleared 0 of ${CAMPAIGN_LEVEL_COUNT} stages. Every stage is winnable without boosters.</p>
         <div class="chapter-list" id="level-grid"></div>
         <button type="button" class="btn-secondary" id="btn-endless-next">Play endless mosaic</button>
       </div>
@@ -213,7 +212,7 @@ app.innerHTML = `
         <div class="stats-row">
           <div class="stat-box">
             <span class="stat-label">Campaign cleared</span>
-            <span class="stat-value" id="score-campaign">0 / 45</span>
+            <span class="stat-value" id="score-campaign">0 / ${CAMPAIGN_LEVEL_COUNT}</span>
           </div>
           <div class="stat-box">
             <span class="stat-label">Perfect clears</span>
@@ -432,9 +431,11 @@ function syncStageMetrics(): void {
     cssH,
     engine.level.config.cols,
     engine.level.config.rows,
-    canAddSlot
+    canAddSlot,
+    engine.level.width,
+    engine.level.height
   );
-  const roadCellNorm = layout.cellSize / Math.max(160, layout.sandInner.w);
+  const roadCellNorm = layout.cellSize / Math.max(engine.level.width, layout.sandInner.w);
   const exitPads = computeStageExitPads(
     layout,
     engine.level.config.cols,
@@ -722,7 +723,15 @@ function renderLevelGrid(): void {
   levelsSubtitle.textContent = `Cleared ${clearedCampaign} of ${CAMPAIGN_LEVEL_COUNT} stages. Every stage is winnable without boosters.`;
 
   levelGrid.innerHTML = '';
-  const chapters = ['Coastal', 'Nature & Play', 'Gallery', 'Mega Lots', 'Master Lots'] as const;
+  const chapters = [
+    'Coastal',
+    'Nature & Play',
+    'Gallery',
+    'Mega Lots',
+    'Master Lots',
+    'Grand Lots',
+    'Colossus Lots',
+  ] as const;
 
   for (const chapter of chapters) {
     const items = meta.filter((m) => m.chapter === chapter);
@@ -1031,8 +1040,8 @@ function rebuildPhotoPreview(): void {
   renderSandPreview(
     previewCanvas,
     generatedPhotoLevel.sandCells,
-    SAND_WIDTH,
-    SAND_HEIGHT,
+    generatedPhotoLevel.width,
+    generatedPhotoLevel.height,
     1337
   );
   photoPreviewBox.innerHTML = '';
