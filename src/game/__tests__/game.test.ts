@@ -654,6 +654,70 @@ describe('GameEngine animations, mystery vehicles, and full sweep win', () => {
     expect(engine.sand.recentMoved.every((v) => v === 0)).toBe(true);
   });
 
+  it('accelerates elevated sand under gravity, settles to soft beach dune slope, and drains floor lip first', () => {
+    // 1. Gravity acceleration: single elevated grain drops > 3 rows in a single stepPhysics(2) call
+    const fallCells = new Uint8Array(SAND_WIDTH * SAND_HEIGHT);
+    fallCells[5 * SAND_WIDTH + 80] = 2;
+    const fallGrid = new SandGrid(SAND_WIDTH, SAND_HEIGHT, fallCells, 11);
+    fallGrid.stepPhysics(2);
+    // Pass 1 drops 1 row (vy=1 -> y=6), Pass 2 accelerates (vy=2 -> y=8)
+    let foundY = -1;
+    for (let y = 0; y < SAND_HEIGHT; y++) {
+      if (fallGrid.cells[y * SAND_WIDTH + 80] === 2) foundY = y;
+    }
+    expect(foundY).toBeGreaterThanOrEqual(8);
+    expect(fallGrid.totalGrains()).toBe(1);
+
+    // 2. Narrow tall column spreads into a wider loose beach-sand dune (base width > 2.2x peak height)
+    const colCells = new Uint8Array(SAND_WIDTH * SAND_HEIGHT);
+    for (let y = SAND_HEIGHT - 24; y < SAND_HEIGHT; y++) {
+      for (let x = 76; x < 84; x++) colCells[y * SAND_WIDTH + x] = 3;
+    }
+    const duneGrid = new SandGrid(SAND_WIDTH, SAND_HEIGHT, colCells, 33);
+    const duneTotal = duneGrid.totalGrains();
+    let duneSettled = false;
+    for (let i = 0; i < 200; i++) {
+      if (duneGrid.stepPhysics(3) === 0) {
+        duneSettled = true;
+        break;
+      }
+    }
+    expect(duneSettled).toBe(true);
+    expect(duneGrid.totalGrains()).toBe(duneTotal);
+
+    let minFloorX = SAND_WIDTH;
+    let maxFloorX = -1;
+    for (let x = 0; x < SAND_WIDTH; x++) {
+      if (duneGrid.cells[(SAND_HEIGHT - 1) * SAND_WIDTH + x]! > 0) {
+        minFloorX = Math.min(minFloorX, x);
+        maxFloorX = Math.max(maxFloorX, x);
+      }
+    }
+    let peakY = SAND_HEIGHT;
+    for (let y = 0; y < SAND_HEIGHT; y++) {
+      for (let x = 0; x < SAND_WIDTH; x++) {
+        if (duneGrid.cells[y * SAND_WIDTH + x]! > 0) {
+          peakY = Math.min(peakY, y);
+        }
+      }
+    }
+    const baseWidth = maxFloorX - minFloorX + 1;
+    const duneHeight = SAND_HEIGHT - peakY;
+    expect(baseWidth).toBeGreaterThan(duneHeight * 2.2);
+
+    // 3. Floor-lip hourglass drain prioritizes bottom floor row across spout before upper rows
+    const spoutCells = new Uint8Array(SAND_WIDTH * SAND_HEIGHT);
+    for (let y = SAND_HEIGHT - 6; y < SAND_HEIGHT; y++) {
+      for (let x = 70; x <= 90; x++) spoutCells[y * SAND_WIDTH + x] = 1;
+    }
+    const spoutGrid = new SandGrid(SAND_WIDTH, SAND_HEIGHT, spoutCells, 55);
+    const popped = spoutGrid.popReachableGrainsNearX(1, 21, 0.5, 0.08);
+    expect(popped).toHaveLength(21);
+    for (const g of popped) {
+      expect(g.y).toBeGreaterThanOrEqual(SAND_HEIGHT - 2);
+    }
+  });
+
   it('scores 100 Perfect with 0 added slots, deducts 25 per slot up to 2 slots, and restores on Undo', () => {
     expect(computeLevelScore(0)).toEqual({ score: 100, perfect: true, extraSlotsUsed: 0 });
     expect(computeLevelScore(1)).toEqual({ score: 75, perfect: false, extraSlotsUsed: 1 });

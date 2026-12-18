@@ -43,10 +43,15 @@ function writeMineralSandPixels(
         const below = y < sh - 1 ? cells[i + sw]! : c;
         const right = x < sw - 1 ? cells[i + 1]! : c;
 
-        const crest = y > 0 && above === 0 ? 12 : 0;
+        const crest =
+          y > 0 && above === 0
+            ? 14
+            : y > 1 && cells[i - sw * 2] === 0
+              ? 5
+              : 0;
         const hiEdge = (above > 0 && above !== c) || (left > 0 && left !== c) ? 4 : 0;
         const loEdge = (below > 0 && below !== c) || (right > 0 && right !== c) ? -5 : 0;
-        const glint = recentMoved && recentMoved[i]! > 0 ? 9 : 0;
+        const glint = recentMoved ? recentMoved[i]! * 3 : 0;
         const delta = s + crest + hiEdge + loEdge + glint;
 
         data[p] = clampByte(def.rgb[0] + delta);

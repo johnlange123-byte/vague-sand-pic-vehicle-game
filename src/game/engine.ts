@@ -670,9 +670,6 @@ export class GameEngine {
       }
     }
 
-    // Step falling sand physics (4-5 passes/frame for silky cascades)
-    this.sand.stepPhysics(this.sand.height > 150 ? 5 : 4);
-
     // Advance exhaust puffs
     for (let i = this.exhaustPuffs.length - 1; i >= 0; i--) {
       const puff = this.exhaustPuffs[i]!;
@@ -926,6 +923,9 @@ export class GameEngine {
         this.hopperSplashes.splice(i, 1);
       }
     }
+
+    // Step falling beach-sand physics AFTER draining so cavities refill smoothly on the same frame
+    this.sand.stepPhysics(this.sand.height > 150 ? 5 : 4);
 
     // Win check
     const totalLeft = this.sand.totalGrains();
