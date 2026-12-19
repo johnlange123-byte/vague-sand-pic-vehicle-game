@@ -3,7 +3,7 @@ import {
   type ExitPads,
   sampleExitPose,
 } from './exitKinematics';
-import { clampByte, getColorDef, PALETTE } from './palette';
+import { clampByte, type ColorMarkShape, getColorDef, getColorMarkShape, PALETTE } from './palette';
 import { checkBusPath } from './parkingLot';
 import { SAND_HEIGHT, SAND_WIDTH, SandGrid } from './sandGrid';
 import type { Bus, Dir, RoadVehicle } from './types';
@@ -26,7 +26,8 @@ function writeMineralSandPixels(
   cells: Uint8Array,
   shade: Int8Array,
   sw: number,
-  sh: number
+  sh: number,
+  colorblindMarks = false
 ): void {
   const sw2 = sw * 2;
   const sw3 = sw * 3;
@@ -36,31 +37,31 @@ function writeMineralSandPixels(
   for (let y = 0; y < sh; y++) {
     const row = y * sw;
     const yHash = Math.imul(y + 19, 668265263);
-    const topAo = y < 5 ? -(5 - y) * 1.4 : 0;
-    const botAo = y >= sh - 3 ? -(3 - (sh - 1 - y)) * 2 : 0;
+    const topAo = y < 5 ? -(5 - y) * 1.6 : 0;
+    const botAo = y >= sh - 3 ? -(3 - (sh - 1 - y)) * 2.2 : 0;
 
     for (let x = 0; x < sw; x++) {
       const i = row + x;
       const p = i * 4;
       const c = cells[i]!;
       if (c === 0) {
-        // Warm matte sand-box backing with subtle paper grain, inner bezel shadow, and sand-edge cast shadow
+        // Deeper sunlit recessed sandstone backing so Cream #EFE4CA sand edges stay unmistakable
         const h = (Math.imul(Math.imul(x + 11, 374761393) ^ yHash, 1274126177) >>> 29) - 3; // -3..+4
         const sideAo =
-          x < 4 ? -(4 - x) * 1.3 : x >= sw - 4 ? -(4 - (sw - 1 - x)) * 1.3 : 0;
+          x < 4 ? -(4 - x) * 1.5 : x >= sw - 4 ? -(4 - (sw - 1 - x)) * 1.5 : 0;
         let castShadow = 0;
         if ((x > 0 && cells[i - 1] !== 0) || (y > 0 && cells[i - sw] !== 0)) {
-          castShadow = -9;
+          castShadow = -13;
         } else if (
           (x > 1 && cells[i - 2] !== 0) ||
           (x > 0 && y > 0 && cells[i - sw - 1] !== 0)
         ) {
-          castShadow = -4;
+          castShadow = -6;
         }
         const bgDelta = Math.round(h * 0.55 + topAo + sideAo + castShadow);
-        const br = 236 + bgDelta;
-        const bg = 231 + bgDelta;
-        const bb = 220 + bgDelta;
+        const br = 207 + bgDelta;
+        const bg = 199 + bgDelta;
+        const bb = 185 + bgDelta;
         data[p] = br < 0 ? 0 : br > 255 ? 255 : br;
         data[p + 1] = bg < 0 ? 0 : bg > 255 ? 255 : bg;
         data[p + 2] = bb < 0 ? 0 : bb > 255 ? 255 : bb;
@@ -96,10 +97,40 @@ function writeMineralSandPixels(
           crest = 2;
         }
 
+        // Subtle deterministic grain texture shift per hue when Colorblind Marks is enabled
+        let cbShift = 0;
+        if (colorblindMarks) {
+          if (c === 1) {
+            // Coral: sparse cross-speck
+            cbShift = ((x + y) & 3) === 0 && ((x - y) & 3) === 0 ? -13 : 0;
+          } else if (c === 2) {
+            // Cobalt: diagonal forward stripe
+            cbShift = ((x + y) % 5) === 0 ? 11 : 0;
+          } else if (c === 3) {
+            // Marigold: subtle checkerboard quartz
+            cbShift = ((x >> 1) + (y >> 1)) % 2 === 0 ? -6 : 5;
+          } else if (c === 4) {
+            // Emerald: subtle horizontal weave
+            cbShift = (y % 4) === 0 ? -10 : 0;
+          } else if (c === 5) {
+            // Plum: diagonal back stripe
+            cbShift = (((x - y) % 5) + 5) % 5 === 0 ? -13 : 0;
+          } else if (c === 6) {
+            // Teal: vertical rib weave
+            cbShift = (x % 4) === 0 ? 10 : 0;
+          } else if (c === 7) {
+            // Cream: slightly cooler taupe quartz flecks
+            cbShift = ((x * 3 + y) % 7) === 0 ? -14 : 0;
+          }
+        } else if (c === 7 && (s < -3 || ((x * 3 + y * 5) % 19 === 0))) {
+          // Cooler quartz flecks on Cream so broad cream areas read tactile against empty backing
+          cbShift = -7;
+        }
+
         const edgeAo =
           botAo +
           (x < 3 ? -(3 - x) * 2 : x >= sw - 3 ? -(3 - (sw - 1 - x)) * 2 : 0);
-        const delta = s + crest + edgeAo;
+        const delta = s + crest + edgeAo + cbShift;
 
         let r: number;
         let g: number;
@@ -108,6 +139,10 @@ function writeMineralSandPixels(
           r = rgb[0] + Math.round(delta * 1.04);
           g = rgb[1] + Math.round(delta * 0.96);
           b = rgb[2] + Math.round(delta * 0.80);
+        } else if (c === 7) {
+          r = rgb[0] + Math.round(delta * 0.96);
+          g = rgb[1] + Math.round(delta * 1.02);
+          b = rgb[2] + Math.round(delta * 1.16);
         } else {
           r = rgb[0] + Math.round(delta * 0.88);
           g = rgb[1] + Math.round(delta * 0.93);
@@ -122,34 +157,60 @@ function writeMineralSandPixels(
   }
 }
 
+let cachedPreviewCanvas: HTMLCanvasElement | null = null;
+let cachedPreviewCtx: CanvasRenderingContext2D | null = null;
+let cachedPreviewImg: ImageData | null = null;
+
 /**
  * Renders a mineral-shaded 320x248 sand preview onto a canvas (used by Home Menu & Photo preview).
+ * Reuses a single offscreen buffer to avoid repeated 79k-cell canvas allocations.
  */
 export function renderSandPreview(
   canvas: HTMLCanvasElement,
   cells: Uint8Array,
   width: number,
   height: number,
-  seed = 1337
+  seed = 1337,
+  colorblindMarks = false
 ): void {
-  const srcCanvas = document.createElement('canvas');
-  srcCanvas.width = width;
-  srcCanvas.height = height;
-  const srcCtx = srcCanvas.getContext('2d');
-  if (!srcCtx) return;
+  if (!cachedPreviewCanvas) {
+    cachedPreviewCanvas = document.createElement('canvas');
+    cachedPreviewCtx = cachedPreviewCanvas.getContext('2d');
+  }
+  if (!cachedPreviewCtx) return;
+
+  if (
+    !cachedPreviewImg ||
+    cachedPreviewCanvas.width !== width ||
+    cachedPreviewCanvas.height !== height
+  ) {
+    cachedPreviewCanvas.width = width;
+    cachedPreviewCanvas.height = height;
+    cachedPreviewImg = cachedPreviewCtx.createImageData(width, height);
+  }
 
   const grid = new SandGrid(width, height, cells, seed);
-  const img = srcCtx.createImageData(width, height);
-  writeMineralSandPixels(img.data, cells, grid.shade, width, height);
-  srcCtx.putImageData(img, 0, 0);
+  writeMineralSandPixels(
+    cachedPreviewImg.data,
+    cells,
+    grid.shade,
+    width,
+    height,
+    colorblindMarks
+  );
+  cachedPreviewCtx.putImageData(cachedPreviewImg, 0, 0);
 
   // 2x crisp pre-scale so browser downscaling stays razor-crisp with zero dropped rows
-  canvas.width = width * 2;
-  canvas.height = height * 2;
+  const targetW = width * 2;
+  const targetH = height * 2;
+  if (canvas.width !== targetW || canvas.height !== targetH) {
+    canvas.width = targetW;
+    canvas.height = targetH;
+  }
   const ctx = canvas.getContext('2d');
   if (!ctx) return;
   ctx.imageSmoothingEnabled = false;
-  ctx.drawImage(srcCanvas, 0, 0, width * 2, height * 2);
+  ctx.drawImage(cachedPreviewCanvas, 0, 0, targetW, targetH);
 }
 
 export interface Rect {
@@ -231,7 +292,7 @@ export function computeStageLayout(
   const usableH = Math.max(340, cssH - topPad - bottomPad);
 
   const gapAfterSand = 5;
-  const gapAfterRoad = 18; // Gives the N/5 pill clean breathing room off the passing lane
+  const gapAfterRoad = 26; // Clean apron strip below road curb for N/5 + +1 pill with zero lot overlap
   const lotMarginX = 6;
   const lotMarginY = 6;
   const sandAspect = sandWidth / sandHeight;
@@ -318,22 +379,22 @@ export function computeStageLayout(
   const upperLaneY = roadZone.y + ROAD_CURB_H + asphaltH * 0.25;
   const lowerLaneY = roadZone.y + ROAD_CURB_H + asphaltH * 0.75;
 
-  const pillW = canAddSlot ? 78 : 54;
-  const pillH = 20;
-  // Rest cleanly along the lower curb edge so it never covers passing-lane vehicles
+  const pillW = canAddSlot ? 86 : 58;
+  const pillH = 22;
+  // Center cleanly in the apron strip between road curb and lotFrame so taps never steal from top-row vehicles
   const roadPillRect: Rect = {
     x: Math.round(cssW * 0.5 - pillW * 0.5),
-    y: roadZone.y + roadZone.h - 3,
+    y: Math.round(roadZone.y + roadZone.h + (gapAfterRoad - pillH) * 0.5),
     w: pillW,
     h: pillH,
   };
 
   const extraSlotBtnRect: Rect | null = canAddSlot
     ? {
-        x: roadPillRect.x + roadPillRect.w - 20,
+        x: roadPillRect.x + roadPillRect.w - 22,
         y: roadPillRect.y + 1,
-        w: 18,
-        h: 18,
+        w: 21,
+        h: 20,
       }
     : null;
 
@@ -404,13 +465,27 @@ function dirToAngle(dir: Dir): number {
   }
 }
 
+export interface RenderOptions {
+  colorblindMarks?: boolean;
+}
+
 export class GameRenderer {
   private sandCanvas: HTMLCanvasElement;
   private sandCtx: CanvasRenderingContext2D;
   private sandCanvas2x: HTMLCanvasElement;
   private sandCtx2x: CanvasRenderingContext2D;
   private sandImgData: ImageData | null = null;
+  private asphaltPattern: CanvasPattern | null = null;
   private lastLayout: StageLayout | null = null;
+  private lastLayoutKey = '';
+  private lastPathSig = '';
+  private unblockedCache = new Map<string, boolean>();
+  private bumpMap = new Map<string, GameEngine['blockedBumps'][number]>();
+  private nudgeMap = new Map<string, GameEngine['blockerNudges'][number]>();
+  private revealMap = new Map<string, GameEngine['revealPops'][number]>();
+  private unblockMap = new Map<string, GameEngine['unblockPulses'][number]>();
+  private shuffleMap = new Map<string, GameEngine['shuffleTweens'][number]>();
+  private roadVehMap = new Map<string, RoadVehicle>();
 
   constructor() {
     this.sandCanvas = document.createElement('canvas');
@@ -424,19 +499,65 @@ export class GameRenderer {
     this.sandCtx2x = ctx2x;
   }
 
+  private getAsphaltPattern(ctx: CanvasRenderingContext2D): CanvasPattern | null {
+    if (this.asphaltPattern) return this.asphaltPattern;
+    const tile = document.createElement('canvas');
+    tile.width = 64;
+    tile.height = 64;
+    const tCtx = tile.getContext('2d');
+    if (!tCtx) return null;
+    tCtx.fillStyle = '#4E4A45';
+    tCtx.fillRect(0, 0, 64, 64);
+    for (let y = 0; y < 64; y++) {
+      for (let x = 0; x < 64; x++) {
+        const h = Math.imul(Math.imul(x + 7, 374761393) ^ Math.imul(y + 13, 668265263), 1274126177) >>> 0;
+        const m = h % 11;
+        if (m === 0) {
+          tCtx.fillStyle = 'rgba(252, 251, 248, 0.05)';
+          tCtx.fillRect(x, y, 1, 1);
+        } else if (m === 1 || m === 2) {
+          tCtx.fillStyle = 'rgba(24, 21, 18, 0.14)';
+          tCtx.fillRect(x, y, 1, 1);
+        }
+      }
+    }
+    this.asphaltPattern = ctx.createPattern(tile, 'repeat');
+    return this.asphaltPattern;
+  }
+
+  private refreshUnblockedCache(engine: GameEngine): void {
+    const buses = engine.parkedBuses;
+    const { cols, rows } = engine.level.config;
+    let sig = `${cols}x${rows}:${buses.length}:`;
+    for (let i = 0; i < buses.length; i++) {
+      const b = buses[i]!;
+      sig += `${b.id}@${b.x},${b.y}${b.dir}|`;
+    }
+    if (sig === this.lastPathSig) return;
+    this.lastPathSig = sig;
+    this.unblockedCache.clear();
+    for (const bus of buses) {
+      this.unblockedCache.set(bus.id, checkBusPath(bus, buses, cols, rows).unblocked);
+    }
+  }
+
   getLayout(): StageLayout | null {
     return this.lastLayout;
   }
 
   hitTestExtraSlotPill(cssX: number, cssY: number): boolean {
     const r = this.lastLayout?.extraSlotBtnRect;
+    const lotTop = this.lastLayout?.lotFrame.y ?? Infinity;
     if (!r) return false;
-    const pad = 6;
+    // Generous horizontal/top padding clamped cleanly above lotFrame so top-row vehicle taps are never stolen
+    const padX = 10;
+    const padTop = 8;
+    const maxY = Math.min(r.y + r.h + 4, lotTop - 1);
     return (
-      cssX >= r.x - pad &&
-      cssX <= r.x + r.w + pad &&
-      cssY >= r.y - pad &&
-      cssY <= r.y + r.h + pad
+      cssX >= r.x - padX &&
+      cssX <= r.x + r.w + padX &&
+      cssY >= r.y - padTop &&
+      cssY <= maxY
     );
   }
 
@@ -476,37 +597,60 @@ export class GameRenderer {
     return layout.upperLaneY + (layout.lowerLaneY - layout.upperLaneY) * smoothLane;
   }
 
+  private lastColorblindMarks = false;
+
   render(
     ctx: CanvasRenderingContext2D,
     cssW: number,
     cssH: number,
     dpr: number,
     engine: GameEngine,
-    nowMs: number
+    nowMs: number,
+    options?: RenderOptions
   ): void {
+    const colorblindMarks = Boolean(options?.colorblindMarks);
     const canAddSlot = engine.canAddExtraSlot();
-    const layout = computeStageLayout(
-      cssW,
-      cssH,
-      engine.level.config.cols,
-      engine.level.config.rows,
-      canAddSlot,
-      engine.level.width,
-      engine.level.height
-    );
-    this.lastLayout = layout;
+    const { cols, rows } = engine.level.config;
+    const sw = engine.level.width;
+    const sh = engine.level.height;
+    const layoutKey = `${cssW}|${cssH}|${cols}|${rows}|${canAddSlot ? 1 : 0}|${sw}|${sh}`;
+    let layout = this.lastLayout;
+    if (!layout || this.lastLayoutKey !== layoutKey) {
+      layout = computeStageLayout(cssW, cssH, cols, rows, canAddSlot, sw, sh);
+      this.lastLayout = layout;
+      this.lastLayoutKey = layoutKey;
+    }
+
+    // Index active animations & road vehicles once per frame (replaces O(N*M) .find() scans)
+    this.bumpMap.clear();
+    for (const b of engine.blockedBumps) this.bumpMap.set(b.busId, b);
+    this.nudgeMap.clear();
+    for (const n of engine.blockerNudges) this.nudgeMap.set(n.busId, n);
+    this.revealMap.clear();
+    for (const r of engine.revealPops) this.revealMap.set(r.busId, r);
+    this.unblockMap.clear();
+    for (const u of engine.unblockPulses) this.unblockMap.set(u.busId, u);
+    this.shuffleMap.clear();
+    for (const s of engine.shuffleTweens) this.shuffleMap.set(s.busId, s);
+    this.roadVehMap.clear();
+    for (const rv of engine.roadVehicles) this.roadVehMap.set(rv.id, rv);
+
+    this.refreshUnblockedCache(engine);
+
+    const cbChanged = colorblindMarks !== this.lastColorblindMarks;
+    this.lastColorblindMarks = colorblindMarks;
 
     ctx.save();
     ctx.scale(dpr, dpr);
     ctx.clearRect(0, 0, cssW, cssH);
 
-    this.drawSandBasin(ctx, layout, engine, nowMs);
-    this.drawRoadZone(ctx, layout, engine, nowMs);
-    this.drawParkingLot(ctx, layout, engine, nowMs);
+    this.drawSandBasin(ctx, layout, engine, nowMs, dpr, colorblindMarks, cbChanged);
+    this.drawRoadZone(ctx, layout, engine, nowMs, colorblindMarks);
+    this.drawParkingLot(ctx, layout, engine, nowMs, colorblindMarks);
     this.drawExhaustPuffs(ctx, layout, engine);
-    this.drawExitingVehicles(ctx, layout, engine);
+    this.drawExitingVehicles(ctx, layout, engine, colorblindMarks);
     this.drawSandPourStreams(ctx, layout, engine, nowMs);
-    this.drawRoadBadges(ctx, layout, engine);
+    this.drawRoadBadges(ctx, layout, engine, colorblindMarks);
     this.drawCelebrationParticles(ctx, layout, engine);
     this.drawRoadPill(ctx, layout, engine);
 
@@ -517,20 +661,33 @@ export class GameRenderer {
     ctx: CanvasRenderingContext2D,
     layout: StageLayout,
     engine: GameEngine,
-    nowMs: number
+    nowMs: number,
+    dpr: number,
+    colorblindMarks: boolean,
+    forceSandRedraw: boolean
   ): void {
     const { sandFrame, sandInner, cellSize, gutter } = layout;
 
     roundRectPath(ctx, sandFrame.x, sandFrame.y, sandFrame.w, sandFrame.h, 16);
     ctx.fillStyle = '#E5DFD3';
     ctx.fill();
-    ctx.strokeStyle = 'rgba(31, 28, 24, 0.12)';
+    ctx.strokeStyle = 'rgba(31, 28, 24, 0.14)';
     ctx.lineWidth = 1;
     ctx.stroke();
 
+    // Recessed bezel surround + whisper specular bottom rim
     roundRectPath(ctx, sandInner.x - 2, sandInner.y - 2, sandInner.w + 4, sandInner.h + 4, 10);
-    ctx.fillStyle = '#ECE7DC';
+    ctx.fillStyle = '#CBC3B5';
     ctx.fill();
+    ctx.fillStyle = 'rgba(252, 251, 248, 0.45)';
+    ctx.fillRect(sandInner.x + 8, sandInner.y + sandInner.h + 1, sandInner.w - 16, 1);
+
+    // Subtle brass/terracotta drain-gate teeth along the bottom lip beneath the sand frame
+    const lipBarY = sandFrame.y + sandFrame.h - 2;
+    ctx.fillStyle = 'rgba(146, 98, 68, 0.24)';
+    for (let tx = sandInner.x + 12; tx < sandInner.x + sandInner.w - 12; tx += 14) {
+      ctx.fillRect(tx, lipBarY, 5, 2);
+    }
 
     const sw = engine.sand.width;
     const sh = engine.sand.height;
@@ -546,18 +703,21 @@ export class GameRenderer {
       this.sandImgData = this.sandCtx.createImageData(sw, sh);
     }
 
-    if (needsResize || engine.sand.renderDirty) {
+    const useUpscale2x = sandInner.w * dpr > sw;
+    if (needsResize || forceSandRedraw || engine.sand.renderDirty) {
       writeMineralSandPixels(
         this.sandImgData!.data,
         engine.sand.cells,
         engine.sand.shade,
         sw,
-        sh
+        sh,
+        colorblindMarks
       );
       this.sandCtx.putImageData(this.sandImgData!, 0, 0);
-      // 2x nearest pre-scale eliminates non-integer row/column stretch shimmer while preserving crisp sand grains
-      this.sandCtx2x.imageSmoothingEnabled = false;
-      this.sandCtx2x.drawImage(this.sandCanvas, 0, 0, sw * 2, sh * 2);
+      if (useUpscale2x) {
+        this.sandCtx2x.imageSmoothingEnabled = false;
+        this.sandCtx2x.drawImage(this.sandCanvas, 0, 0, sw * 2, sh * 2);
+      }
       engine.sand.renderDirty = false;
     }
 
@@ -566,18 +726,21 @@ export class GameRenderer {
     ctx.clip();
     ctx.imageSmoothingEnabled = true;
     ctx.imageSmoothingQuality = 'high';
+    // Use 1x direct source when downscaling on narrower phones to avoid unnecessary 2x resample shimmer
     ctx.drawImage(
-      this.sandCanvas2x,
+      useUpscale2x ? this.sandCanvas2x : this.sandCanvas,
       sandInner.x,
       sandInner.y,
       sandInner.w,
       sandInner.h
     );
 
-    // Subtle recessed glass-frame depth shadow at top + whisper-soft warm rim along bottom bezel
-    ctx.fillStyle = 'rgba(31, 28, 24, 0.08)';
+    // Subtle recessed glass-frame depth shadow at top + whisper-soft warm rim along bottom bezel + side sheen
+    ctx.fillStyle = 'rgba(31, 28, 24, 0.11)';
     ctx.fillRect(sandInner.x, sandInner.y, sandInner.w, 4);
-    ctx.fillStyle = 'rgba(31, 28, 24, 0.05)';
+    ctx.fillStyle = 'rgba(252, 251, 248, 0.14)';
+    ctx.fillRect(sandInner.x + 2, sandInner.y + 4, 2, sandInner.h - 8);
+    ctx.fillStyle = 'rgba(31, 28, 24, 0.07)';
     ctx.fillRect(sandInner.x, sandInner.y + sandInner.h - 2, sandInner.w, 2);
 
     // Subtle in-basin hourglass pull convergence right above actively pulling vehicles
@@ -643,16 +806,22 @@ export class GameRenderer {
     ctx: CanvasRenderingContext2D,
     layout: StageLayout,
     engine: GameEngine,
-    nowMs: number
+    nowMs: number,
+    colorblindMarks: boolean
   ): void {
     const { roadZone, roadCurbH } = layout;
 
-    // Warm concrete curbs
+    // Warm chamfered concrete curbs
     ctx.fillStyle = '#C8C1B4';
     ctx.fillRect(roadZone.x, roadZone.y, roadZone.w, roadZone.h);
+    ctx.fillStyle = 'rgba(252, 251, 248, 0.36)';
+    ctx.fillRect(roadZone.x, roadZone.y, roadZone.w, 1);
+    ctx.fillStyle = 'rgba(31, 28, 24, 0.16)';
+    ctx.fillRect(roadZone.x, roadZone.y + roadZone.h - 1, roadZone.w, 1);
 
-    // Sunlit matte asphalt surface
-    ctx.fillStyle = '#7D7770';
+    // Deeper matte speckled asphalt (#4E4A45 base) so Cobalt/Coral/Plum/Emerald/Teal vehicles separate clearly
+    const pattern = this.getAsphaltPattern(ctx);
+    ctx.fillStyle = pattern ?? '#4E4A45';
     ctx.fillRect(
       roadZone.x,
       roadZone.y + roadCurbH,
@@ -660,14 +829,17 @@ export class GameRenderer {
       roadZone.h - roadCurbH * 2
     );
 
-    // Subtle top/bottom curb edge lines
-    ctx.fillStyle = 'rgba(31, 28, 24, 0.14)';
+    // Subtle painted shoulder lines + curb edge recess (strictly no wheel/tire tracks)
+    ctx.fillStyle = 'rgba(246, 243, 236, 0.22)';
+    ctx.fillRect(roadZone.x, roadZone.y + roadCurbH + 2, roadZone.w, 1);
+    ctx.fillRect(roadZone.x, roadZone.y + roadZone.h - roadCurbH - 3, roadZone.w, 1);
+    ctx.fillStyle = 'rgba(31, 28, 24, 0.28)';
     ctx.fillRect(roadZone.x, roadZone.y + roadCurbH, roadZone.w, 1);
-    ctx.fillStyle = 'rgba(252, 251, 248, 0.20)';
+    ctx.fillStyle = 'rgba(252, 251, 248, 0.18)';
     ctx.fillRect(roadZone.x, roadZone.y + roadZone.h - roadCurbH - 1, roadZone.w, 1);
 
     // Dashed lane divider separating sand-collection lane (top) and passing lane (bottom)
-    ctx.strokeStyle = 'rgba(246, 243, 236, 0.72)';
+    ctx.strokeStyle = 'rgba(246, 243, 236, 0.68)';
     ctx.lineWidth = 2;
     ctx.setLineDash([12, 10]);
     ctx.beginPath();
@@ -683,7 +855,7 @@ export class GameRenderer {
     ctx.clip();
 
     for (const rv of engine.roadVehicles) {
-      this.drawRoadVehicle(ctx, layout, rv, engine, nowMs);
+      this.drawRoadVehicle(ctx, layout, rv, engine, nowMs, colorblindMarks);
     }
 
     ctx.restore();
@@ -700,7 +872,8 @@ export class GameRenderer {
     layout: StageLayout,
     rv: RoadVehicle,
     engine: GameEngine,
-    nowMs: number
+    nowMs: number,
+    colorblindMarks: boolean
   ): void {
     const { cellSize, gutter } = layout;
     const cx = this.getRoadVehicleCenterX(layout, rv.roadX);
@@ -759,14 +932,16 @@ export class GameRenderer {
       0,
       0,
       0,
-      nowMs
+      nowMs,
+      colorblindMarks
     );
   }
 
   private drawRoadBadges(
     ctx: CanvasRenderingContext2D,
     layout: StageLayout,
-    engine: GameEngine
+    engine: GameEngine,
+    colorblindMarks: boolean
   ): void {
     const { cellSize, gutter, roadZone } = layout;
     const localW = Math.max(10, cellSize - gutter);
@@ -787,10 +962,11 @@ export class GameRenderer {
       const vehLen = rv.bus.length * cellSize - gutter;
       const vehThick = localW;
       const pct = rv.completed ? 100 : Math.min(99, Math.round(fillRatio * 100));
-      const badgeH = Math.max(10.5, Math.min(13.5, Math.round(vehThick * 0.50)));
+      const badgeH = Math.max(12, Math.min(14, Math.round(vehThick * 0.56)));
+      const markPad = colorblindMarks ? 9 : 0;
       const badgeW = rv.completed
-        ? Math.max(15, Math.round(badgeH * 1.45))
-        : Math.max(21, Math.min(Math.round(vehLen * 0.60), Math.round(badgeH * 2.10)));
+        ? Math.max(16, Math.round(badgeH * 1.45)) + (colorblindMarks ? 8 : 0)
+        : Math.max(28, Math.min(Math.round(vehLen * 0.78), 34)) + markPad;
       const badgeScale =
         rv.completePopTimer > 0
           ? 1 + Math.sin((rv.completePopTimer / 0.30) * Math.PI) * 0.22
@@ -801,14 +977,29 @@ export class GameRenderer {
       ctx.translate(cx + badgeOffsetX, cy);
       ctx.scale(badgeScale, badgeScale);
       roundRectPath(ctx, -badgeW * 0.5, -badgeH * 0.5, badgeW, badgeH, badgeH * 0.5);
-      ctx.fillStyle = rv.completed ? '#2F9E66' : 'rgba(31, 28, 24, 0.80)';
+      ctx.fillStyle = rv.completed ? '#1F784B' : 'rgba(31, 28, 24, 0.86)';
       ctx.fill();
       ctx.strokeStyle = rv.completed
-        ? 'rgba(252, 251, 248, 0.45)'
-        : 'rgba(252, 251, 248, 0.26)';
+        ? 'rgba(252, 251, 248, 0.55)'
+        : 'rgba(252, 251, 248, 0.32)';
       ctx.lineWidth = 0.85;
       ctx.stroke();
 
+      if (colorblindMarks) {
+        const def = getColorDef(rv.bus.color);
+        const isLightCream = rv.bus.color === 7;
+        this.drawColorMark(
+          ctx,
+          -badgeW * 0.5 + 6.5,
+          0,
+          2.6,
+          getColorMarkShape(rv.bus.color),
+          rv.completed ? '#FFFFFF' : isLightCream ? '#EFE4CA' : def.lightHex,
+          rv.completed ? 'rgba(31, 28, 24, 0.5)' : 'rgba(31, 28, 24, 0.72)'
+        );
+      }
+
+      const contentShift = colorblindMarks ? 4 : 0;
       if (rv.completed) {
         const s = badgeH / 14;
         ctx.strokeStyle = '#FCFBF8';
@@ -816,17 +1007,16 @@ export class GameRenderer {
         ctx.lineCap = 'round';
         ctx.lineJoin = 'round';
         ctx.beginPath();
-        ctx.moveTo(-4.0 * s, 0.2 * s);
-        ctx.lineTo(-0.9 * s, 3.1 * s);
-        ctx.lineTo(4.4 * s, -2.7 * s);
+        ctx.moveTo(contentShift - 4.0 * s, 0.2 * s);
+        ctx.lineTo(contentShift - 0.9 * s, 3.1 * s);
+        ctx.lineTo(contentShift + 4.4 * s, -2.7 * s);
         ctx.stroke();
       } else {
-        const fontPx = Math.max(7.8, Math.min(9.8, Number((badgeH * 0.68).toFixed(1))));
         ctx.fillStyle = '#FCFBF8';
-        ctx.font = `600 ${fontPx}px "JetBrains Mono", monospace`;
+        ctx.font = '600 10px "JetBrains Mono", monospace';
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
-        ctx.fillText(`${pct}%`, 0, 0.5);
+        ctx.fillText(`${pct}%`, contentShift, 0.5);
       }
       ctx.restore();
     }
@@ -841,7 +1031,7 @@ export class GameRenderer {
       const alpha = Math.max(0, 1 - p);
 
       ctx.save();
-      ctx.strokeStyle = '#2F9E66';
+      ctx.strokeStyle = '#1F784B';
       ctx.globalAlpha = alpha * 0.85;
       ctx.lineWidth = Math.max(0.6, 1.8 - p * 1.2);
       ctx.beginPath();
@@ -891,19 +1081,19 @@ export class GameRenderer {
     ctx.scale(pillScale, pillScale);
     ctx.translate(-pcx, -pcy);
 
-    roundRectPath(ctx, roadPillRect.x, roadPillRect.y, roadPillRect.w, roadPillRect.h, 10);
+    roundRectPath(ctx, roadPillRect.x, roadPillRect.y, roadPillRect.w, roadPillRect.h, 11);
     ctx.fillStyle = '#FCFBF8';
     ctx.fill();
     ctx.strokeStyle =
-      engine.roadPillShakeTimer > 0 || active >= max ? '#C85A32' : 'rgba(31, 28, 24, 0.16)';
+      engine.roadPillShakeTimer > 0 || active >= max ? '#B34B26' : 'rgba(31, 28, 24, 0.18)';
     ctx.lineWidth = engine.roadPillShakeTimer > 0 ? 1.5 : 1;
     ctx.stroke();
 
     const textCenterX = extraSlotBtnRect
-      ? roadPillRect.x + (roadPillRect.w - 20) * 0.5
+      ? roadPillRect.x + (roadPillRect.w - 22) * 0.5
       : roadPillRect.x + roadPillRect.w * 0.5;
 
-    ctx.fillStyle = active >= max ? '#C85A32' : '#1F1C18';
+    ctx.fillStyle = active >= max ? '#B34B26' : '#1F1C18';
     ctx.font = '600 11px "JetBrains Mono", monospace';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
@@ -916,9 +1106,9 @@ export class GameRenderer {
         extraSlotBtnRect.y,
         extraSlotBtnRect.w,
         extraSlotBtnRect.h,
-        9
+        10
       );
-      ctx.fillStyle = '#2F9E66';
+      ctx.fillStyle = '#1F784B';
       ctx.fill();
 
       const px = extraSlotBtnRect.x + extraSlotBtnRect.w * 0.5;
@@ -941,7 +1131,8 @@ export class GameRenderer {
     ctx: CanvasRenderingContext2D,
     layout: StageLayout,
     engine: GameEngine,
-    nowMs: number
+    nowMs: number,
+    colorblindMarks: boolean
   ): void {
     const { lotFrame, lotGridOrigin, cellSize, gutter } = layout;
     const { cols, rows } = engine.level.config;
@@ -949,8 +1140,8 @@ export class GameRenderer {
     roundRectPath(ctx, lotFrame.x, lotFrame.y, lotFrame.w, lotFrame.h, 16);
     ctx.fillStyle = '#DDD6C8';
     ctx.fill();
-    ctx.strokeStyle = 'rgba(31, 28, 24, 0.10)';
-    ctx.lineWidth = 1;
+    ctx.strokeStyle = engine.liftMode ? '#B34B26' : 'rgba(31, 28, 24, 0.12)';
+    ctx.lineWidth = engine.liftMode ? 1.5 : 1;
     ctx.stroke();
 
     ctx.strokeStyle = 'rgba(31, 28, 24, 0.08)';
@@ -984,18 +1175,6 @@ export class GameRenderer {
       ctx.fill();
     }
 
-    if (engine.liftMode) {
-      ctx.fillStyle = '#C85A32';
-      ctx.font = '600 11px "Plus Jakarta Sans", sans-serif';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(
-        'Tap any vehicle to lift it onto the road',
-        lotFrame.x + lotFrame.w * 0.5,
-        lotFrame.y + 10
-      );
-    }
-
     const liftPulse = engine.liftMode ? 0.65 + 0.35 * Math.sin(nowMs * 0.006) : 0;
     const localW = Math.max(10, cellSize - gutter);
 
@@ -1005,7 +1184,7 @@ export class GameRenderer {
       let cy = lotGridOrigin.y + (bus.y + (vertical ? bus.length * 0.5 : 0.5)) * cellSize;
 
       // Crisp two-phase mechanical recoil on blocked tap + brake lights & dust flecks
-      const bump = engine.blockedBumps.find((b) => b.busId === bus.id);
+      const bump = this.bumpMap.get(bus.id);
       let brakeFlash = 0;
       if (bump) {
         const p = Math.min(1, bump.elapsed / bump.duration);
@@ -1036,7 +1215,7 @@ export class GameRenderer {
       }
 
       // Impact-delayed nudge on the blocking vehicle
-      const nudge = engine.blockerNudges.find((n) => n.busId === bus.id);
+      const nudge = this.nudgeMap.get(bus.id);
       if (nudge && nudge.elapsed > nudge.delay) {
         const p = Math.min(1, (nudge.elapsed - nudge.delay) / nudge.duration);
         const mag = 3.0 * Math.sin(p * Math.PI) * (1 - p * 0.35);
@@ -1047,7 +1226,7 @@ export class GameRenderer {
       }
 
       // Mystery ? reveal settle + tarp whisk-off
-      const pop = engine.revealPops.find((r) => r.busId === bus.id);
+      const pop = this.revealMap.get(bus.id);
       let scale = 1;
       let tarpAlpha = bus.hidden ? 1 : 0;
       if (pop) {
@@ -1066,7 +1245,7 @@ export class GameRenderer {
       }
 
       // Crisp path-cleared unblock settle pulse on newly freed vehicles
-      const unblock = engine.unblockPulses.find((u) => u.busId === bus.id);
+      const unblock = this.unblockMap.get(bus.id);
       let unblockRimAlpha = 0;
       if (unblock) {
         const p = Math.min(1, unblock.elapsed / unblock.duration);
@@ -1078,7 +1257,7 @@ export class GameRenderer {
       // Smooth diagonal wave lift & color swap on Shuffle
       let renderBus = bus;
       let liftOffset = 0;
-      const shuffleTw = engine.shuffleTweens.find((s) => s.busId === bus.id);
+      const shuffleTw = this.shuffleMap.get(bus.id);
       if (shuffleTw && shuffleTw.elapsed > shuffleTw.delay) {
         const p = Math.min(1, (shuffleTw.elapsed - shuffleTw.delay) / shuffleTw.duration);
         const wave = Math.sin(p * Math.PI);
@@ -1089,7 +1268,7 @@ export class GameRenderer {
         }
       }
 
-      const path = checkBusPath(bus, engine.parkedBuses, cols, rows);
+      const isUnblocked = this.unblockedCache.get(bus.id) ?? true;
       const localH = bus.length * cellSize - gutter;
 
       // Extra soft shadow offset during shuffle lift
@@ -1111,7 +1290,7 @@ export class GameRenderer {
         localH,
         dirToAngle(bus.dir),
         renderBus,
-        path.unblocked,
+        isUnblocked,
         liftPulse,
         scale,
         liftOffset <= 0.2,
@@ -1121,7 +1300,8 @@ export class GameRenderer {
         unblockRimAlpha,
         brakeFlash,
         0,
-        nowMs
+        nowMs,
+        colorblindMarks
       );
     }
   }
@@ -1149,7 +1329,8 @@ export class GameRenderer {
     unblockRimAlpha = 0,
     brakeFlash = 0,
     headlampBoost = 0,
-    nowMs = 0
+    nowMs = 0,
+    colorblindMarks = false
   ): void {
     const isCar = bus.kind === 'car';
     const isPickup = bus.kind === 'pickup';
@@ -1191,6 +1372,18 @@ export class GameRenderer {
       roundRectPath(ctx, x, y, vw, vh, radius);
       ctx.fillStyle = def.hex;
       ctx.fill();
+      // Subtle 1px sunlit NW bevel rim inside die-cast body shell (wheel-free)
+      ctx.strokeStyle = isCream
+        ? 'rgba(255, 253, 246, 0.55)'
+        : 'rgba(252, 251, 248, 0.24)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(x + 1.2, y + vh - radius);
+      ctx.lineTo(x + 1.2, y + radius);
+      ctx.quadraticCurveTo(x + 1.2, y + 1.2, x + radius, y + 1.2);
+      ctx.lineTo(x + vw - radius, y + 1.2);
+      ctx.stroke();
+      roundRectPath(ctx, x, y, vw, vh, radius);
       ctx.strokeStyle = liftHighlight > 0 ? '#1F1C18' : def.darkHex;
       ctx.lineWidth = liftHighlight > 0 ? 1.8 : 1.3;
       ctx.stroke();
@@ -1259,27 +1452,33 @@ export class GameRenderer {
             nowMs
           );
         } else {
-          // Cabin roof deck + distinct rear back-glass
+          // Cabin roof deck + distinct rear back-glass (omitted cleanly when tiny cells leave < 5px roof gap)
           const roofTop = wsTop + wsH + 2;
           const rearGlassH = Math.max(3, vh * 0.10);
           const rearGlassTop = y + vh - Math.max(4.5, vh * 0.16) - rearGlassH;
-          const roofH = Math.max(6, rearGlassTop - roofTop - 1.5);
+          const rawRoofH = rearGlassTop - roofTop - 1.5;
+          const showRearGlass = rawRoofH >= 5 && !(colorblindMarks && vh < 34);
+          const roofH = showRearGlass
+            ? rawRoofH
+            : Math.max(4, y + vh - 3.5 - roofTop);
           roundRectPath(ctx, x + wsPad, roofTop, vw - wsPad * 2, roofH, 3);
           ctx.fillStyle = def.lightHex;
           ctx.globalAlpha = unblocked ? 0.42 : 0.24;
           ctx.fill();
           ctx.globalAlpha = 1;
 
-          ctx.fillStyle = rearGlassFill;
-          roundRectPath(
-            ctx,
-            x + wsPad + 0.8,
-            rearGlassTop,
-            vw - (wsPad + 0.8) * 2,
-            rearGlassH,
-            1.8
-          );
-          ctx.fill();
+          if (showRearGlass) {
+            ctx.fillStyle = rearGlassFill;
+            roundRectPath(
+              ctx,
+              x + wsPad + 0.8,
+              rearGlassTop,
+              vw - (wsPad + 0.8) * 2,
+              rearGlassH,
+              1.8
+            );
+            ctx.fill();
+          }
         }
       } else if (isPickup) {
         const wsPad = Math.max(2.5, Math.round(vw * 0.16));
@@ -1396,19 +1595,45 @@ export class GameRenderer {
         }
       }
 
-      // Direction arrow on parked vehicles (centered cleanly in open roof/bed without overlapping windshields)
+      // Direction arrow on parked vehicles (centered cleanly in open roof/bed without overlapping windshields or marks)
       if (!onRoad && tarpAlpha < 0.85) {
-        const arrowScale = Math.max(0.55, Math.min(1.05, vw / 24));
-        const arrowY = isPickup ? y + vh * 0.70 : isCar ? y + vh * 0.52 : 0;
+        const arrowScale = Math.max(0.52, Math.min(1.05, vw / 24));
+        const arrowY = colorblindMarks
+          ? isPickup
+            ? y + vh * 0.62
+            : isCar
+              ? y + vh * 0.49
+              : y + vh * 0.36
+          : isPickup
+            ? y + vh * 0.70
+            : isCar
+              ? y + vh * 0.52
+              : 0;
         const arrowAlpha = (unblocked ? 1 : 0.72) * (1 - tarpAlpha * 0.7);
         this.drawDirectionArrow(
           ctx,
           0,
           arrowY,
-          isPickup ? arrowScale * 0.92 : arrowScale,
+          isPickup ? arrowScale * 0.90 : arrowScale,
           def.inkHex,
           arrowAlpha
         );
+
+        if (colorblindMarks) {
+          const markR =
+            vh < 24 ? 2.0 : Math.max(2.3, Math.min(3.4, vw * 0.19));
+          const markY = isBus ? y + vh * 0.74 : y + vh - markR - 1.9;
+          const isLightBody = bus.color === 3 || isCream;
+          this.drawColorMark(
+            ctx,
+            0,
+            markY,
+            markR,
+            getColorMarkShape(bus.color),
+            isLightBody ? '#1F1C18' : '#FFFFFF',
+            isLightBody ? 'rgba(255, 255, 255, 0.88)' : 'rgba(31, 28, 24, 0.76)'
+          );
+        }
       }
     }
 
@@ -1420,9 +1645,9 @@ export class GameRenderer {
       ctx.translate(0, -slide);
 
       roundRectPath(ctx, x, y, vw, vh, radius);
-      ctx.fillStyle = '#756F65';
+      ctx.fillStyle = '#6B655B';
       ctx.fill();
-      ctx.strokeStyle = liftHighlight > 0 ? '#1F1C18' : '#57524A';
+      ctx.strokeStyle = liftHighlight > 0 ? '#1F1C18' : '#4E4941';
       ctx.lineWidth = liftHighlight > 0 ? 1.8 : 1.3;
       ctx.stroke();
 
@@ -1438,24 +1663,53 @@ export class GameRenderer {
 
       // Tarp windshield outline cue
       const wsPad = Math.max(2.5, Math.round(vw * 0.18));
-      const wsH = Math.max(3.8, Math.round(vh * 0.11));
-      ctx.fillStyle = 'rgba(252, 251, 248, 0.76)';
-      roundRectPath(ctx, x + wsPad, y + 3, vw - wsPad * 2, wsH, 2);
+      const wsH = Math.max(3.4, Math.min(5, Math.round(vh * 0.11)));
+      const wsTop = y + 2.5;
+      ctx.fillStyle = 'rgba(252, 251, 248, 0.80)';
+      roundRectPath(ctx, x + wsPad, wsTop, vw - wsPad * 2, wsH, 1.8);
       ctx.fill();
 
-      // Direction cue near nose + upright ? glyph
-      const arrowScale = Math.max(0.48, Math.min(0.72, vw / 25));
-      this.drawDirectionArrow(ctx, 0, y + wsH + 9.5, arrowScale, '#FCFBF8', 0.9);
+      // Keep direction cue strictly clear of both windshield and upright '?' on small cells (cs=12..16)
+      const wsBot = wsTop + wsH;
+      const qFont = Math.max(10, Math.round(vw * 0.54));
+      if (vh >= 31) {
+        const arrowScale = Math.max(0.42, Math.min(0.70, vw / 26));
+        const arrowY = wsBot + 1.5 + 5.5 * arrowScale;
+        this.drawDirectionArrow(ctx, 0, arrowY, arrowScale, '#FCFBF8', 0.92);
+        const qMinY = arrowY + 5.5 * arrowScale + qFont * 0.5 + 1.2;
+        const qY = Math.min(y + vh - qFont * 0.5 - 2, Math.max(qMinY, vh * 0.15));
+        ctx.save();
+        ctx.translate(0, qY);
+        ctx.rotate(-angle);
+        ctx.fillStyle = '#FCFBF8';
+        ctx.font = `600 ${qFont}px "JetBrains Mono", monospace`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('?', 0, 0.5);
+        ctx.restore();
+      } else {
+        // Tiny cells: compact chevron nose tip (zero overlap) + centered '?' in main body
+        ctx.strokeStyle = '#FCFBF8';
+        ctx.lineWidth = 1.6;
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        ctx.beginPath();
+        ctx.moveTo(-2.8, wsBot + 3.4);
+        ctx.lineTo(0, wsBot + 1.2);
+        ctx.lineTo(2.8, wsBot + 3.4);
+        ctx.stroke();
 
-      ctx.save();
-      ctx.translate(0, Math.min(8, vh * 0.14));
-      ctx.rotate(-angle);
-      ctx.fillStyle = '#FCFBF8';
-      ctx.font = `600 ${Math.max(10, Math.round(vw * 0.54))}px "JetBrains Mono", monospace`;
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText('?', 0, 0.5);
-      ctx.restore();
+        const qY = Math.min(y + vh - 6, wsBot + 5.0 + qFont * 0.42);
+        ctx.save();
+        ctx.translate(0, qY);
+        ctx.rotate(-angle);
+        ctx.fillStyle = '#FCFBF8';
+        ctx.font = `600 ${qFont}px "JetBrains Mono", monospace`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('?', 0, 0.5);
+        ctx.restore();
+      }
 
       ctx.restore();
     }
@@ -1463,7 +1717,7 @@ export class GameRenderer {
     // Quiet lift-mode selection outline (terracotta hairline, no glow)
     if (!onRoad && liftHighlight > 0) {
       roundRectPath(ctx, x - 1.5, y - 1.5, vw + 3, vh + 3, radius + 1.5);
-      ctx.strokeStyle = `rgba(200, 90, 50, ${(0.55 + liftHighlight * 0.4).toFixed(3)})`;
+      ctx.strokeStyle = `rgba(179, 75, 38, ${(0.55 + liftHighlight * 0.4).toFixed(3)})`;
       ctx.lineWidth = 1.6;
       ctx.stroke();
     } else if (!onRoad && unblockRimAlpha > 0.02) {
@@ -1471,6 +1725,112 @@ export class GameRenderer {
       ctx.strokeStyle = `rgba(252, 251, 248, ${unblockRimAlpha.toFixed(3)})`;
       ctx.lineWidth = 1.4;
       ctx.stroke();
+    }
+
+    ctx.restore();
+  }
+
+  private drawColorMark(
+    ctx: CanvasRenderingContext2D,
+    cx: number,
+    cy: number,
+    r: number,
+    shape: ColorMarkShape,
+    fill: string,
+    outline?: string
+  ): void {
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.fillStyle = fill;
+    ctx.strokeStyle = outline ?? fill;
+    ctx.lineJoin = 'round';
+    ctx.lineCap = 'round';
+
+    const drawShapeStroke = (strokeColor: string, lw: number, fn: () => void) => {
+      ctx.strokeStyle = strokeColor;
+      ctx.lineWidth = lw;
+      fn();
+      ctx.stroke();
+    };
+
+    switch (shape) {
+      case 'dot':
+        ctx.beginPath();
+        ctx.arc(0, 0, r * 0.84, 0, Math.PI * 2);
+        if (outline) {
+          ctx.lineWidth = 1.25;
+          ctx.stroke();
+        }
+        ctx.fill();
+        break;
+      case 'square':
+        if (outline) {
+          ctx.lineWidth = 1.25;
+          ctx.strokeRect(-r * 0.74, -r * 0.74, r * 1.48, r * 1.48);
+        }
+        ctx.fillRect(-r * 0.74, -r * 0.74, r * 1.48, r * 1.48);
+        break;
+      case 'diamond':
+        ctx.beginPath();
+        ctx.moveTo(0, -r);
+        ctx.lineTo(r * 0.96, 0);
+        ctx.lineTo(0, r);
+        ctx.lineTo(-r * 0.96, 0);
+        ctx.closePath();
+        if (outline) {
+          ctx.lineWidth = 1.25;
+          ctx.stroke();
+        }
+        ctx.fill();
+        break;
+      case 'triangle':
+        ctx.beginPath();
+        ctx.moveTo(0, -r);
+        ctx.lineTo(r * 0.95, r * 0.82);
+        ctx.lineTo(-r * 0.95, r * 0.82);
+        ctx.closePath();
+        if (outline) {
+          ctx.lineWidth = 1.25;
+          ctx.stroke();
+        }
+        ctx.fill();
+        break;
+      case 'cross': {
+        const path = () => {
+          ctx.beginPath();
+          ctx.moveTo(-r * 0.76, -r * 0.76);
+          ctx.lineTo(r * 0.76, r * 0.76);
+          ctx.moveTo(r * 0.76, -r * 0.76);
+          ctx.lineTo(-r * 0.76, r * 0.76);
+        };
+        if (outline) drawShapeStroke(outline, Math.max(2.3, r * 0.9), path);
+        drawShapeStroke(fill, Math.max(1.25, r * 0.52), path);
+        break;
+      }
+      case 'ring': {
+        const path = () => {
+          ctx.beginPath();
+          ctx.arc(0, 0, r * 0.72, 0, Math.PI * 2);
+        };
+        if (outline) drawShapeStroke(outline, Math.max(2.1, r * 0.85), path);
+        drawShapeStroke(fill, Math.max(1.15, r * 0.46), path);
+        break;
+      }
+      case 'hollowDiamond': {
+        // Distinct vertical-centered hollow diamond with crisp contrast center (never mimics rear bumpers)
+        ctx.beginPath();
+        ctx.moveTo(0, -r);
+        ctx.lineTo(r * 0.94, 0);
+        ctx.lineTo(0, r);
+        ctx.lineTo(-r * 0.94, 0);
+        ctx.closePath();
+        ctx.fillStyle = outline ?? '#FFFFFF';
+        ctx.fill();
+        ctx.strokeStyle = fill;
+        ctx.lineWidth = Math.max(1.2, r * 0.44);
+        ctx.stroke();
+        break;
+      }
     }
 
     ctx.restore();
@@ -1566,7 +1926,9 @@ export class GameRenderer {
               ? 'rgba(255, 252, 244, 0.52)'
               : 'rgba(252, 251, 248, 0.36)';
           } else if (mod === 2 || mod === 3) {
-            ctx.fillStyle = 'rgba(31, 28, 24, 0.22)';
+            ctx.fillStyle = isCream
+              ? 'rgba(130, 118, 96, 0.30)'
+              : 'rgba(31, 28, 24, 0.22)';
           } else if (mod === 4) {
             ctx.fillStyle = def.lightHex;
           } else if (mod === 5) {
@@ -1639,10 +2001,19 @@ export class GameRenderer {
 
     ctx.restore();
 
+    // Subtle dark recessed seam + matching-color spill rim when filling
     roundRectPath(ctx, bx, by, bw, bh, 2.5);
-    ctx.strokeStyle = 'rgba(31, 28, 24, 0.24)';
-    ctx.lineWidth = 0.85;
+    ctx.strokeStyle = 'rgba(20, 18, 15, 0.42)';
+    ctx.lineWidth = 1.1;
     ctx.stroke();
+    if (pourStrength > 0.08) {
+      roundRectPath(ctx, bx - 0.6, by - 0.6, bw + 1.2, bh + 1.2, 3);
+      ctx.strokeStyle = def.lightHex;
+      ctx.globalAlpha = Math.min(0.65, pourStrength * 0.6);
+      ctx.lineWidth = 1;
+      ctx.stroke();
+      ctx.globalAlpha = 1;
+    }
   }
 
   private drawDirectionArrow(
@@ -1704,7 +2075,8 @@ export class GameRenderer {
   private drawExitingVehicles(
     ctx: CanvasRenderingContext2D,
     layout: StageLayout,
-    engine: GameEngine
+    engine: GameEngine,
+    colorblindMarks: boolean
   ): void {
     const { lotGridOrigin, cellSize, gutter, width, height, roadZone, upperLaneY } = layout;
     const { cols, rows } = engine.level.config;
@@ -1750,7 +2122,12 @@ export class GameRenderer {
           false,
           undefined,
           0,
-          0
+          0,
+          0,
+          0,
+          0,
+          0,
+          colorblindMarks
         );
         continue;
       }
@@ -1790,7 +2167,9 @@ export class GameRenderer {
         0,
         0,
         0,
-        headlampBoost
+        headlampBoost,
+        0,
+        colorblindMarks
       );
       ctx.restore();
     }
@@ -1943,7 +2322,7 @@ export class GameRenderer {
       const sx = sandInner.x + pt.sx * sandInner.w;
       const sy = sandInner.y + pt.sy * sandInner.h;
 
-      const targetVeh = engine.roadVehicles.find((v) => v.id === pt.targetVehicleId);
+      const targetVeh = this.roadVehMap.get(pt.targetVehicleId);
       const tx = targetVeh
         ? this.getRoadVehicleHopperCenterX(layout, targetVeh) + pt.arcOffset
         : this.getRoadVehicleCenterX(layout, pt.fallbackTx);
@@ -1977,7 +2356,7 @@ export class GameRenderer {
 
     // 3. Tiny landing splash grains bouncing inside active hoppers
     for (const sp of engine.hopperSplashes) {
-      const targetVeh = engine.roadVehicles.find((v) => v.id === sp.vehicleId);
+      const targetVeh = this.roadVehMap.get(sp.vehicleId);
       if (!targetVeh) continue;
       const def = getColorDef(sp.color);
       const hx = this.getRoadVehicleHopperCenterX(layout, targetVeh) + sp.localX;

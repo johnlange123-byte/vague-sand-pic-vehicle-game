@@ -22,6 +22,7 @@ export interface ExitPathMetrics {
   turnRadiusCells: number;
   straightUpEndGy: number;
   turnEndGx: number;
+  turnRight: boolean;
   d1: number;
   d2: number;
   d3: number;
@@ -84,6 +85,7 @@ export function computeExitPathMetrics(
       turnRadiusCells: 0,
       straightUpEndGy: startGy,
       turnEndGx: startGx,
+      turnRight: false,
       d1: totalDistCells,
       d2: 0,
       d3: 0,
@@ -103,6 +105,7 @@ export function computeExitPathMetrics(
       turnRadiusCells: 0,
       straightUpEndGy: startGy,
       turnEndGx: startGx,
+      turnRight: false,
       d1: totalDistCells,
       d2: 0,
       d3: 0,
@@ -122,6 +125,7 @@ export function computeExitPathMetrics(
       turnRadiusCells: 0,
       straightUpEndGy: startGy,
       turnEndGx: startGx,
+      turnRight: false,
       d1: totalDistCells,
       d2: 0,
       d3: 0,
@@ -129,17 +133,19 @@ export function computeExitPathMetrics(
     };
   }
 
-  // 'N': Straight up -> smooth quarter-circle left turn -> straight off-screen left.
+  // 'N': Straight up -> smooth quarter-circle turn toward nearest side edge -> straight off-screen.
+  // Right half of the lot exits right so rightmost vehicles never rocket across the entire apron.
   // Clamp turn radius strictly below (startGy - apronGy) so d1 >= 0 is guaranteed even at row 0.
+  const turnRight = bus.x + 0.5 > cols * 0.5;
   const apronGy = Math.min(startGy - 0.55, pads.apronGy);
   const verticalSpan = Math.max(0.55, startGy - apronGy);
   const turnRadiusCells = Math.min(0.72, verticalSpan * 0.65);
   const straightUpEndGy = apronGy + turnRadiusCells;
   const d1 = Math.max(0, startGy - straightUpEndGy);
   const d2 = Math.PI * 0.5 * turnRadiusCells;
-  const turnEndGx = startGx - turnRadiusCells;
-  const targetGx = -leftPad;
-  const d3 = Math.max(0, turnEndGx - targetGx);
+  const turnEndGx = turnRight ? startGx + turnRadiusCells : startGx - turnRadiusCells;
+  const targetGx = turnRight ? cols + rightPad : -leftPad;
+  const d3 = Math.max(0, turnRight ? targetGx - turnEndGx : turnEndGx - targetGx);
   const totalDistCells = Math.max(1, d1 + d2 + d3);
 
   return {
@@ -151,6 +157,7 @@ export function computeExitPathMetrics(
     turnRadiusCells,
     straightUpEndGy,
     turnEndGx,
+    turnRight,
     d1,
     d2,
     d3,
@@ -160,15 +167,17 @@ export function computeExitPathMetrics(
 
 /**
  * Samples vehicle center (gx, gy) and heading angle along the exit path for raw progress in [0, 1].
+ * Accepts precomputed `metrics` to avoid recomputing path geometry on every frame.
  */
 export function sampleExitPose(
   bus: Pick<Bus, 'x' | 'y' | 'length' | 'dir'>,
   progress: number,
   cols: number,
   rows: number,
-  pads: ExitPads = DEFAULT_EXIT_PADS
+  pads: ExitPads = DEFAULT_EXIT_PADS,
+  metrics?: ExitPathMetrics
 ): ExitPose {
-  const m = computeExitPathMetrics(bus, cols, rows, pads);
+  const m = metrics ?? computeExitPathMetrics(bus, cols, rows, pads);
   const dist = easeExitProgress(progress) * m.totalDistCells;
 
   if (bus.dir === 'E') {
@@ -186,6 +195,13 @@ export function sampleExitPose(
   }
   if (dist <= m.d1 + m.d2) {
     const theta = ((dist - m.d1) / m.d2) * (Math.PI * 0.5);
+    if (m.turnRight) {
+      return {
+        gx: m.startGx + m.turnRadiusCells - Math.cos(theta) * m.turnRadiusCells,
+        gy: m.straightUpEndGy - Math.sin(theta) * m.turnRadiusCells,
+        angle: theta,
+      };
+    }
     return {
       gx: m.startGx - m.turnRadiusCells + Math.cos(theta) * m.turnRadiusCells,
       gy: m.straightUpEndGy - Math.sin(theta) * m.turnRadiusCells,
@@ -194,27 +210,31 @@ export function sampleExitPose(
   }
   const rem = dist - m.d1 - m.d2;
   return {
-    gx: m.turnEndGx - rem,
+    gx: m.turnRight ? m.turnEndGx + rem : m.turnEndGx - rem,
     gy: m.apronGy,
-    angle: -Math.PI * 0.5,
+    angle: m.turnRight ? Math.PI * 0.5 : -Math.PI * 0.5,
   };
 }
 
 /**
  * Computes the vehicle's rear tailpipe position and unit rear vector in lot-grid cells.
+ * Pass `gutterCells` (`gutter / cellSize`) to align exhaust tightly to rendered vehicle length.
  */
 export function sampleExitTailpipe(
   bus: Pick<Bus, 'x' | 'y' | 'length' | 'dir'>,
   progress: number,
   cols: number,
   rows: number,
-  pads: ExitPads = DEFAULT_EXIT_PADS
+  pads: ExitPads = DEFAULT_EXIT_PADS,
+  gutterCells = 0,
+  metrics?: ExitPathMetrics
 ): { gx: number; gy: number; rearX: number; rearY: number } {
-  const pose = sampleExitPose(bus, progress, cols, rows, pads);
+  const pose = sampleExitPose(bus, progress, cols, rows, pads, metrics);
   // Canonical angle 0 = North (0, -1), so forward = (sin(a), -cos(a)), rear = (-sin(a), cos(a))
   const rearX = -Math.sin(pose.angle);
   const rearY = Math.cos(pose.angle);
-  const tailDist = bus.length * 0.48;
+  const effectiveLen = Math.max(0.5, bus.length - Math.max(0, gutterCells));
+  const tailDist = effectiveLen * 0.48;
   return {
     gx: pose.gx + rearX * tailDist,
     gy: pose.gy + rearY * tailDist,

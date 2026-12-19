@@ -7,7 +7,7 @@ export const PALETTE: readonly ColorDef[] = [
     hex: '#E0524B',
     lightHex: '#EC7872',
     darkHex: '#B63A34',
-    inkHex: '#FCFBF8',
+    inkHex: '#1F1C18',
     rgb: [224, 82, 75],
   },
   {
@@ -34,7 +34,7 @@ export const PALETTE: readonly ColorDef[] = [
     hex: '#2F9E66',
     lightHex: '#4EBD84',
     darkHex: '#1F784B',
-    inkHex: '#FCFBF8',
+    inkHex: '#1F1C18',
     rgb: [47, 158, 102],
   },
   {
@@ -52,7 +52,7 @@ export const PALETTE: readonly ColorDef[] = [
     hex: '#1F9EA8',
     lightHex: '#41BDC7',
     darkHex: '#15767E',
-    inkHex: '#FCFBF8',
+    inkHex: '#1F1C18',
     rgb: [31, 158, 168],
   },
   {
@@ -60,11 +60,38 @@ export const PALETTE: readonly ColorDef[] = [
     name: 'Cream',
     hex: '#EFE4CA',
     lightHex: '#F9F2DF',
-    darkHex: '#B09E7C',
+    darkHex: '#968462',
     inkHex: '#1F1C18',
     rgb: [239, 228, 202],
   },
 ];
+
+/**
+ * Distinct geometric glyph key per color ID for optional Colorblind Marks mode.
+ * Keeps Cobalt vs Plum (deutan) and Emerald vs Teal (tritan) unmistakably distinct.
+ */
+export type ColorMarkShape =
+  | 'dot'
+  | 'square'
+  | 'diamond'
+  | 'triangle'
+  | 'cross'
+  | 'ring'
+  | 'hollowDiamond';
+
+const COLOR_MARK_SHAPES: readonly ColorMarkShape[] = [
+  'dot',           // 1 Coral
+  'square',        // 2 Cobalt
+  'diamond',       // 3 Marigold
+  'triangle',      // 4 Emerald
+  'cross',         // 5 Plum
+  'ring',          // 6 Teal
+  'hollowDiamond', // 7 Cream
+];
+
+export function getColorMarkShape(colorId: number): ColorMarkShape {
+  return COLOR_MARK_SHAPES[colorId - 1] ?? 'dot';
+}
 
 export function getColorDef(colorId: number): ColorDef {
   return PALETTE[colorId - 1] ?? PALETTE[0]!;

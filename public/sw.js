@@ -1,10 +1,19 @@
-const CACHE_NAME = 'vspvg-v1';
+const CACHE_NAME = 'vspvg-v2';
+const MAX_ASSET_CACHE_ENTRIES = 48;
 
 function scopedUrls() {
   const base = self.registration.scope;
   return ['./', './index.html', './manifest.webmanifest', './icon.svg', './apple-touch-icon.png'].map(
     (rel) => new URL(rel, base).href
   );
+}
+
+async function trimAssetCache(cache) {
+  const keys = await cache.keys();
+  const assetKeys = keys.filter((req) => new URL(req.url).pathname.includes('/assets/'));
+  const excess = assetKeys.length - MAX_ASSET_CACHE_ENTRIES;
+  if (excess <= 0) return;
+  await Promise.all(assetKeys.slice(0, excess).map((req) => cache.delete(req)));
 }
 
 self.addEventListener('install', (event) => {
@@ -28,6 +37,14 @@ self.addEventListener('fetch', (event) => {
   if (req.method !== 'GET') return;
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
+  // Never cache-first API or health endpoints if co-hosted on the same origin
+  if (
+    url.pathname.includes('/api/') ||
+    url.pathname.includes('/v1/') ||
+    url.pathname.endsWith('/health')
+  ) {
+    return;
+  }
 
   const isHtmlNav =
     req.mode === 'navigate' ||
@@ -40,7 +57,9 @@ self.addEventListener('fetch', (event) => {
         .then((res) => {
           if (res && res.status === 200) {
             const clone = res.clone();
-            caches.open(CACHE_NAME).then((cache) => cache.put(req, clone));
+            caches.open(CACHE_NAME).then((cache) => {
+              cache.put(req, clone).then(() => trimAssetCache(cache));
+            });
           }
           return res;
         })
@@ -51,7 +70,26 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Cache-first for hashed JS/CSS assets and static icons/manifest
+  // Stale-while-revalidate for static shell icons/manifest; cache-first for immutable hashed /assets/
+  const isHashedAsset = url.pathname.includes('/assets/');
+  if (!isHashedAsset) {
+    event.respondWith(
+      caches.match(req).then((cached) => {
+        const networkFetch = fetch(req)
+          .then((res) => {
+            if (res && res.status === 200) {
+              const clone = res.clone();
+              caches.open(CACHE_NAME).then((cache) => cache.put(req, clone));
+            }
+            return res;
+          })
+          .catch(() => cached);
+        return cached || networkFetch;
+      })
+    );
+    return;
+  }
+
   event.respondWith(
     caches.match(req).then((cached) => {
       if (cached) return cached;

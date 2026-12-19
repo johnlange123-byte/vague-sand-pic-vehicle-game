@@ -1,3 +1,28 @@
+export type HapticEvent =
+  | 'tap'
+  | 'unblock'
+  | 'reveal'
+  | 'blocked'
+  | 'lastSlot'
+  | 'booster'
+  | 'busFull'
+  | 'gridlock'
+  | 'win'
+  | 'perfectWin';
+
+const HAPTIC_PRIORITY: Record<HapticEvent, number> = {
+  tap: 10,
+  unblock: 20,
+  reveal: 30,
+  blocked: 40,
+  lastSlot: 50,
+  booster: 60,
+  busFull: 70,
+  gridlock: 80,
+  win: 90,
+  perfectWin: 95,
+};
+
 /**
  * Silent tactile feedback controller (zero audio anywhere in app).
  * Uses Web Vibration API where supported, with an optional experimental
@@ -8,6 +33,7 @@ export class HapticsEngine {
   private iosExperimentalEnabled: boolean;
   private lastSandTickMs = 0;
   private iosSwitchLabel: HTMLLabelElement | null = null;
+  private pendingEvent: HapticEvent | null = null;
 
   constructor(enabled = true, iosExperimentalEnabled = true) {
     this.enabled = enabled;
@@ -17,7 +43,11 @@ export class HapticsEngine {
   setEnabled(enabled: boolean): void {
     this.enabled = enabled;
     if (!enabled && this.isSupported()) {
-      navigator.vibrate(0);
+      try {
+        navigator.vibrate(0);
+      } catch {
+        // Ignore browser gesture/permission rejections cleanly.
+      }
     }
   }
 
@@ -33,6 +63,11 @@ export class HapticsEngine {
     return this.iosExperimentalEnabled;
   }
 
+  resetTick(): void {
+    this.lastSandTickMs = 0;
+    this.pendingEvent = null;
+  }
+
   isSupported(): boolean {
     return typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function';
   }
@@ -41,6 +76,17 @@ export class HapticsEngine {
     if (typeof document === 'undefined' || !document.body) return null;
     if (this.iosSwitchLabel && document.body.contains(this.iosSwitchLabel)) {
       return this.iosSwitchLabel;
+    }
+
+    const existingInput = document.getElementById('vspvg-ios-haptic-switch');
+    if (existingInput) {
+      const existingLabel = document.querySelector<HTMLLabelElement>(
+        'label[for="vspvg-ios-haptic-switch"]'
+      );
+      if (existingLabel) {
+        this.iosSwitchLabel = existingLabel;
+        return existingLabel;
+      }
     }
 
     const wrap = document.createElement('div');
@@ -53,9 +99,11 @@ export class HapticsEngine {
     input.id = 'vspvg-ios-haptic-switch';
     input.tabIndex = -1;
     input.setAttribute('switch', '');
+    input.setAttribute('aria-hidden', 'true');
 
     const label = document.createElement('label');
     label.htmlFor = input.id;
+    label.setAttribute('aria-hidden', 'true');
 
     wrap.appendChild(input);
     wrap.appendChild(label);
@@ -89,18 +137,85 @@ export class HapticsEngine {
     }
   }
 
+  /**
+   * Queues a haptic event so multiple triggers in the same tap/sub-tick resolve
+   * to the single highest-priority tactile cue rather than clobbering one another.
+   */
+  queueEvent(event: HapticEvent): void {
+    if (!this.pendingEvent || HAPTIC_PRIORITY[event] > HAPTIC_PRIORITY[this.pendingEvent]) {
+      this.pendingEvent = event;
+    }
+  }
+
+  flushQueued(): void {
+    const ev = this.pendingEvent;
+    if (!ev) return;
+    this.pendingEvent = null;
+    switch (ev) {
+      case 'tap':
+        this.tapDispatch();
+        break;
+      case 'unblock':
+        this.unblockChime();
+        break;
+      case 'reveal':
+        this.revealPop();
+        break;
+      case 'blocked':
+        this.blockedBump();
+        break;
+      case 'lastSlot':
+        this.lastSlotWarning();
+        break;
+      case 'booster':
+        this.boosterUse();
+        break;
+      case 'busFull':
+        this.busFull();
+        break;
+      case 'gridlock':
+        this.gridlockFail();
+        break;
+      case 'win':
+        this.levelWin();
+        break;
+      case 'perfectWin':
+        this.perfectWin();
+        break;
+    }
+  }
+
   tapDispatch(): void {
     this.vibrate(12, true);
+  }
+
+  unblockChime(): void {
+    this.vibrate(8, false);
+  }
+
+  revealPop(): void {
+    this.vibrate([10, 18, 12], false);
   }
 
   blockedBump(): void {
     this.vibrate([18, 28, 18], true);
   }
 
-  sandTick(nowMs: number): void {
-    if (nowMs - this.lastSandTickMs < 110) return;
+  lastSlotWarning(): void {
+    this.vibrate([14, 18, 14], true);
+  }
+
+  sandTick(nowMs: number, fillRatio = 0): void {
+    if (!Number.isFinite(nowMs)) return;
+    // Reset cleanly if callers switch between epoch Date.now() and monotonic performance.now()
+    if (nowMs < this.lastSandTickMs) {
+      this.lastSandTickMs = 0;
+    }
+    const clampedFill = Math.max(0, Math.min(1, fillRatio));
+    const minIntervalMs = 130 - clampedFill * 45; // 130ms -> 85ms as hopper approaches full
+    if (nowMs - this.lastSandTickMs < minIntervalMs) return;
     this.lastSandTickMs = nowMs;
-    this.vibrate(6, false);
+    this.vibrate(9, false);
   }
 
   busFull(): void {
@@ -113,6 +228,10 @@ export class HapticsEngine {
 
   levelWin(): void {
     this.vibrate([20, 40, 20, 40, 45], false);
+  }
+
+  perfectWin(): void {
+    this.vibrate([18, 30, 18, 30, 24, 34, 52], false);
   }
 
   gridlockFail(): void {

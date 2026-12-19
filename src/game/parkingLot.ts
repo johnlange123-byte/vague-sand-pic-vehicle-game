@@ -7,6 +7,16 @@ export interface PathCheckResult {
   exitCell: { x: number; y: number };
 }
 
+export function createRng(seed: number): () => number {
+  let state = seed >>> 0 || 1;
+  return () => {
+    let t = (state += 0x6d2b79f5);
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
 export function getDirDelta(dir: Dir): { dx: number; dy: number } {
   switch (dir) {
     case 'N':
@@ -45,20 +55,45 @@ export function getBusNoseCell(bus: Pick<Bus, 'x' | 'y' | 'length' | 'dir'>): { 
   }
 }
 
-export function checkBusPath(
+/**
+ * Assigns `'car'` vs `'pickup'` strictly across length-2 vehicles by sorted capacity percentile
+ * so `max(car) <= min(pickup)` holds at any grid resolution (zero hardcoded grain caps).
+ */
+export function classifyLength2Kinds(buses: Bus[]): void {
+  const len2 = buses
+    .map((b, idx) => ({ idx, cap: b.capacity, len: b.length }))
+    .filter((item) => item.len === 2)
+    .sort((a, b) => a.cap - b.cap);
+
+  if (len2.length === 0) return;
+  const carCount = Math.ceil(len2.length * 0.58);
+  const cutoff = len2[Math.max(0, Math.min(len2.length - 1, carCount - 1))]!.cap;
+  const maxCarCap = len2.length > 1 ? Math.min(cutoff, len2[len2.length - 1]!.cap - 1) : cutoff;
+
+  for (const item of len2) {
+    const b = buses[item.idx]!;
+    b.kind = item.cap > maxCarCap ? 'pickup' : 'car';
+  }
+}
+
+function writeBusOccupancy(grid: Int16Array, bus: Bus, cols: number, rows: number, val: number): void {
+  const vertical = bus.dir === 'N' || bus.dir === 'S';
+  for (let i = 0; i < bus.length; i++) {
+    const cx = vertical ? bus.x : bus.x + i;
+    const cy = vertical ? bus.y + i : bus.y;
+    if (cx >= 0 && cx < cols && cy >= 0 && cy < rows) {
+      grid[cy * cols + cx] = val;
+    }
+  }
+}
+
+function checkRayAgainstGrid(
   bus: Bus,
-  parkedBuses: readonly Bus[],
+  grid: Int16Array,
+  buses: readonly Bus[],
   cols: number,
   rows: number
 ): PathCheckResult {
-  const occupied = new Map<string, string>();
-  for (const other of parkedBuses) {
-    if (other.id === bus.id) continue;
-    for (const c of getBusCells(other)) {
-      occupied.set(`${c.x},${c.y}`, other.id);
-    }
-  }
-
   const { dx, dy } = getDirDelta(bus.dir);
   const nose = getBusNoseCell(bus);
   let cx = nose.x;
@@ -76,11 +111,11 @@ export function checkBusPath(
         exitCell: { x: cx, y: cy },
       };
     }
-    const hitId = occupied.get(`${nx},${ny}`);
-    if (hitId) {
+    const hitIdx = grid[ny * cols + nx]!;
+    if (hitIdx >= 0) {
       return {
         unblocked: false,
-        blockerId: hitId,
+        blockerId: buses[hitIdx]?.id ?? null,
         clearSteps: steps,
         exitCell: { x: cx, y: cy },
       };
@@ -91,8 +126,52 @@ export function checkBusPath(
   }
 }
 
+function isRayClearInGrid(bus: Bus, grid: Int16Array, cols: number, rows: number): boolean {
+  const { dx, dy } = getDirDelta(bus.dir);
+  const nose = getBusNoseCell(bus);
+  let nx = nose.x + dx;
+  let ny = nose.y + dy;
+  while (nx >= 0 && nx < cols && ny >= 0 && ny < rows) {
+    if (grid[ny * cols + nx]! >= 0) return false;
+    nx += dx;
+    ny += dy;
+  }
+  return true;
+}
+
+export function buildOccupancyGrid(
+  parkedBuses: readonly Bus[],
+  cols: number,
+  rows: number,
+  out?: Int16Array
+): Int16Array {
+  const size = cols * rows;
+  const grid = out && out.length === size ? out : new Int16Array(size);
+  grid.fill(-1);
+  for (let i = 0; i < parkedBuses.length; i++) {
+    writeBusOccupancy(grid, parkedBuses[i]!, cols, rows, i);
+  }
+  return grid;
+}
+
+export function checkBusPath(
+  bus: Bus,
+  parkedBuses: readonly Bus[],
+  cols: number,
+  rows: number
+): PathCheckResult {
+  const grid = new Int16Array(cols * rows);
+  grid.fill(-1);
+  for (let i = 0; i < parkedBuses.length; i++) {
+    const other = parkedBuses[i]!;
+    if (other.id === bus.id) continue;
+    writeBusOccupancy(grid, other, cols, rows, i);
+  }
+  return checkRayAgainstGrid(bus, grid, parkedBuses, cols, rows);
+}
+
 /**
- * Iteratively peels unblocked buses.
+ * Iteratively peels unblocked buses using a single reused flat Int16Array occupancy grid.
  * Returns map of busId -> peel wave depth (0 = immediately clear), or null if circular deadlock exists.
  */
 export function peelParkingLot(
@@ -100,31 +179,34 @@ export function peelParkingLot(
   cols: number,
   rows: number
 ): Map<string, number> | null {
-  const remaining = [...buses];
+  const n = buses.length;
+  if (n === 0) return new Map();
+
+  const grid = buildOccupancyGrid(buses, cols, rows);
+  const alive = new Uint8Array(n);
+  alive.fill(1);
   const waveMap = new Map<string, number>();
+  let remaining = n;
   let wave = 0;
 
-  while (remaining.length > 0) {
-    const ready: Bus[] = [];
-    for (const b of remaining) {
-      if (checkBusPath(b, remaining, cols, rows).unblocked) {
-        ready.push(b);
+  while (remaining > 0) {
+    const readyIdx: number[] = [];
+    for (let i = 0; i < n; i++) {
+      if (alive[i] === 0) continue;
+      if (isRayClearInGrid(buses[i]!, grid, cols, rows)) {
+        readyIdx.push(i);
       }
     }
 
-    if (ready.length === 0) {
+    if (readyIdx.length === 0) {
       return null; // Circular deadlock
     }
 
-    const readyIds = new Set(ready.map((b) => b.id));
-    for (const b of ready) {
-      waveMap.set(b.id, wave);
-    }
-
-    for (let i = remaining.length - 1; i >= 0; i--) {
-      if (readyIds.has(remaining[i]!.id)) {
-        remaining.splice(i, 1);
-      }
+    for (const idx of readyIdx) {
+      alive[idx] = 0;
+      writeBusOccupancy(grid, buses[idx]!, cols, rows, -1);
+      waveMap.set(buses[idx]!.id, wave);
+      remaining--;
     }
     wave++;
   }
@@ -133,8 +215,35 @@ export function peelParkingLot(
 }
 
 /**
- * Shuffles colors & capacities across remaining parked buses (preserving total capacity
- * needed per color and ensuring at least one unblocked bus matches an exposed color).
+ * Returns indices of buses currently unblocked (single occupancy-grid build).
+ */
+export function findUnblockedIndices(
+  buses: readonly Bus[],
+  cols: number,
+  rows: number
+): number[] {
+  const grid = buildOccupancyGrid(buses, cols, rows);
+  const out: number[] = [];
+  for (let i = 0; i < buses.length; i++) {
+    if (isRayClearInGrid(buses[i]!, grid, cols, rows)) {
+      out.push(i);
+    }
+  }
+  return out;
+}
+
+function shuffleTier<T>(items: T[], rand: () => number): void {
+  for (let i = items.length - 1; i > 0; i--) {
+    const j = Math.floor(rand() * (i + 1));
+    const tmp = items[i]!;
+    items[i] = items[j]!;
+    items[j] = tmp;
+  }
+}
+
+/**
+ * Shuffles colors & capacities within matching vehicle-length tiers so total capacity
+ * per color never drifts and `car <= pickup <= bus` bands remain intact across resolutions.
  */
 export function rebalanceAndShuffleParkedBuses(
   parkedBuses: Bus[],
@@ -146,88 +255,100 @@ export function rebalanceAndShuffleParkedBuses(
 ): Bus[] {
   if (parkedBuses.length === 0) return [];
 
-  let state = seed >>> 0 || 1;
-  const rand = (): number => {
-    let t = (state += 0x6d2b79f5);
-    t = Math.imul(t ^ (t >>> 15), t | 1);
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-
-  // Clone buses
+  const rand = createRng(seed);
   const clones = parkedBuses.map((b) => ({ ...b }));
+  const unblockedIndices = findUnblockedIndices(clones, cols, rows);
+  const unblockedSet = new Set(unblockedIndices);
 
-  // Check if any bus is unblocked right now
-  const unblockedIndices: number[] = [];
+  // Separate indices by vehicle length tier so capacities never invert car <= pickup <= bus
+  const len2Indices: number[] = [];
+  const len3Indices: number[] = [];
   for (let i = 0; i < clones.length; i++) {
-    if (checkBusPath(clones[i]!, clones, cols, rows).unblocked) {
-      unblockedIndices.push(i);
-    }
+    if (clones[i]!.length === 3) len3Indices.push(i);
+    else len2Indices.push(i);
   }
 
-  // Collect exact (color, capacity) tokens currently on parked buses so exact totals never drift
-  const payloads = clones.map((b) => ({ color: b.color, capacity: b.capacity }));
+  const origPayloads = clones.map((b) => ({ color: b.color, capacity: b.capacity }));
+  const tierIndicesList = [len2Indices, len3Indices];
 
-  // Also ensure total payloads match neededByColor if there was any rounding, otherwise keep exact payloads
-  const sumExisting: Record<number, number> = {};
-  for (const p of payloads) {
-    sumExisting[p.color] = (sumExisting[p.color] ?? 0) + p.capacity;
-  }
-
-  const exactMatch = Object.entries(neededByColor).every(
-    ([cStr, need]) => (sumExisting[Number(cStr)] ?? 0) === need
-  );
-
-  // Shuffle payloads across parked buses, prioritizing an exposed color onto an unblocked bus
+  // Try up to 24 permutations within tiers until at least one bus changes & an unblocked bus matches exposed sand
   for (let attempt = 0; attempt < 24; attempt++) {
-    for (let i = payloads.length - 1; i > 0; i--) {
-      const j = Math.floor(rand() * (i + 1));
-      const tmp = payloads[i]!;
-      payloads[i] = payloads[j]!;
-      payloads[j] = tmp;
+    const nextPayloads = origPayloads.map((p) => ({ ...p }));
+
+    for (const tier of tierIndicesList) {
+      if (tier.length <= 1) continue;
+      const tierPayloads = tier.map((idx) => nextPayloads[idx]!);
+      shuffleTier(tierPayloads, rand);
+      for (let k = 0; k < tier.length; k++) {
+        nextPayloads[tier[k]!] = tierPayloads[k]!;
+      }
     }
 
+    // Ensure at least one unblocked bus carries an exposed sand color when available
     if (unblockedIndices.length > 0 && exposedColors.size > 0) {
       const hasExposedOnClear = unblockedIndices.some((idx) =>
-        exposedColors.has(payloads[idx]!.color)
+        exposedColors.has(nextPayloads[idx]!.color)
       );
       if (!hasExposedOnClear) {
-        const exposedIdx = payloads.findIndex((p) => exposedColors.has(p.color));
-        if (exposedIdx >= 0) {
-          const targetClearIdx = unblockedIndices[Math.floor(rand() * unblockedIndices.length)]!;
-          const tmp = payloads[targetClearIdx]!;
-          payloads[targetClearIdx] = payloads[exposedIdx]!;
-          payloads[exposedIdx] = tmp;
+        let swapped = false;
+        // Prefer same-tier swap to preserve length-tier capacity bands
+        for (const tier of tierIndicesList) {
+          const clearInTier = tier.filter((idx) => unblockedSet.has(idx));
+          const exposedInTier = tier.filter((idx) => exposedColors.has(nextPayloads[idx]!.color));
+          if (clearInTier.length > 0 && exposedInTier.length > 0) {
+            const dst = clearInTier[Math.floor(rand() * clearInTier.length)]!;
+            const src = exposedInTier[Math.floor(rand() * exposedInTier.length)]!;
+            const tmp = nextPayloads[dst]!;
+            nextPayloads[dst] = nextPayloads[src]!;
+            nextPayloads[src] = tmp;
+            swapped = true;
+            break;
+          }
+        }
+        // Fallback only if exposed colors exist exclusively on a tier with zero clear exits
+        if (!swapped) {
+          const exposedIdx = nextPayloads.findIndex((p) => exposedColors.has(p.color));
+          if (exposedIdx >= 0) {
+            const targetClearIdx = unblockedIndices[Math.floor(rand() * unblockedIndices.length)]!;
+            const tmp = nextPayloads[targetClearIdx]!;
+            nextPayloads[targetClearIdx] = nextPayloads[exposedIdx]!;
+            nextPayloads[exposedIdx] = tmp;
+          }
         }
       }
     }
 
-    // Verify we actually changed at least one bus if > 1 bus
     const changed =
       clones.length <= 1 ||
       clones.some(
-        (b, i) => b.color !== payloads[i]!.color || b.capacity !== payloads[i]!.capacity
+        (b, i) => b.color !== nextPayloads[i]!.color || b.capacity !== nextPayloads[i]!.capacity
       );
-    if (changed) break;
-  }
-
-  if (exactMatch) {
-    for (let i = 0; i < clones.length; i++) {
-      clones[i]!.color = payloads[i]!.color;
-      clones[i]!.capacity = payloads[i]!.capacity;
-      if (clones[i]!.length === 2) {
-        clones[i]!.kind = payloads[i]!.capacity > 180 ? 'pickup' : 'car';
+    if (changed || attempt === 23) {
+      for (let i = 0; i < clones.length; i++) {
+        clones[i]!.color = nextPayloads[i]!.color;
+        clones[i]!.capacity = nextPayloads[i]!.capacity;
       }
-    }
-  } else {
-    for (let i = 0; i < clones.length; i++) {
-      clones[i]!.color = payloads[i]!.color;
-      clones[i]!.capacity = payloads[i]!.capacity;
-      if (clones[i]!.length === 2) {
-        clones[i]!.kind = payloads[i]!.capacity > 180 ? 'pickup' : 'car';
-      }
+      break;
     }
   }
 
+  // Reconcile any color-sum drift against neededByColor so shuffle never leaves impossible totals
+  const sumExisting: Record<number, number> = {};
+  for (const b of clones) {
+    sumExisting[b.color] = (sumExisting[b.color] ?? 0) + b.capacity;
+  }
+  for (const [cStr, need] of Object.entries(neededByColor)) {
+    const c = Number(cStr);
+    const diff = need - (sumExisting[c] ?? 0);
+    if (diff === 0) continue;
+    const candidates = clones.filter((b) => b.color === c).sort((a, b) => b.capacity - a.capacity);
+    if (candidates.length > 0) {
+      const target = candidates[0]!;
+      target.capacity = Math.max(1, target.capacity + diff);
+      sumExisting[c] = (sumExisting[c] ?? 0) + diff;
+    }
+  }
+
+  classifyLength2Kinds(clones);
   return clones;
 }

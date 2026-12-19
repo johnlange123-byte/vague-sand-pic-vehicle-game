@@ -1,7 +1,15 @@
 import './styles.css';
 import { GameEngine } from './game/engine';
 import { HapticsEngine } from './game/haptics';
-import { CAMPAIGN_LEVEL_COUNT, getLevel, listCampaignMeta } from './game/levels';
+import {
+  CAMPAIGN_LEVEL_COUNT,
+  formatUtcDateKey,
+  getChapterMeta,
+  getDailyLevel,
+  getLevel,
+  isDailyLevelId,
+  listCampaignMeta,
+} from './game/levels';
 import { imageDataToSandLevel, type PhotoDifficulty } from './game/photoToLevel';
 import {
   computeStageExitPads,
@@ -9,7 +17,14 @@ import {
   GameRenderer,
   renderSandPreview,
 } from './game/renderer';
-import type { LevelDef, SaveData } from './game/types';
+import {
+  type DailyBestEntry,
+  type LevelDef,
+  type MedalTier,
+  type RunAssists,
+  type SaveData,
+  SCORE_PENALTIES,
+} from './game/types';
 import { ICONS } from './ui/icons';
 import {
   buildFeedbackPayload,
@@ -26,11 +41,13 @@ import {
   decodeSaveCode,
   detectInAppBrowser,
   encodeSaveCode,
+  hasSaveChanged,
   hydrateRunFromIdb,
   hydrateSaveFromIdb,
   isLocalStorageAvailable,
   loadRunState,
   loadSaveData,
+  medalRank,
   mergeSaveData,
   requestPersistentStorage,
   resetSaveData,
@@ -50,7 +67,9 @@ let save: SaveData = loadSaveData();
 const initialRun = loadRunState();
 const initialLevelId = initialRun ? initialRun.levelId : (save.currentLevelId ?? save.highestUnlocked);
 const haptics = new HapticsEngine(save.hapticsEnabled, save.iosHapticsEnabled);
-const engine = new GameEngine(getLevel(initialLevelId), haptics);
+const engine = new GameEngine(getLevel(initialLevelId), haptics, {
+  ironman: Boolean(save.ironmanMode),
+});
 engine.reducedMotion = save.reducedMotion;
 const renderer = new GameRenderer();
 
@@ -65,25 +84,29 @@ app.innerHTML = `
           ${ICONS.menu}
         </button>
         <button type="button" class="level-trigger" id="btn-levels" aria-label="Select level">
-          <span class="level-label" id="hud-level-label">Level 1 · Sunset Bands</span>
+          <span class="level-label" id="hud-level-label">Level 1</span>
+          <span class="hud-ironman-tag" id="hud-ironman-tag" hidden>IM</span>
           ${ICONS.chevronDown}
         </button>
       </div>
       <div class="top-right">
-        <div class="progress-pill" id="hud-pct">0%</div>
-        <button type="button" class="icon-btn" id="btn-haptics" aria-label="Toggle haptics" aria-pressed="${String(save.hapticsEnabled)}" title="Haptics">
-          ${save.hapticsEnabled ? ICONS.hapticsOn : ICONS.hapticsOff}
-        </button>
+        <span class="hud-combo-chip" id="hud-combo" hidden>×2</span>
+        <div class="progress-pill" id="hud-progress-pill">
+          <span id="hud-pct">0%</span>
+          <span class="hud-par-sep" aria-hidden="true">|</span>
+          <span class="hud-par-val" id="hud-par">0/0w</span>
+        </div>
         <button type="button" class="icon-btn" id="btn-restart" aria-label="Restart level" title="Restart">
           ${ICONS.restart}
         </button>
       </div>
     </header>
 
-    <div class="toast-hint" id="toast-hint"></div>
+    <div class="toast-hint" id="toast-hint" role="status" aria-live="polite"></div>
 
     <main class="stage-wrap" id="stage-wrap">
       <canvas class="stage-canvas" id="stage-canvas"></canvas>
+      <div class="lift-banner" id="lift-banner" hidden>Tap any vehicle to lift onto the road</div>
     </main>
 
     <footer class="booster-bar">
@@ -113,10 +136,16 @@ app.innerHTML = `
     <section class="menu-screen" id="screen-menu" aria-label="Main menu">
       <div class="menu-top">
         <div class="menu-brand">
-          <h1 class="menu-title">Vague Sand Pic Vehicle Game</h1>
-          <p class="menu-tagline">Falling-sand traffic puzzle</p>
+          <div class="menu-brand-row">
+            <img class="menu-brand-mark" src="./icon.svg" alt="" width="24" height="24" />
+            <h1 class="menu-title">Sand Pic</h1>
+          </div>
+          <p class="menu-tagline">Vague falling-sand traffic puzzle</p>
         </div>
-        <div class="menu-progress-chip" id="menu-progress-chip">0 / ${CAMPAIGN_LEVEL_COUNT}</div>
+        <div class="menu-chips-col">
+          <div class="menu-progress-chip" id="menu-progress-chip">0 / ${CAMPAIGN_LEVEL_COUNT}</div>
+          <div class="menu-streak-chip" id="menu-streak-chip" hidden>Streak 1d</div>
+        </div>
       </div>
 
       <div class="storage-notice" id="storage-notice" hidden>
@@ -128,7 +157,7 @@ app.innerHTML = `
 
       <div class="menu-stage-card">
         <div class="menu-stage-meta">
-          <span class="menu-stage-name" id="menu-stage-name">Level 1 · Sunset Bands</span>
+          <span class="menu-stage-name" id="menu-stage-name">Level 1</span>
           <span class="menu-stage-badge" id="menu-stage-badge">Ready</span>
         </div>
         <div class="menu-preview-frame">
@@ -138,6 +167,13 @@ app.innerHTML = `
 
       <div class="menu-actions">
         <button type="button" class="menu-primary-btn" id="btn-menu-play">Start level 1</button>
+        <button type="button" class="menu-daily-btn" id="btn-menu-daily">
+          <span class="menu-daily-left">
+            ${ICONS.calendar}
+            <span id="menu-daily-label">Daily puzzle</span>
+          </span>
+          <span class="menu-daily-meta" id="menu-daily-meta">Ready</span>
+        </button>
         <div class="menu-grid-row">
           <button type="button" class="menu-tile-btn" id="btn-menu-levels">
             ${ICONS.grid}
@@ -177,29 +213,43 @@ app.innerHTML = `
         <div class="modal-header">
           <h2 class="modal-title" id="win-title">Level cleared</h2>
         </div>
-        <p class="modal-subtitle" id="win-subtitle">Sunset Bands</p>
+        <p class="modal-subtitle" id="win-subtitle"></p>
+        <div class="medal-strip" aria-label="Medals earned">
+          <span class="medal-slot" id="medal-bronze">Bronze</span>
+          <span class="medal-slot" id="medal-silver">Silver</span>
+          <span class="medal-slot" id="medal-gold">Gold</span>
+        </div>
         <div class="win-score-card">
           <div class="win-score-main">
             <span class="win-score-label">Stage score</span>
             <div class="win-score-row">
               <span class="win-score-num" id="win-score-val">100</span>
-              <span class="perfect-pill" id="win-perfect-pill">Perfect</span>
+              <span class="perfect-pill" id="win-perfect-pill">Purist</span>
             </div>
           </div>
-          <span class="win-score-note" id="win-score-note">0 extra slots added</span>
+          <span class="win-score-note" id="win-score-note"></span>
         </div>
-        <div class="stats-row">
+        <div class="stats-row is-triple">
           <div class="stat-box">
-            <span class="stat-label">Dispatches</span>
-            <span class="stat-value" id="win-moves">0</span>
+            <span class="stat-label">Wraps</span>
+            <span class="stat-value" id="win-wraps">0</span>
           </div>
           <div class="stat-box">
             <span class="stat-label">Time</span>
             <span class="stat-value" id="win-time">0s</span>
           </div>
+          <div class="stat-box">
+            <span class="stat-label">Blocked</span>
+            <span class="stat-value" id="win-blocked">0</span>
+          </div>
+        </div>
+        <div class="win-delta-row" id="win-delta-row" hidden>
+          <span id="win-delta-left"></span>
+          <span id="win-delta-right"></span>
         </div>
         <div class="btn-row">
           <button type="button" class="btn-primary" id="btn-next-level">Next level</button>
+          <button type="button" class="btn-secondary" id="btn-copy-challenge">Copy challenge</button>
           <button type="button" class="btn-secondary" id="btn-replay-win">Replay level</button>
           <button type="button" class="btn-secondary" id="btn-win-menu">Back to menu</button>
         </div>
@@ -231,7 +281,7 @@ app.innerHTML = `
             ${ICONS.close}
           </button>
         </div>
-        <p class="modal-subtitle" id="levels-subtitle">Cleared 0 of ${CAMPAIGN_LEVEL_COUNT} stages. Every stage is winnable without boosters.</p>
+        <p class="modal-subtitle" id="levels-subtitle">Every stage is winnable without boosters.</p>
         <div class="chapter-list" id="level-grid"></div>
         <button type="button" class="btn-secondary" id="btn-endless-next">Play endless mosaic</button>
       </div>
@@ -246,26 +296,47 @@ app.innerHTML = `
             ${ICONS.close}
           </button>
         </div>
-        <p class="modal-subtitle" id="scores-subtitle" hidden></p>
-        <div class="stats-row">
-          <div class="stat-box">
-            <span class="stat-label">Campaign cleared</span>
-            <span class="stat-value" id="score-campaign">0 / ${CAMPAIGN_LEVEL_COUNT}</span>
-          </div>
-          <div class="stat-box">
-            <span class="stat-label">Perfect clears</span>
-            <span class="stat-value" id="score-perfect">0</span>
-          </div>
-          <div class="stat-box">
-            <span class="stat-label">Total score</span>
-            <span class="stat-value" id="score-total-pts">0</span>
-          </div>
-          <div class="stat-box">
-            <span class="stat-label">Fastest clear</span>
-            <span class="stat-value" id="score-fastest">—</span>
-          </div>
+        <div class="segmented is-two" id="scores-tab-seg">
+          <button type="button" class="seg-btn is-active" data-tab="personal">Personal</button>
+          <button type="button" class="seg-btn" data-tab="daily">Daily</button>
         </div>
-        <div class="scores-list" id="scores-list"></div>
+        <p class="modal-subtitle" id="scores-subtitle" hidden></p>
+        <div class="modal-tab-pane" id="scores-personal-view">
+          <div class="stats-row">
+            <div class="stat-box">
+              <span class="stat-label">Campaign cleared</span>
+              <span class="stat-value" id="score-campaign">0 / ${CAMPAIGN_LEVEL_COUNT}</span>
+            </div>
+            <div class="stat-box">
+              <span class="stat-label">Gold clears</span>
+              <span class="stat-value" id="score-perfect">0</span>
+            </div>
+            <div class="stat-box">
+              <span class="stat-label">Total score</span>
+              <span class="stat-value" id="score-total-pts">0</span>
+            </div>
+            <div class="stat-box">
+              <span class="stat-label">Fastest clear</span>
+              <span class="stat-value" id="score-fastest">—</span>
+            </div>
+          </div>
+          <div class="scores-list" id="scores-list"></div>
+        </div>
+        <div class="modal-tab-pane" id="scores-daily-view" hidden>
+          <div class="stats-row">
+            <div class="stat-box">
+              <span class="stat-label">Daily streak</span>
+              <span class="stat-value" id="daily-streak-val">0d</span>
+            </div>
+            <div class="stat-box">
+              <span class="stat-label">Dailies cleared</span>
+              <span class="stat-value" id="daily-cleared-val">0</span>
+            </div>
+          </div>
+          <div class="scores-list" id="daily-scores-list"></div>
+          <button type="button" class="btn-primary" id="btn-scores-play-daily">Play today's daily</button>
+        </div>
+        <div class="scores-future-note">Global leaderboard rankings are planned for a future update. Scores stay local on this device for now.</div>
       </div>
     </div>
 
@@ -311,6 +382,29 @@ app.innerHTML = `
               <span class="switch-thumb"></span>
             </button>
           </div>
+
+          <div class="setting-row">
+            <div class="setting-copy">
+              <span class="setting-label">Colorblind marks</span>
+              <span class="setting-desc">Adds distinct shapes and grain weaves per sand color</span>
+            </div>
+            <button type="button" class="switch-btn" id="sw-colorblind" role="switch" aria-checked="false" aria-label="Toggle colorblind marks">
+              <span class="switch-thumb"></span>
+            </button>
+          </div>
+
+          <div class="setting-row">
+            <div class="setting-copy">
+              <div class="setting-label-row">
+                <span class="setting-label">Ironman mode</span>
+                <span class="setting-tag">Strict</span>
+              </div>
+              <span class="setting-desc">One fewer road slot (floor 3), disables Undo and boosters</span>
+            </div>
+            <button type="button" class="switch-btn" id="sw-ironman" role="switch" aria-checked="false" aria-label="Toggle ironman mode">
+              <span class="switch-thumb"></span>
+            </button>
+          </div>
         </div>
 
         <div class="save-transfer-card">
@@ -324,7 +418,7 @@ app.innerHTML = `
               type="text"
               class="save-code-input"
               id="input-save-code"
-              placeholder="Paste SAND1-... code"
+              placeholder="Paste SAND1-..."
               aria-label="Paste save code"
               autocomplete="off"
               spellcheck="false"
@@ -382,7 +476,7 @@ app.innerHTML = `
             ${ICONS.close}
           </button>
         </div>
-        <p class="modal-subtitle">Share an idea, level tweak, or bug. Stage details are included automatically.</p>
+        <p class="modal-subtitle">Share an idea, level tweak, or bug. Stage details are attached automatically.</p>
         <div class="feedback-form">
           <div class="segmented" id="feedback-cat-seg">
             <button type="button" class="seg-btn is-active" data-cat="idea">Idea</button>
@@ -406,7 +500,7 @@ app.innerHTML = `
           </div>
         </div>
         <div class="feedback-history" id="feedback-history" hidden>
-          <span class="feedback-history-title">Recently sent on this device</span>
+          <span class="feedback-history-title">Recently saved on this device</span>
           <div id="feedback-history-list"></div>
         </div>
       </div>
@@ -414,119 +508,149 @@ app.innerHTML = `
   </div>
 `;
 
-const canvas = document.getElementById('stage-canvas') as HTMLCanvasElement;
-const stageWrap = document.getElementById('stage-wrap') as HTMLElement;
+const el = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
+
+const canvas = el<HTMLCanvasElement>('stage-canvas');
+const stageWrap = el<HTMLElement>('stage-wrap');
 const ctx = canvas.getContext('2d');
 if (!ctx) throw new Error('2D canvas unavailable');
 
-const hudLevelLabel = document.getElementById('hud-level-label') as HTMLElement;
-const hudPct = document.getElementById('hud-pct') as HTMLElement;
-const toastEl = document.getElementById('toast-hint') as HTMLElement;
+const hudLevelLabel = el('hud-level-label');
+const hudIronmanTag = el('hud-ironman-tag');
+const hudCombo = el('hud-combo');
+const hudPct = el('hud-pct');
+const hudPar = el('hud-par');
+const toastEl = el('toast-hint');
+const liftBanner = el('lift-banner');
 
-const btnMenu = document.getElementById('btn-menu') as HTMLButtonElement;
-const btnLevels = document.getElementById('btn-levels') as HTMLButtonElement;
-const btnHaptics = document.getElementById('btn-haptics') as HTMLButtonElement;
-const btnRestart = document.getElementById('btn-restart') as HTMLButtonElement;
+const btnMenu = el<HTMLButtonElement>('btn-menu');
+const btnLevels = el<HTMLButtonElement>('btn-levels');
+const btnRestart = el<HTMLButtonElement>('btn-restart');
 
-const btnUndo = document.getElementById('btn-undo') as HTMLButtonElement;
-const btnLift = document.getElementById('btn-lift') as HTMLButtonElement;
-const btnSlot = document.getElementById('btn-slot') as HTMLButtonElement;
-const btnShuffle = document.getElementById('btn-shuffle') as HTMLButtonElement;
+const btnUndo = el<HTMLButtonElement>('btn-undo');
+const btnLift = el<HTMLButtonElement>('btn-lift');
+const btnSlot = el<HTMLButtonElement>('btn-slot');
+const btnShuffle = el<HTMLButtonElement>('btn-shuffle');
 
-const countUndo = document.getElementById('count-undo') as HTMLElement;
-const countLift = document.getElementById('count-lift') as HTMLElement;
-const countSlot = document.getElementById('count-slot') as HTMLElement;
-const countShuffle = document.getElementById('count-shuffle') as HTMLElement;
+const countUndo = el('count-undo');
+const countLift = el('count-lift');
+const countSlot = el('count-slot');
+const countShuffle = el('count-shuffle');
 
 // Home Menu elements
-const screenMenu = document.getElementById('screen-menu') as HTMLElement;
-const storageNotice = document.getElementById('storage-notice') as HTMLElement;
-const storageNoticeText = document.getElementById('storage-notice-text') as HTMLElement;
-const btnCloseNotice = document.getElementById('btn-close-notice') as HTMLButtonElement;
-const menuProgressChip = document.getElementById('menu-progress-chip') as HTMLElement;
-const menuStageName = document.getElementById('menu-stage-name') as HTMLElement;
-const menuStageBadge = document.getElementById('menu-stage-badge') as HTMLElement;
-const menuPreviewCanvas = document.getElementById('menu-preview-canvas') as HTMLCanvasElement;
-const btnMenuPlay = document.getElementById('btn-menu-play') as HTMLButtonElement;
-const btnMenuLevels = document.getElementById('btn-menu-levels') as HTMLButtonElement;
-const btnMenuPhoto = document.getElementById('btn-menu-photo') as HTMLButtonElement;
-const btnMenuScores = document.getElementById('btn-menu-scores') as HTMLButtonElement;
-const btnMenuSettings = document.getElementById('btn-menu-settings') as HTMLButtonElement;
-const btnMenuFeedback = document.getElementById('btn-menu-feedback') as HTMLButtonElement;
-const btnMenuExit = document.getElementById('btn-menu-exit') as HTMLButtonElement;
+const screenMenu = el('screen-menu');
+const storageNotice = el('storage-notice');
+const storageNoticeText = el('storage-notice-text');
+const btnCloseNotice = el<HTMLButtonElement>('btn-close-notice');
+const menuProgressChip = el('menu-progress-chip');
+const menuStreakChip = el('menu-streak-chip');
+const menuStageName = el('menu-stage-name');
+const menuStageBadge = el('menu-stage-badge');
+const menuPreviewCanvas = el<HTMLCanvasElement>('menu-preview-canvas');
+const btnMenuPlay = el<HTMLButtonElement>('btn-menu-play');
+const btnMenuDaily = el<HTMLButtonElement>('btn-menu-daily');
+const menuDailyLabel = el('menu-daily-label');
+const menuDailyMeta = el('menu-daily-meta');
+const btnMenuLevels = el<HTMLButtonElement>('btn-menu-levels');
+const btnMenuPhoto = el<HTMLButtonElement>('btn-menu-photo');
+const btnMenuScores = el<HTMLButtonElement>('btn-menu-scores');
+const btnMenuSettings = el<HTMLButtonElement>('btn-menu-settings');
+const btnMenuFeedback = el<HTMLButtonElement>('btn-menu-feedback');
+const btnMenuExit = el<HTMLButtonElement>('btn-menu-exit');
 
 // Win & Gridlock modals
-const modalWin = document.getElementById('modal-win') as HTMLElement;
-const winSubtitle = document.getElementById('win-subtitle') as HTMLElement;
-const winScoreVal = document.getElementById('win-score-val') as HTMLElement;
-const winPerfectPill = document.getElementById('win-perfect-pill') as HTMLElement;
-const winScoreNote = document.getElementById('win-score-note') as HTMLElement;
-const winMoves = document.getElementById('win-moves') as HTMLElement;
-const winTime = document.getElementById('win-time') as HTMLElement;
-const btnNextLevel = document.getElementById('btn-next-level') as HTMLButtonElement;
-const btnReplayWin = document.getElementById('btn-replay-win') as HTMLButtonElement;
-const btnWinMenu = document.getElementById('btn-win-menu') as HTMLButtonElement;
+const modalWin = el('modal-win');
+const winSubtitle = el('win-subtitle');
+const medalBronze = el('medal-bronze');
+const medalSilver = el('medal-silver');
+const medalGold = el('medal-gold');
+const winScoreVal = el('win-score-val');
+const winPerfectPill = el('win-perfect-pill');
+const winScoreNote = el('win-score-note');
+const winWraps = el('win-wraps');
+const winTime = el('win-time');
+const winBlocked = el('win-blocked');
+const winDeltaRow = el('win-delta-row');
+const winDeltaLeft = el('win-delta-left');
+const winDeltaRight = el('win-delta-right');
+const btnNextLevel = el<HTMLButtonElement>('btn-next-level');
+const btnCopyChallenge = el<HTMLButtonElement>('btn-copy-challenge');
+const btnReplayWin = el<HTMLButtonElement>('btn-replay-win');
+const btnWinMenu = el<HTMLButtonElement>('btn-win-menu');
 
-const modalGridlock = document.getElementById('modal-gridlock') as HTMLElement;
-const btnLockUndo = document.getElementById('btn-lock-undo') as HTMLButtonElement;
-const btnLockSlot = document.getElementById('btn-lock-slot') as HTMLButtonElement;
-const btnLockRestart = document.getElementById('btn-lock-restart') as HTMLButtonElement;
-const btnLockMenu = document.getElementById('btn-lock-menu') as HTMLButtonElement;
+const modalGridlock = el('modal-gridlock');
+const btnLockUndo = el<HTMLButtonElement>('btn-lock-undo');
+const btnLockSlot = el<HTMLButtonElement>('btn-lock-slot');
+const btnLockRestart = el<HTMLButtonElement>('btn-lock-restart');
+const btnLockMenu = el<HTMLButtonElement>('btn-lock-menu');
 
 // Levels modal
-const modalLevels = document.getElementById('modal-levels') as HTMLElement;
-const levelsSubtitle = document.getElementById('levels-subtitle') as HTMLElement;
-const levelGrid = document.getElementById('level-grid') as HTMLElement;
-const btnCloseLevels = document.getElementById('btn-close-levels') as HTMLButtonElement;
-const btnEndlessNext = document.getElementById('btn-endless-next') as HTMLButtonElement;
+const modalLevels = el('modal-levels');
+const levelsSubtitle = el('levels-subtitle');
+const levelGrid = el('level-grid');
+const btnCloseLevels = el<HTMLButtonElement>('btn-close-levels');
+const btnEndlessNext = el<HTMLButtonElement>('btn-endless-next');
 
 // Scores modal
-const modalScores = document.getElementById('modal-scores') as HTMLElement;
-const btnCloseScores = document.getElementById('btn-close-scores') as HTMLButtonElement;
-const scoresSubtitle = document.getElementById('scores-subtitle') as HTMLElement;
-const scoreCampaign = document.getElementById('score-campaign') as HTMLElement;
-const scorePerfect = document.getElementById('score-perfect') as HTMLElement;
-const scoreTotalPts = document.getElementById('score-total-pts') as HTMLElement;
-const scoreFastest = document.getElementById('score-fastest') as HTMLElement;
-const scoresList = document.getElementById('scores-list') as HTMLElement;
+const modalScores = el('modal-scores');
+const btnCloseScores = el<HTMLButtonElement>('btn-close-scores');
+const scoresSubtitle = el('scores-subtitle');
+const scoresPersonalView = el('scores-personal-view');
+const scoresDailyView = el('scores-daily-view');
+const scoreCampaign = el('score-campaign');
+const scorePerfect = el('score-perfect');
+const scoreTotalPts = el('score-total-pts');
+const scoreFastest = el('score-fastest');
+const scoresList = el('scores-list');
+const dailyStreakVal = el('daily-streak-val');
+const dailyClearedVal = el('daily-cleared-val');
+const dailyScoresList = el('daily-scores-list');
+const btnScoresPlayDaily = el<HTMLButtonElement>('btn-scores-play-daily');
 
 // Settings modal
-const modalSettings = document.getElementById('modal-settings') as HTMLElement;
-const btnCloseSettings = document.getElementById('btn-close-settings') as HTMLButtonElement;
-const swHaptics = document.getElementById('sw-haptics') as HTMLButtonElement;
-const swIosHaptics = document.getElementById('sw-ios-haptics') as HTMLButtonElement;
-const swReducedMotion = document.getElementById('sw-reduced-motion') as HTMLButtonElement;
-const btnResetRequest = document.getElementById('btn-reset-request') as HTMLButtonElement;
-const resetConfirmRow = document.getElementById('reset-confirm-row') as HTMLElement;
-const btnResetCancel = document.getElementById('btn-reset-cancel') as HTMLButtonElement;
-const btnResetConfirm = document.getElementById('btn-reset-confirm') as HTMLButtonElement;
-const btnCopySaveCode = document.getElementById('btn-copy-save-code') as HTMLButtonElement;
-const inputSaveCode = document.getElementById('input-save-code') as HTMLInputElement;
-const btnLoadSaveCode = document.getElementById('btn-load-save-code') as HTMLButtonElement;
-const btnSettingsFeedback = document.getElementById('btn-settings-feedback') as HTMLButtonElement;
+const modalSettings = el('modal-settings');
+const btnCloseSettings = el<HTMLButtonElement>('btn-close-settings');
+const swHaptics = el<HTMLButtonElement>('sw-haptics');
+const swIosHaptics = el<HTMLButtonElement>('sw-ios-haptics');
+const swReducedMotion = el<HTMLButtonElement>('sw-reduced-motion');
+const swColorblind = el<HTMLButtonElement>('sw-colorblind');
+const swIronman = el<HTMLButtonElement>('sw-ironman');
+const btnResetRequest = el<HTMLButtonElement>('btn-reset-request');
+const resetConfirmRow = el('reset-confirm-row');
+const btnResetCancel = el<HTMLButtonElement>('btn-reset-cancel');
+const btnResetConfirm = el<HTMLButtonElement>('btn-reset-confirm');
+const btnCopySaveCode = el<HTMLButtonElement>('btn-copy-save-code');
+const inputSaveCode = el<HTMLInputElement>('input-save-code');
+const btnLoadSaveCode = el<HTMLButtonElement>('btn-load-save-code');
+const btnSettingsFeedback = el<HTMLButtonElement>('btn-settings-feedback');
 
 // Feedback modal
-const modalFeedback = document.getElementById('modal-feedback') as HTMLElement;
-const btnCloseFeedback = document.getElementById('btn-close-feedback') as HTMLButtonElement;
-const feedbackTextarea = document.getElementById('feedback-textarea') as HTMLTextAreaElement;
-const feedbackContextChip = document.getElementById('feedback-context-chip') as HTMLElement;
-const feedbackCharCount = document.getElementById('feedback-char-count') as HTMLElement;
-const btnFeedbackSend = document.getElementById('btn-feedback-send') as HTMLButtonElement;
-const btnFeedbackCopy = document.getElementById('btn-feedback-copy') as HTMLButtonElement;
-const btnFeedbackGithub = document.getElementById('btn-feedback-github') as HTMLButtonElement;
-const feedbackHistoryWrap = document.getElementById('feedback-history') as HTMLElement;
-const feedbackHistoryList = document.getElementById('feedback-history-list') as HTMLElement;
+const modalFeedback = el('modal-feedback');
+const btnCloseFeedback = el<HTMLButtonElement>('btn-close-feedback');
+const feedbackTextarea = el<HTMLTextAreaElement>('feedback-textarea');
+const feedbackContextChip = el('feedback-context-chip');
+const feedbackCharCount = el('feedback-char-count');
+const btnFeedbackSend = el<HTMLButtonElement>('btn-feedback-send');
+const btnFeedbackCopy = el<HTMLButtonElement>('btn-feedback-copy');
+const btnFeedbackGithub = el<HTMLButtonElement>('btn-feedback-github');
+const feedbackHistoryWrap = el('feedback-history');
+const feedbackHistoryList = el('feedback-history-list');
 
 // Photo modal
-const modalPhoto = document.getElementById('modal-photo') as HTMLElement;
-const btnClosePhoto = document.getElementById('btn-close-photo') as HTMLButtonElement;
-const photoFileInput = document.getElementById('photo-file-input') as HTMLInputElement;
-const btnPickPhoto = document.getElementById('btn-pick-photo') as HTMLButtonElement;
-const photoPreviewBox = document.getElementById('photo-preview-box') as HTMLElement;
-const btnPlayPhoto = document.getElementById('btn-play-photo') as HTMLButtonElement;
+const modalPhoto = el('modal-photo');
+const btnClosePhoto = el<HTMLButtonElement>('btn-close-photo');
+const photoFileInput = el<HTMLInputElement>('photo-file-input');
+const btnPickPhoto = el<HTMLButtonElement>('btn-pick-photo');
+const photoPreviewBox = el('photo-preview-box');
+const btnPlayPhoto = el<HTMLButtonElement>('btn-play-photo');
 
 let menuOpen = true;
 let hasStartedRun = false;
+let canvasDirty = true;
+let scoresTab: 'personal' | 'daily' = 'personal';
+let lastWinDeltaText = '';
+let lastWinSummaryText = '';
+
 if (initialRun && engine.restoreRunState(initialRun)) {
   hasStartedRun = true;
 }
@@ -538,7 +662,7 @@ function showToast(msg: string): void {
   if (toastTimer !== null) window.clearTimeout(toastTimer);
   toastTimer = window.setTimeout(() => {
     toastEl.classList.remove('is-visible');
-  }, 1500);
+  }, 1600);
 }
 
 let storageWarnShown = false;
@@ -547,6 +671,86 @@ function notifyStorageWrite(ok: boolean): void {
     storageWarnShown = true;
     showToast('Browser storage blocked — copy Save Code in Settings');
   }
+}
+
+async function copyText(text: string): Promise<boolean> {
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch {
+    // Fallback below
+  }
+  return false;
+}
+
+function wireSegmentedGroup(
+  containerId: string,
+  attr: string,
+  onSelect: (value: string) => void
+): void {
+  const container = document.getElementById(containerId);
+  if (!container) return;
+  container.addEventListener('click', (e) => {
+    const btn = (e.target as HTMLElement).closest<HTMLButtonElement>(`[data-${attr}]`);
+    if (!btn) return;
+    container
+      .querySelectorAll('.seg-btn')
+      .forEach((b) => b.classList.toggle('is-active', b === btn));
+    onSelect(btn.dataset[attr] ?? '');
+  });
+}
+
+function appendStaticIcon(parent: HTMLElement, className: string, svg: string, title?: string): void {
+  const span = document.createElement('span');
+  span.className = className;
+  if (title) span.title = title;
+  span.innerHTML = svg;
+  parent.appendChild(span);
+}
+
+function getPreviousUtcDateKey(dateKey: string): string {
+  const [y, m, d] = dateKey.split('-').map(Number);
+  if (!y || !m || !d) return '';
+  const dt = new Date(Date.UTC(y, m - 1, d - 1));
+  return formatUtcDateKey(dt);
+}
+
+function formatAssistBreakdown(assists: RunAssists): string {
+  const parts: string[] = [];
+  if (assists.extraSlots > 0) {
+    parts.push(`${assists.extraSlots} slot${assists.extraSlots === 1 ? '' : 's'} (-${assists.extraSlots * SCORE_PENALTIES.extraSlot})`);
+  }
+  if (assists.lifts > 0) {
+    parts.push(`${assists.lifts} lift${assists.lifts === 1 ? '' : 's'} (-${assists.lifts * SCORE_PENALTIES.lift})`);
+  }
+  if (assists.shuffles > 0) {
+    parts.push(`${assists.shuffles} shuffle${assists.shuffles === 1 ? '' : 's'} (-${assists.shuffles * SCORE_PENALTIES.shuffle})`);
+  }
+  if (assists.undos > 0) {
+    parts.push(`${assists.undos} undo${assists.undos === 1 ? '' : 's'} (-${assists.undos * SCORE_PENALTIES.undo})`);
+  }
+  return parts.length > 0 ? parts.join(' · ') : 'Zero assists · Purist clear';
+}
+
+function formatMedalLabel(medal: MedalTier): string {
+  if (medal === 'gold') return 'Gold';
+  if (medal === 'silver') return 'Silver';
+  if (medal === 'bronze') return 'Bronze';
+  return 'Clear';
+}
+
+function buildChallengeSummary(): string {
+  const metrics = engine.getRunMetrics();
+  const clearSec = Math.max(1, Math.round(metrics.durationMs / 1000));
+  const tag = engine.level.dailyDate
+    ? `Daily ${engine.level.dailyDate}`
+    : engine.level.isCustom
+      ? engine.level.name
+      : `#${engine.level.id} ${engine.level.name}`;
+  const im = metrics.ironman ? ' [IM]' : '';
+  return `Sand Pic ${tag}${im} · ${formatMedalLabel(metrics.medal)} ${metrics.score} · ${metrics.roadWraps}/${metrics.parWraps}w · ${metrics.blockedTaps} blocked · ${clearSec}s`;
 }
 
 requestPersistentStorage();
@@ -586,7 +790,9 @@ function syncStageMetrics(): void {
     engine.level.config.cols,
     engine.level.config.rows
   );
-  engine.setStageMetrics(roadCellNorm, exitPads);
+  const gutterCells = layout.gutter / Math.max(1, layout.cellSize);
+  engine.setStageMetrics(roadCellNorm, exitPads, gutterCells);
+  canvasDirty = true;
 }
 
 function resizeCanvas(): void {
@@ -604,9 +810,19 @@ const ro = new ResizeObserver(resizeCanvas);
 ro.observe(stageWrap);
 resizeCanvas();
 
+if ('fonts' in document && document.fonts?.ready) {
+  void document.fonts.ready.then(() => {
+    canvasDirty = true;
+    renderer.render(ctx, cssW, cssH, dpr, engine, performance.now(), {
+      colorblindMarks: Boolean(save.colorblindMarks),
+    });
+  });
+}
+
 let winRecordedForRun = false;
 
 function formatLevelTitle(level: LevelDef): string {
+  if (level.dailyDate) return `Daily · ${level.dailyDate}`;
   return level.isCustom ? level.name : `Level ${level.id} · ${level.name}`;
 }
 
@@ -626,6 +842,26 @@ function syncMenuScreen(): void {
     (id) => id >= 1 && id <= CAMPAIGN_LEVEL_COUNT
   ).length;
   menuProgressChip.textContent = `${clearedCampaign} / ${CAMPAIGN_LEVEL_COUNT}`;
+
+  const streakCount = save.dailyStreak?.count ?? 0;
+  if (streakCount > 0) {
+    menuStreakChip.textContent = `Streak ${streakCount}d`;
+    menuStreakChip.hidden = false;
+  } else {
+    menuStreakChip.hidden = true;
+  }
+
+  const today = formatUtcDateKey();
+  const todayBest = save.dailyBestByDate?.[today];
+  menuDailyLabel.textContent = `Daily · ${today}`;
+  if (todayBest) {
+    menuDailyMeta.textContent = `${formatMedalLabel(todayBest.medal)} · ${todayBest.score}`;
+    menuDailyMeta.classList.add('is-cleared');
+  } else {
+    menuDailyMeta.textContent = 'Ready';
+    menuDailyMeta.classList.remove('is-cleared');
+  }
+
   menuStageName.textContent = formatLevelTitle(engine.level);
 
   const inProgress = isRunInProgress();
@@ -633,30 +869,35 @@ function syncMenuScreen(): void {
   if (inProgress) {
     menuStageBadge.textContent = `Paused · ${pct}%`;
     menuStageBadge.classList.add('is-paused');
-    btnMenuPlay.textContent = engine.level.isCustom
-      ? 'Resume custom stage'
-      : `Resume level ${engine.level.id}`;
+    btnMenuPlay.textContent = engine.level.dailyDate
+      ? 'Resume daily'
+      : engine.level.isCustom
+        ? 'Resume custom stage'
+        : `Resume level ${engine.level.id}`;
   } else {
-    menuStageBadge.textContent =
-      save.completedLevels.includes(engine.level.id) && !engine.level.isCustom
-        ? 'Cleared'
-        : 'Ready';
+    const isCleared =
+      !engine.level.isCustom &&
+      (engine.level.dailyDate
+        ? Boolean(save.dailyBestByDate?.[engine.level.dailyDate])
+        : save.completedLevels.includes(engine.level.id));
+    menuStageBadge.textContent = isCleared ? 'Cleared' : 'Ready';
     menuStageBadge.classList.remove('is-paused');
-    btnMenuPlay.textContent =
-      save.highestUnlocked > 1 && engine.level.id === save.highestUnlocked
+    btnMenuPlay.textContent = engine.level.dailyDate
+      ? 'Play daily'
+      : save.highestUnlocked > 1 && engine.level.id === save.highestUnlocked
         ? `Continue level ${engine.level.id}`
         : `Start level ${engine.level.id}`;
   }
 
   btnMenuExit.hidden = !inProgress;
 
-  // Render live mineral sand state onto the Home Menu hero preview card
   renderSandPreview(
     menuPreviewCanvas,
     engine.sand.cells,
     engine.sand.width,
     engine.sand.height,
-    engine.level.id * 131 + 17
+    engine.runSeed,
+    Boolean(save.colorblindMarks)
   );
 }
 
@@ -673,50 +914,78 @@ function closeMenuAndPlay(): void {
   menuOpen = false;
   screenMenu.hidden = true;
   lastTs = performance.now();
+  canvasDirty = true;
   syncHud();
+}
+
+function returnToMenuReset(): void {
+  winRecordedForRun = false;
+  hasStartedRun = false;
+  clearRunState();
+  const targetId = save.highestUnlocked;
+  save.currentLevelId = targetId;
+  notifyStorageWrite(writeSaveData(save));
+  engine.loadLevel(getLevel(targetId), { ironman: Boolean(save.ironmanMode) });
+  syncStageMetrics();
+  syncHud();
+  openMenuScreen();
 }
 
 function syncSettingsUi(): void {
   swHaptics.setAttribute('aria-checked', String(save.hapticsEnabled));
   swIosHaptics.setAttribute('aria-checked', String(save.iosHapticsEnabled));
   swReducedMotion.setAttribute('aria-checked', String(save.reducedMotion));
-
-  btnHaptics.setAttribute('aria-pressed', String(save.hapticsEnabled));
-  btnHaptics.innerHTML = save.hapticsEnabled ? ICONS.hapticsOn : ICONS.hapticsOff;
+  swColorblind.setAttribute('aria-checked', String(Boolean(save.colorblindMarks)));
+  swIronman.setAttribute('aria-checked', String(Boolean(save.ironmanMode)));
 
   haptics.setEnabled(save.hapticsEnabled);
   haptics.setIosExperimentalEnabled(save.iosHapticsEnabled);
   engine.reducedMotion = save.reducedMotion;
+  canvasDirty = true;
 }
 
 function renderScoresModal(): void {
+  const personalActive = scoresTab === 'personal';
+  scoresPersonalView.hidden = !personalActive;
+  scoresDailyView.hidden = personalActive;
+
   const clearedCampaign = save.completedLevels.filter(
     (id) => id >= 1 && id <= CAMPAIGN_LEVEL_COUNT
   ).length;
-  const perfectCampaign = save.perfectLevels.filter(
-    (id) => id >= 1 && id <= CAMPAIGN_LEVEL_COUNT
-  ).length;
+  const goldCampaign = save.completedLevels.filter((id) => {
+    if (id < 1 || id > CAMPAIGN_LEVEL_COUNT) return false;
+    const m = save.bestMedalByLevel?.[id];
+    return m === 'gold' || (!m && save.perfectLevels.includes(id));
+  }).length;
   const totalScore = Object.values(save.bestScoreByLevel).reduce((sum, v) => sum + v, 0);
 
   scoreCampaign.textContent = `${clearedCampaign} / ${CAMPAIGN_LEVEL_COUNT}`;
-  scorePerfect.textContent = String(perfectCampaign);
-  scorePerfect.classList.toggle('is-perfect', perfectCampaign > 0);
+  scorePerfect.textContent = String(goldCampaign);
+  scorePerfect.classList.toggle('is-perfect', goldCampaign > 0);
   scoreTotalPts.textContent = String(totalScore);
 
   const times = Object.values(save.bestTimeByLevel).filter((t) => t > 0);
   scoreFastest.textContent = times.length > 0 ? `${Math.min(...times)}s` : '—';
 
-  if (save.highestEndlessCleared > CAMPAIGN_LEVEL_COUNT) {
-    scoresSubtitle.textContent = `Best endless mosaic: #${save.highestEndlessCleared} · Total clears: ${save.totalLevelsCleared}`;
-    scoresSubtitle.hidden = false;
-  } else if (save.totalLevelsCleared > 0) {
-    scoresSubtitle.textContent = `Total clears: ${save.totalLevelsCleared}`;
-    scoresSubtitle.hidden = false;
+  if (personalActive) {
+    if (save.highestEndlessCleared > CAMPAIGN_LEVEL_COUNT) {
+      scoresSubtitle.textContent = `Best endless mosaic: #${save.highestEndlessCleared} · Total clears: ${save.totalLevelsCleared}`;
+      scoresSubtitle.hidden = false;
+    } else if (save.totalLevelsCleared > 0) {
+      scoresSubtitle.textContent = `Total clears: ${save.totalLevelsCleared}`;
+      scoresSubtitle.hidden = false;
+    } else {
+      scoresSubtitle.hidden = true;
+    }
+    renderPersonalScoresList();
   } else {
     scoresSubtitle.hidden = true;
+    renderDailyScoresList();
   }
+}
 
-  scoresList.innerHTML = '';
+function renderPersonalScoresList(): void {
+  scoresList.textContent = '';
   const metaMap = new Map(listCampaignMeta().map((m) => [m.id, m.name]));
   const recordedIds = Array.from(
     new Set([
@@ -726,13 +995,13 @@ function renderScoresModal(): void {
       ...Object.keys(save.bestScoreByLevel).map(Number),
     ])
   )
-    .filter((id) => Number.isInteger(id) && id >= 1)
+    .filter((id) => Number.isInteger(id) && id >= 1 && !isDailyLevelId(id))
     .sort((a, b) => a - b);
 
   if (recordedIds.length === 0) {
     const empty = document.createElement('div');
     empty.className = 'scores-empty';
-    empty.textContent = 'Clear a stage with 0 extra road slots for a 100 Perfect score.';
+    empty.textContent = 'Clear a stage with zero assists for a 100 Gold score.';
     scoresList.appendChild(empty);
     return;
   }
@@ -742,30 +1011,50 @@ function renderScoresModal(): void {
     row.type = 'button';
     row.className = 'score-row';
     const name = metaMap.get(id) ?? `Endless Mosaic #${id}`;
-    const bestMoves = save.bestMovesByLevel[id];
+    const bestWraps = save.bestWrapsByLevel?.[id];
     const bestTime = save.bestTimeByLevel[id];
     const bestScore = save.bestScoreByLevel[id];
-    const isPerfect = save.perfectLevels.includes(id) || (bestScore !== undefined && bestScore >= 100);
-    const metricParts: string[] = [];
-    if (bestMoves !== undefined) metricParts.push(`${bestMoves}m`);
-    if (bestTime !== undefined) metricParts.push(`${bestTime}s`);
+    const medal: MedalTier =
+      save.bestMedalByLevel?.[id] ??
+      (save.perfectLevels.includes(id) || (bestScore !== undefined && bestScore >= 100)
+        ? 'gold'
+        : 'bronze');
+    const isIronman = Boolean(save.ironmanClearedLevels?.includes(id));
 
-    const scoreBadge = isPerfect
-      ? `<span class="perfect-pill is-compact">100 · Perfect</span>`
-      : bestScore !== undefined
-        ? `<span class="score-pts-badge">${bestScore} pts</span>`
-        : '';
+    const left = document.createElement('span');
+    left.className = 'score-row-left';
+    const idEl = document.createElement('span');
+    idEl.className = 'score-row-id';
+    idEl.textContent = `#${id}`;
+    const nameEl = document.createElement('span');
+    nameEl.className = 'score-row-name';
+    nameEl.textContent = isIronman ? `${name} · IM` : name;
+    left.append(idEl, nameEl);
 
-    row.innerHTML = `
-      <span class="score-row-left">
-        <span class="score-row-id">#${id}</span>
-        <span class="score-row-name">${name}</span>
-      </span>
-      <span class="score-row-right">
-        <span class="score-row-metrics">${metricParts.join(' · ') || 'Cleared'}</span>
-        ${scoreBadge}
-      </span>
-    `;
+    const right = document.createElement('span');
+    right.className = 'score-row-right';
+    const metricsEl = document.createElement('span');
+    metricsEl.className = 'score-row-metrics';
+    const parts: string[] = [];
+    if (bestWraps !== undefined) parts.push(`${bestWraps}w`);
+    if (bestTime !== undefined) parts.push(`${bestTime}s`);
+    metricsEl.textContent = parts.join(' · ') || 'Cleared';
+    right.appendChild(metricsEl);
+
+    if (bestScore !== undefined) {
+      const badge = document.createElement('span');
+      badge.className =
+        medal === 'gold'
+          ? 'perfect-pill is-compact is-gold'
+          : medal === 'silver'
+            ? 'perfect-pill is-compact'
+            : 'score-pts-badge';
+      badge.textContent =
+        medal === 'gold' ? `${bestScore} · Gold` : `${bestScore} pts`;
+      right.appendChild(badge);
+    }
+
+    row.append(left, right);
     row.addEventListener('click', () => {
       loadAndStartLevel(getLevel(id));
       modalScores.hidden = true;
@@ -774,40 +1063,177 @@ function renderScoresModal(): void {
   }
 }
 
+function renderDailyScoresList(): void {
+  dailyScoresList.textContent = '';
+  const entries = Object.entries(save.dailyBestByDate ?? {}).sort((a, b) =>
+    b[0].localeCompare(a[0])
+  );
+  dailyStreakVal.textContent = `${save.dailyStreak?.count ?? 0}d`;
+  dailyClearedVal.textContent = String(entries.length);
+
+  if (entries.length === 0) {
+    const empty = document.createElement('div');
+    empty.className = 'scores-empty';
+    empty.textContent = "Play today's daily puzzle to start a streak.";
+    dailyScoresList.appendChild(empty);
+    return;
+  }
+
+  for (const [dateKey, entry] of entries) {
+    const row = document.createElement('button');
+    row.type = 'button';
+    row.className = 'score-row';
+
+    const left = document.createElement('span');
+    left.className = 'score-row-left';
+    const dateEl = document.createElement('span');
+    dateEl.className = 'score-row-name';
+    dateEl.textContent = entry.ironman ? `${dateKey} · IM` : dateKey;
+    left.appendChild(dateEl);
+
+    const right = document.createElement('span');
+    right.className = 'score-row-right';
+    const metricsEl = document.createElement('span');
+    metricsEl.className = 'score-row-metrics';
+    metricsEl.textContent = `${entry.wraps}w · ${entry.blockedTaps}b · ${entry.timeSec}s`;
+    const badge = document.createElement('span');
+    badge.className =
+      entry.medal === 'gold'
+        ? 'perfect-pill is-compact is-gold'
+        : entry.medal === 'silver'
+          ? 'perfect-pill is-compact'
+          : 'score-pts-badge';
+    badge.textContent = `${entry.score} · ${formatMedalLabel(entry.medal)}`;
+    right.append(metricsEl, badge);
+
+    row.append(left, right);
+    row.addEventListener('click', () => {
+      loadAndStartLevel(getDailyLevel(dateKey));
+      modalScores.hidden = true;
+    });
+    dailyScoresList.appendChild(row);
+  }
+}
+
 function recordWinIfNeeded(): void {
   if (winRecordedForRun || !engine.isBoardCleared()) return;
   winRecordedForRun = true;
-  const clearSec = Math.max(1, Math.round(engine.elapsedSeconds));
+  engine.markWonCommitted();
+
+  const metrics = engine.getRunMetrics();
+  const clearSec = Math.max(1, Math.round(metrics.durationMs / 1000));
   const levelScore = engine.getLevelScore();
   save.totalLevelsCleared++;
-  if (!engine.level.isCustom) {
-    if (!save.completedLevels.includes(engine.level.id)) {
-      save.completedLevels.push(engine.level.id);
+
+  if (engine.level.dailyDate) {
+    const dateKey = engine.level.dailyDate;
+    const prevMap = save.dailyBestByDate ?? {};
+    const prev = prevMap[dateKey];
+    const isNewBest =
+      !prev ||
+      medalRank(metrics.medal) > medalRank(prev.medal) ||
+      (medalRank(metrics.medal) === medalRank(prev.medal) &&
+        (metrics.score > prev.score ||
+          (metrics.score === prev.score && metrics.roadWraps < prev.wraps)));
+
+    lastWinDeltaText = prev
+      ? metrics.score >= prev.score
+        ? `Daily PB ${metrics.score} (+${metrics.score - prev.score} vs prev)`
+        : `${metrics.score} (${metrics.score - prev.score} vs Daily PB ${prev.score})`
+      : 'First clear today';
+
+    if (isNewBest) {
+      const nextEntry: DailyBestEntry = {
+        score: metrics.score,
+        medal: metrics.medal,
+        wraps: metrics.roadWraps,
+        blockedTaps: metrics.blockedTaps,
+        timeSec: clearSec,
+        ironman: metrics.ironman,
+      };
+      save.dailyBestByDate = { ...prevMap, [dateKey]: nextEntry };
     }
-    if (engine.level.id + 1 > save.highestUnlocked) {
-      save.highestUnlocked = engine.level.id + 1;
+
+    const prevStreak = save.dailyStreak ?? { count: 0, lastDate: '' };
+    if (prevStreak.lastDate !== dateKey) {
+      const yesterday = getPreviousUtcDateKey(dateKey);
+      save.dailyStreak = {
+        count: prevStreak.lastDate === yesterday ? prevStreak.count + 1 : 1,
+        lastDate: dateKey,
+      };
     }
-    save.currentLevelId = engine.level.id + 1;
-    if (engine.level.id > CAMPAIGN_LEVEL_COUNT && engine.level.id > save.highestEndlessCleared) {
-      save.highestEndlessCleared = engine.level.id;
+  } else if (!engine.level.isCustom) {
+    const id = engine.level.id;
+    const prevScore = save.bestScoreByLevel[id];
+    lastWinDeltaText =
+      prevScore !== undefined
+        ? levelScore.score >= prevScore
+          ? `PB ${levelScore.score} (+${levelScore.score - prevScore} vs prev)`
+          : `${levelScore.score} (${levelScore.score - prevScore} vs PB ${prevScore})`
+        : 'New stage cleared';
+
+    if (!save.completedLevels.includes(id)) {
+      save.completedLevels.push(id);
     }
-    const prevBestMoves = save.bestMovesByLevel[engine.level.id];
+    if (id + 1 > save.highestUnlocked) {
+      save.highestUnlocked = id + 1;
+    }
+    save.currentLevelId = id + 1;
+    if (id > CAMPAIGN_LEVEL_COUNT && id > save.highestEndlessCleared) {
+      save.highestEndlessCleared = id;
+    }
+
+    const prevBestMoves = save.bestMovesByLevel[id];
     if (prevBestMoves === undefined || engine.moves < prevBestMoves) {
-      save.bestMovesByLevel[engine.level.id] = engine.moves;
+      save.bestMovesByLevel[id] = engine.moves;
     }
-    const prevBestTime = save.bestTimeByLevel[engine.level.id];
+    const prevBestTime = save.bestTimeByLevel[id];
     if (prevBestTime === undefined || clearSec < prevBestTime) {
-      save.bestTimeByLevel[engine.level.id] = clearSec;
+      save.bestTimeByLevel[id] = clearSec;
     }
-    const prevBestScore = save.bestScoreByLevel[engine.level.id];
-    if (prevBestScore === undefined || levelScore.score > prevBestScore) {
-      save.bestScoreByLevel[engine.level.id] = levelScore.score;
+    if (prevScore === undefined || levelScore.score > prevScore) {
+      save.bestScoreByLevel[id] = levelScore.score;
     }
-    if (levelScore.perfect && !save.perfectLevels.includes(engine.level.id)) {
-      save.perfectLevels.push(engine.level.id);
-      save.perfectLevels.sort((a, b) => a - b);
+
+    const bestMedals = { ...(save.bestMedalByLevel ?? {}) };
+    const prevMedal = bestMedals[id];
+    if (medalRank(metrics.medal) > medalRank(prevMedal)) {
+      bestMedals[id] = metrics.medal;
     }
+    save.bestMedalByLevel = bestMedals;
+
+    const bestWraps = { ...(save.bestWrapsByLevel ?? {}) };
+    if (bestWraps[id] === undefined || metrics.roadWraps < bestWraps[id]!) {
+      bestWraps[id] = metrics.roadWraps;
+    }
+    save.bestWrapsByLevel = bestWraps;
+
+    const bestBlocked = { ...(save.bestBlockedByLevel ?? {}) };
+    if (bestBlocked[id] === undefined || metrics.blockedTaps < bestBlocked[id]!) {
+      bestBlocked[id] = metrics.blockedTaps;
+    }
+    save.bestBlockedByLevel = bestBlocked;
+
+    if (metrics.medal === 'gold') {
+      save.puristStreak = (save.puristStreak ?? 0) + 1;
+      if (!save.perfectLevels.includes(id)) {
+        save.perfectLevels.push(id);
+        save.perfectLevels.sort((a, b) => a - b);
+      }
+    } else {
+      save.puristStreak = 0;
+    }
+
+    if (metrics.ironman) {
+      const imList = new Set(save.ironmanClearedLevels ?? []);
+      imList.add(id);
+      save.ironmanClearedLevels = Array.from(imList).sort((a, b) => a - b);
+    }
+  } else {
+    lastWinDeltaText = 'Custom photo stage';
   }
+
+  lastWinSummaryText = buildChallengeSummary();
   clearRunState();
   notifyStorageWrite(writeSaveData(save));
 }
@@ -826,36 +1252,84 @@ function persistActiveRun(): void {
 
 function syncHud(): void {
   const title = formatLevelTitle(engine.level);
-  hudLevelLabel.textContent = title;
-  hudPct.textContent = `${engine.getClearedPercent()}%`;
+  const compactHudTitle =
+    engine.level.dailyDate
+      ? `Daily`
+      : engine.level.isCustom
+        ? engine.level.name
+        : engine.combo >= 2
+          ? `L${engine.level.id} · ${engine.level.name}`
+          : title;
+  hudLevelLabel.textContent = compactHudTitle;
+  hudIronmanTag.hidden = !engine.ironman;
 
-  countUndo.textContent = engine.undoStack.length > 0 ? String(engine.undoStack.length) : '0';
+  const pct = engine.getClearedPercent();
+  const parWraps = engine.getParWraps();
+  hudPct.textContent = `${pct}%`;
+  hudPar.textContent =
+    parWraps > 0 ? `${engine.roadWraps}/${parWraps}w` : `${engine.roadWraps}w`;
+  hudPar.classList.toggle('is-over-par', parWraps > 0 && engine.roadWraps > parWraps);
+  hudPar.classList.toggle('is-on-par', parWraps > 0 && engine.roadWraps <= parWraps && pct > 0);
+
+  if (engine.combo >= 2) {
+    hudCombo.textContent = `×${engine.combo}`;
+    hudCombo.hidden = false;
+  } else {
+    hudCombo.hidden = true;
+  }
+
+  liftBanner.hidden = !engine.liftMode;
+
+  countUndo.textContent = String(engine.undoStack.length);
   countLift.textContent = String(engine.boosters.lift);
   countSlot.textContent = String(engine.boosters.extraSlot);
   countShuffle.textContent = String(engine.boosters.shuffle);
 
-  btnUndo.disabled = engine.undoStack.length === 0;
-  btnLift.disabled = engine.boosters.lift <= 0 && !engine.liftMode;
+  const lockedAfterClear = engine.isBoardCleared() || engine.hasWonCommitted || engine.status === 'won';
+  btnUndo.disabled = engine.undoStack.length === 0 || engine.ironman || lockedAfterClear;
+  btnLift.disabled = engine.ironman || (engine.boosters.lift <= 0 && !engine.liftMode);
   btnLift.classList.toggle('is-active', engine.liftMode);
-  btnSlot.disabled = !engine.canAddExtraSlot();
+  btnSlot.disabled = engine.ironman || !engine.canAddExtraSlot();
   btnShuffle.disabled =
-    engine.boosters.shuffle <= 0 || engine.parkedBuses.length <= 1;
+    engine.ironman || engine.boosters.shuffle <= 0 || engine.parkedBuses.length <= 1;
 
   if (engine.isBoardCleared()) {
     recordWinIfNeeded();
   }
 
   if (engine.status === 'won') {
-    const clearSec = Math.max(1, Math.round(engine.elapsedSeconds));
+    const metrics = engine.getRunMetrics();
+    const clearSec = Math.max(1, Math.round(metrics.durationMs / 1000));
     const levelScore = engine.getLevelScore();
-    winSubtitle.textContent = title;
+    winSubtitle.textContent = engine.ironman ? `${title} · Ironman` : title;
     winScoreVal.textContent = String(levelScore.score);
-    winPerfectPill.hidden = !levelScore.perfect;
-    winScoreNote.textContent = levelScore.perfect
-      ? 'Cleared without adding extra slots'
-      : `${levelScore.extraSlotsUsed} extra ${levelScore.extraSlotsUsed === 1 ? 'slot' : 'slots'} added · -${levelScore.extraSlotsUsed * 25} pts`;
-    winMoves.textContent = String(engine.moves);
+
+    const rank = medalRank(metrics.medal);
+    medalBronze.className = `medal-slot${rank >= 1 ? ' is-earned-bronze' : ''}`;
+    medalSilver.className = `medal-slot${rank >= 2 ? ' is-earned-silver' : ''}`;
+    medalGold.className = `medal-slot${rank >= 3 ? ' is-earned-gold' : ''}`;
+
+    winPerfectPill.hidden = metrics.medal !== 'gold' && metrics.medal !== 'silver';
+    winPerfectPill.className =
+      metrics.medal === 'gold' ? 'perfect-pill is-gold' : 'perfect-pill';
+    winPerfectPill.textContent = metrics.medal === 'gold' ? 'Purist' : 'Clean';
+
+    winScoreNote.textContent = formatAssistBreakdown(metrics.assists);
+    winWraps.textContent = `${metrics.roadWraps}/${metrics.parWraps}`;
     winTime.textContent = `${clearSec}s`;
+    winBlocked.textContent = String(metrics.blockedTaps);
+
+    if (lastWinDeltaText || (metrics.comboMax ?? 0) >= 2) {
+      winDeltaLeft.textContent = lastWinDeltaText || 'Cleared';
+      winDeltaRight.textContent =
+        (metrics.comboMax ?? 0) >= 2 ? `Max combo ×${metrics.comboMax}` : `Par ${metrics.parTimeSec}s`;
+      winDeltaRow.hidden = false;
+    } else {
+      winDeltaRow.hidden = true;
+    }
+
+    btnNextLevel.textContent = engine.level.dailyDate ? 'Continue campaign' : 'Next level';
+
     if (!menuOpen) {
       modalWin.hidden = false;
       modalGridlock.hidden = true;
@@ -863,8 +1337,8 @@ function syncHud(): void {
   } else if (engine.status === 'gridlocked') {
     if (!menuOpen) {
       modalGridlock.hidden = false;
-      btnLockUndo.disabled = engine.undoStack.length === 0;
-      btnLockSlot.hidden = !engine.canAddExtraSlot();
+      btnLockUndo.disabled = engine.undoStack.length === 0 || engine.ironman || lockedAfterClear;
+      btnLockSlot.hidden = engine.ironman || !engine.canAddExtraSlot();
     }
   } else {
     modalWin.hidden = true;
@@ -874,15 +1348,17 @@ function syncHud(): void {
 
 function loadAndStartLevel(def: LevelDef): void {
   winRecordedForRun = false;
+  lastWinDeltaText = '';
+  lastWinSummaryText = '';
   hasStartedRun = true;
   menuOpen = false;
   screenMenu.hidden = true;
   clearRunState();
-  if (!def.isCustom) {
+  if (!def.isCustom && !def.dailyDate) {
     save.currentLevelId = def.id;
     notifyStorageWrite(writeSaveData(save));
   }
-  engine.loadLevel(def);
+  engine.loadLevel(def, { ironman: Boolean(save.ironmanMode) });
   syncStageMetrics();
   lastTs = performance.now();
   syncHud();
@@ -890,24 +1366,16 @@ function loadAndStartLevel(def: LevelDef): void {
 
 function renderLevelGrid(): void {
   const meta = listCampaignMeta();
+  const chapters = getChapterMeta();
   const clearedCampaign = save.completedLevels.filter(
     (id) => id >= 1 && id <= CAMPAIGN_LEVEL_COUNT
   ).length;
   levelsSubtitle.textContent = `Cleared ${clearedCampaign} of ${CAMPAIGN_LEVEL_COUNT} stages. Every stage is winnable without boosters.`;
 
-  levelGrid.innerHTML = '';
-  const chapters = [
-    'Coastal',
-    'Nature & Play',
-    'Gallery',
-    'Mega Lots',
-    'Master Lots',
-    'Grand Lots',
-    'Colossus Lots',
-  ] as const;
+  levelGrid.textContent = '';
 
-  for (const chapter of chapters) {
-    const items = meta.filter((m) => m.chapter === chapter);
+  for (const ch of chapters) {
+    const items = meta.filter((m) => m.chapter === ch.chapter);
     if (items.length === 0) continue;
 
     const section = document.createElement('div');
@@ -915,7 +1383,7 @@ function renderLevelGrid(): void {
 
     const heading = document.createElement('div');
     heading.className = 'chapter-heading';
-    heading.textContent = chapter;
+    heading.textContent = `${ch.chapter} · #${ch.firstId}–${ch.lastId}`;
     section.appendChild(heading);
 
     const grid = document.createElement('div');
@@ -924,26 +1392,37 @@ function renderLevelGrid(): void {
     for (const m of items) {
       const btn = document.createElement('button');
       btn.type = 'button';
-      const isCurrent = !engine.level.isCustom && engine.level.id === m.id;
-      const isPerfect = save.perfectLevels.includes(m.id);
+      const isCurrent = !engine.level.isCustom && !engine.level.dailyDate && engine.level.id === m.id;
+      const bestMedal = save.bestMedalByLevel?.[m.id];
+      const isGold = bestMedal === 'gold' || (!bestMedal && save.perfectLevels.includes(m.id));
       const isDone = save.completedLevels.includes(m.id);
-      btn.className = `level-tile${isCurrent ? ' is-current' : ''}`;
-      const badgeParts = [`${m.colorCount}c`];
-      if (m.maxDockSlots < 5) badgeParts.push(`${m.maxDockSlots}s`);
-      if (m.mysteryCount > 0) badgeParts.push('?');
-      const metaBadge = badgeParts.join('·');
-      const statusIcon = isPerfect
-        ? `<span class="level-tile-perfect" title="Perfect">${ICONS.star}</span>`
-        : isDone
-          ? `<span class="level-tile-done">${ICONS.check}</span>`
-          : `<span>${metaBadge}</span>`;
-      btn.innerHTML = `
-        <span class="level-tile-top">
-          <span>#${m.id}</span>
-          ${statusIcon}
-        </span>
-        <span class="level-tile-name">${m.name}</span>
-      `;
+      btn.className = `level-tile${isCurrent ? ' is-current' : ''}${m.isBoss ? ' is-boss' : ''}`;
+
+      const top = document.createElement('span');
+      top.className = 'level-tile-top';
+      const idSpan = document.createElement('span');
+      idSpan.textContent = `#${m.id}`;
+      top.appendChild(idSpan);
+
+      if (isGold) {
+        appendStaticIcon(top, 'level-tile-perfect', ICONS.star, 'Gold');
+      } else if (isDone) {
+        appendStaticIcon(top, 'level-tile-done', ICONS.check, 'Cleared');
+      } else {
+        const badgeParts = [`${m.colorCount}c`];
+        if (m.maxDockSlots < 5) badgeParts.push(`${m.maxDockSlots}s`);
+        if (m.mysteryCount > 0) badgeParts.push('?');
+        if (m.isBoss) badgeParts.push('B');
+        const badgeSpan = document.createElement('span');
+        badgeSpan.textContent = badgeParts.join('·');
+        top.appendChild(badgeSpan);
+      }
+
+      const nameSpan = document.createElement('span');
+      nameSpan.className = 'level-tile-name';
+      nameSpan.textContent = m.name;
+
+      btn.append(top, nameSpan);
       btn.addEventListener('click', () => {
         loadAndStartLevel(getLevel(m.id));
         modalLevels.hidden = true;
@@ -957,10 +1436,6 @@ function renderLevelGrid(): void {
 
   const endlessStart = Math.max(CAMPAIGN_LEVEL_COUNT + 1, save.highestUnlocked);
   btnEndlessNext.textContent = `Play endless mosaic #${endlessStart}`;
-  btnEndlessNext.onclick = () => {
-    loadAndStartLevel(getLevel(endlessStart));
-    modalLevels.hidden = true;
-  };
 }
 
 function anyModalOpen(): boolean {
@@ -977,17 +1452,16 @@ function anyModalOpen(): boolean {
 
 // Canvas input handling
 canvas.addEventListener('pointerdown', (e) => {
-  if (menuOpen || anyModalOpen()) {
-    return;
-  }
+  if (menuOpen || anyModalOpen()) return;
   const rect = canvas.getBoundingClientRect();
   const x = e.clientX - rect.left;
   const y = e.clientY - rect.top;
 
   if (renderer.hitTestExtraSlotPill(x, y)) {
     if (engine.useExtraSlot()) {
-      showToast(`Expanded road to ${engine.maxRoadSlots} vehicles (-25 score)`);
+      showToast(`Expanded road to ${engine.maxRoadSlots} vehicles (-${SCORE_PENALTIES.extraSlot} score)`);
       persistActiveRun();
+      canvasDirty = true;
       syncHud();
     }
     return;
@@ -997,6 +1471,7 @@ canvas.addEventListener('pointerdown', (e) => {
   if (!bus) return;
 
   const res = engine.tapBus(bus.id);
+  canvasDirty = true;
   if (res.ok) {
     persistActiveRun();
   } else if (res.reason === 'road_full') {
@@ -1007,15 +1482,36 @@ canvas.addEventListener('pointerdown', (e) => {
   syncHud();
 });
 
+// Escape closes utility modals
+window.addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape') return;
+  if (!modalFeedback.hidden) modalFeedback.hidden = true;
+  else if (!modalPhoto.hidden) modalPhoto.hidden = true;
+  else if (!modalSettings.hidden) modalSettings.hidden = true;
+  else if (!modalScores.hidden) modalScores.hidden = true;
+  else if (!modalLevels.hidden) modalLevels.hidden = true;
+});
+
 // Home Menu actions
 btnMenuPlay.addEventListener('click', () => {
   haptics.tapDispatch();
   closeMenuAndPlay();
 });
 
+btnMenuDaily.addEventListener('click', () => {
+  haptics.tapDispatch();
+  loadAndStartLevel(getDailyLevel());
+});
+
 btnMenuLevels.addEventListener('click', () => {
   renderLevelGrid();
   modalLevels.hidden = false;
+});
+
+btnEndlessNext.addEventListener('click', () => {
+  const endlessStart = Math.max(CAMPAIGN_LEVEL_COUNT + 1, save.highestUnlocked);
+  loadAndStartLevel(getLevel(endlessStart));
+  modalLevels.hidden = true;
 });
 
 btnMenuPhoto.addEventListener('click', () => {
@@ -1025,6 +1521,16 @@ btnMenuPhoto.addEventListener('click', () => {
 btnMenuScores.addEventListener('click', () => {
   renderScoresModal();
   modalScores.hidden = false;
+});
+
+btnScoresPlayDaily.addEventListener('click', () => {
+  modalScores.hidden = true;
+  loadAndStartLevel(getDailyLevel());
+});
+
+wireSegmentedGroup('scores-tab-seg', 'tab', (val) => {
+  scoresTab = val === 'daily' ? 'daily' : 'personal';
+  renderScoresModal();
 });
 
 btnMenuSettings.addEventListener('click', () => {
@@ -1050,18 +1556,18 @@ function renderFeedbackHistory(): void {
   const entries = loadFeedbackHistory();
   feedbackHistoryWrap.hidden = entries.length === 0;
   if (entries.length === 0) return;
-  feedbackHistoryList.innerHTML = '';
+  feedbackHistoryList.textContent = '';
   for (const item of entries.slice(0, 3)) {
     const row = document.createElement('div');
     row.className = 'feedback-history-item';
-    row.textContent = `[${item.category}] #${item.levelId} · ${item.message}`;
+    const tag = item.deliveryStatus === 'fallback' ? ' · issue' : '';
+    row.textContent = `[${item.category}${tag}] #${item.levelId} · ${item.message}`;
     feedbackHistoryList.appendChild(row);
   }
 }
 
 function syncFeedbackForm(): void {
-  const len = feedbackTextarea.value.trim().length;
-  const hasText = len > 0;
+  const hasText = feedbackTextarea.value.trim().length > 0;
   feedbackCharCount.textContent = `${feedbackTextarea.value.length} / ${FEEDBACK_MAX_LENGTH}`;
   btnFeedbackSend.disabled = !hasText;
   btnFeedbackCopy.disabled = !hasText;
@@ -1069,9 +1575,9 @@ function syncFeedbackForm(): void {
 }
 
 function openFeedbackModal(): void {
-  const ctx = getFeedbackContext();
-  const stageText = ctx.levelId > 0 ? `Level ${ctx.levelId} · ${ctx.levelName}` : ctx.levelName;
-  feedbackContextChip.textContent = `${stageText} · ${ctx.clearedPercent}% · ${ctx.viewport}`;
+  const fbCtx = getFeedbackContext();
+  const stageText = fbCtx.levelId > 0 ? `Level ${fbCtx.levelId} · ${fbCtx.levelName}` : fbCtx.levelName;
+  feedbackContextChip.textContent = `${stageText} · ${fbCtx.clearedPercent}% · ${fbCtx.viewport}`;
   renderFeedbackHistory();
   syncFeedbackForm();
   modalFeedback.hidden = false;
@@ -1089,13 +1595,8 @@ modalFeedback.addEventListener('click', (e) => {
   if (e.target === modalFeedback) modalFeedback.hidden = true;
 });
 
-document.getElementById('feedback-cat-seg')?.addEventListener('click', (e) => {
-  const btn = (e.target as HTMLElement).closest<HTMLButtonElement>('[data-cat]');
-  if (!btn) return;
-  feedbackCategory = (btn.dataset.cat as FeedbackCategory) || 'idea';
-  document
-    .querySelectorAll('#feedback-cat-seg .seg-btn')
-    .forEach((b) => b.classList.toggle('is-active', b === btn));
+wireSegmentedGroup('feedback-cat-seg', 'cat', (val) => {
+  feedbackCategory = (val as FeedbackCategory) || 'idea';
 });
 
 feedbackTextarea.addEventListener('input', syncFeedbackForm);
@@ -1109,16 +1610,16 @@ btnFeedbackSend.addEventListener('click', async () => {
   btnFeedbackSend.textContent = 'Send feedback';
 
   if (result.ok) {
-    saveFeedbackHistory(payload);
+    saveFeedbackHistory({ ...payload, deliveryStatus: 'queued-unverified' });
     feedbackTextarea.value = '';
     syncFeedbackForm();
     renderFeedbackHistory();
     haptics.tapDispatch();
-    showToast('Feedback sent — thank you!');
+    showToast(result.unverified ? 'Feedback queued — thank you' : 'Feedback sent — thank you');
     modalFeedback.hidden = true;
   } else {
-    saveFeedbackHistory(payload);
-    window.open(buildGitHubIssueUrl(payload), '_blank', 'noopener');
+    saveFeedbackHistory({ ...payload, deliveryStatus: 'fallback' });
+    window.open(buildGitHubIssueUrl(payload), '_blank', 'noopener,noreferrer');
     showToast('Opened pre-filled GitHub issue');
     syncFeedbackForm();
     renderFeedbackHistory();
@@ -1128,33 +1629,20 @@ btnFeedbackSend.addEventListener('click', async () => {
 btnFeedbackCopy.addEventListener('click', async () => {
   const payload = buildFeedbackPayload(feedbackCategory, feedbackTextarea.value, getFeedbackContext());
   if (!payload) return;
-  const formatted = formatFeedbackText(payload);
-  try {
-    await navigator.clipboard.writeText(formatted);
-    showToast('Report copied');
-  } catch {
-    showToast('Copy unavailable — use GitHub issue');
-  }
+  const ok = await copyText(formatFeedbackText(payload));
+  showToast(ok ? 'Report copied' : 'Copy unavailable — use GitHub issue');
 });
 
 btnFeedbackGithub.addEventListener('click', () => {
   const payload = buildFeedbackPayload(feedbackCategory, feedbackTextarea.value, getFeedbackContext());
   if (!payload) return;
-  saveFeedbackHistory(payload);
-  window.open(buildGitHubIssueUrl(payload), '_blank', 'noopener');
+  saveFeedbackHistory({ ...payload, deliveryStatus: 'fallback' });
+  window.open(buildGitHubIssueUrl(payload), '_blank', 'noopener,noreferrer');
   renderFeedbackHistory();
 });
 
 btnMenuExit.addEventListener('click', () => {
-  winRecordedForRun = false;
-  hasStartedRun = false;
-  clearRunState();
-  save.currentLevelId = save.highestUnlocked;
-  notifyStorageWrite(writeSaveData(save));
-  engine.loadLevel(getLevel(save.highestUnlocked));
-  syncStageMetrics();
-  syncHud();
-  syncMenuScreen();
+  returnToMenuReset();
   haptics.tapDispatch();
   showToast('Returned to main menu');
 });
@@ -1211,17 +1699,38 @@ swReducedMotion.addEventListener('click', () => {
   syncSettingsUi();
 });
 
+swColorblind.addEventListener('click', () => {
+  save.colorblindMarks = !save.colorblindMarks;
+  writeSaveData(save);
+  syncSettingsUi();
+  if (menuOpen) syncMenuScreen();
+  showToast(save.colorblindMarks ? 'Colorblind marks enabled' : 'Colorblind marks disabled');
+});
+
+swIronman.addEventListener('click', () => {
+  save.ironmanMode = !save.ironmanMode;
+  writeSaveData(save);
+  if (engine.moves === 0 && engine.getClearedPercent() === 0) {
+    engine.setIronman(Boolean(save.ironmanMode));
+    syncStageMetrics();
+    showToast(save.ironmanMode ? 'Ironman active on this stage' : 'Standard mode restored');
+  } else {
+    showToast(
+      save.ironmanMode
+        ? 'Ironman will apply on next stage or restart'
+        : 'Standard mode will apply on next stage or restart'
+    );
+  }
+  syncSettingsUi();
+  syncHud();
+});
+
 btnCopySaveCode.addEventListener('click', async () => {
   const code = encodeSaveCode(save);
-  try {
-    if (navigator.clipboard?.writeText) {
-      await navigator.clipboard.writeText(code);
-      haptics.tapDispatch();
-      showToast('Save code copied');
-      return;
-    }
-  } catch {
-    // Fall back to visible code input selection below
+  if (await copyText(code)) {
+    haptics.tapDispatch();
+    showToast('Save code copied');
+    return;
   }
   inputSaveCode.value = code;
   btnLoadSaveCode.disabled = false;
@@ -1248,7 +1757,9 @@ btnLoadSaveCode.addEventListener('click', () => {
   if (!isRunInProgress() && engine.moves === 0 && engine.getClearedPercent() === 0 && !engine.level.isCustom) {
     winRecordedForRun = false;
     hasStartedRun = false;
-    engine.loadLevel(getLevel(save.currentLevelId ?? save.highestUnlocked));
+    engine.loadLevel(getLevel(save.currentLevelId ?? save.highestUnlocked), {
+      ironman: Boolean(save.ironmanMode),
+    });
     syncStageMetrics();
   }
   syncHud();
@@ -1272,7 +1783,7 @@ btnResetConfirm.addEventListener('click', () => {
   winRecordedForRun = false;
   hasStartedRun = false;
   syncSettingsUi();
-  engine.loadLevel(getLevel(1));
+  engine.loadLevel(getLevel(1), { ironman: Boolean(save.ironmanMode) });
   syncStageMetrics();
   syncHud();
   modalSettings.hidden = true;
@@ -1280,18 +1791,13 @@ btnResetConfirm.addEventListener('click', () => {
   showToast('Progress reset');
 });
 
-btnHaptics.addEventListener('click', () => {
-  save.hapticsEnabled = !save.hapticsEnabled;
-  writeSaveData(save);
-  syncSettingsUi();
-  if (save.hapticsEnabled) haptics.tapDispatch();
-  showToast(save.hapticsEnabled ? 'Haptics enabled' : 'Haptics muted');
-});
-
 btnRestart.addEventListener('click', () => {
   winRecordedForRun = false;
+  lastWinDeltaText = '';
+  lastWinSummaryText = '';
   clearRunState();
-  engine.restartLevel();
+  engine.loadLevel(engine.level, { ironman: Boolean(save.ironmanMode) });
+  syncStageMetrics();
   haptics.tapDispatch();
   syncHud();
 });
@@ -1300,17 +1806,20 @@ btnRestart.addEventListener('click', () => {
 btnUndo.addEventListener('click', () => {
   if (engine.undo()) {
     persistActiveRun();
+    canvasDirty = true;
     syncHud();
   }
 });
 btnLift.addEventListener('click', () => {
   engine.toggleLiftMode();
+  canvasDirty = true;
   syncHud();
 });
 btnSlot.addEventListener('click', () => {
   if (engine.useExtraSlot()) {
-    showToast(`Expanded road to ${engine.maxRoadSlots} vehicles (-25 score)`);
+    showToast(`Expanded road to ${engine.maxRoadSlots} vehicles (-${SCORE_PENALTIES.extraSlot} score)`);
     persistActiveRun();
+    canvasDirty = true;
     syncHud();
   }
 });
@@ -1318,58 +1827,55 @@ btnShuffle.addEventListener('click', () => {
   if (engine.useShuffle()) {
     showToast('Vehicles shuffled');
     persistActiveRun();
+    canvasDirty = true;
     syncHud();
   }
 });
 
 // Win & Gridlock modals
 btnNextLevel.addEventListener('click', () => {
-  const nextId = engine.level.isCustom ? save.highestUnlocked : engine.level.id + 1;
+  const nextId =
+    engine.level.isCustom || engine.level.dailyDate ? save.highestUnlocked : engine.level.id + 1;
   loadAndStartLevel(getLevel(nextId));
+});
+btnCopyChallenge.addEventListener('click', async () => {
+  const text = lastWinSummaryText || buildChallengeSummary();
+  const ok = await copyText(text);
+  showToast(ok ? 'Challenge summary copied' : 'Copy unavailable on this browser');
 });
 btnReplayWin.addEventListener('click', () => {
   winRecordedForRun = false;
+  lastWinDeltaText = '';
+  lastWinSummaryText = '';
   clearRunState();
-  engine.restartLevel();
-  syncHud();
-});
-btnWinMenu.addEventListener('click', () => {
-  winRecordedForRun = false;
-  hasStartedRun = false;
-  clearRunState();
-  engine.loadLevel(getLevel(save.highestUnlocked));
+  engine.loadLevel(engine.level, { ironman: Boolean(save.ironmanMode) });
   syncStageMetrics();
   syncHud();
-  openMenuScreen();
 });
+btnWinMenu.addEventListener('click', returnToMenuReset);
 
 btnLockUndo.addEventListener('click', () => {
   if (engine.undo()) {
     persistActiveRun();
+    canvasDirty = true;
     syncHud();
   }
 });
 btnLockSlot.addEventListener('click', () => {
   if (engine.useExtraSlot()) {
     persistActiveRun();
+    canvasDirty = true;
     syncHud();
   }
 });
 btnLockRestart.addEventListener('click', () => {
   winRecordedForRun = false;
   clearRunState();
-  engine.restartLevel();
-  syncHud();
-});
-btnLockMenu.addEventListener('click', () => {
-  winRecordedForRun = false;
-  hasStartedRun = false;
-  clearRunState();
-  engine.loadLevel(getLevel(save.highestUnlocked));
+  engine.loadLevel(engine.level, { ironman: Boolean(save.ironmanMode) });
   syncStageMetrics();
   syncHud();
-  openMenuScreen();
 });
+btnLockMenu.addEventListener('click', returnToMenuReset);
 
 // Photo Mode
 let photoSourceImageData: ImageData | null = null;
@@ -1393,9 +1899,10 @@ function rebuildPhotoPreview(): void {
     generatedPhotoLevel.sandCells,
     generatedPhotoLevel.width,
     generatedPhotoLevel.height,
-    1337
+    1337,
+    Boolean(save.colorblindMarks)
   );
-  photoPreviewBox.innerHTML = '';
+  photoPreviewBox.textContent = '';
   photoPreviewBox.appendChild(previewCanvas);
   btnPlayPhoto.disabled = false;
 }
@@ -1435,23 +1942,13 @@ photoFileInput.addEventListener('change', () => {
   img.src = url;
 });
 
-document.getElementById('photo-color-seg')?.addEventListener('click', (e) => {
-  const btn = (e.target as HTMLElement).closest<HTMLButtonElement>('[data-colors]');
-  if (!btn) return;
-  photoColors = Number(btn.dataset.colors) || 5;
-  document
-    .querySelectorAll('#photo-color-seg .seg-btn')
-    .forEach((b) => b.classList.toggle('is-active', b === btn));
+wireSegmentedGroup('photo-color-seg', 'colors', (val) => {
+  photoColors = Number(val) || 5;
   rebuildPhotoPreview();
 });
 
-document.getElementById('photo-diff-seg')?.addEventListener('click', (e) => {
-  const btn = (e.target as HTMLElement).closest<HTMLButtonElement>('[data-diff]');
-  if (!btn) return;
-  photoDiff = (btn.dataset.diff as PhotoDifficulty) || 'standard';
-  document
-    .querySelectorAll('#photo-diff-seg .seg-btn')
-    .forEach((b) => b.classList.toggle('is-active', b === btn));
+wireSegmentedGroup('photo-diff-seg', 'diff', (val) => {
+  photoDiff = (val as PhotoDifficulty) || 'standard';
   rebuildPhotoPreview();
 });
 
@@ -1461,9 +1958,11 @@ btnPlayPhoto.addEventListener('click', () => {
   modalPhoto.hidden = true;
 });
 
-// Animation loop (automatically pauses physics & timer while Home Menu or a modal is open)
+// Animation loop (pauses both physics and canvas rendering while opaque Home Menu or modal is open)
 let lastTs = performance.now();
 let lastPct = -1;
+let lastWraps = -1;
+let lastCombo = -1;
 let lastStatus = engine.status;
 let lastAutosaveMs = performance.now();
 
@@ -1483,13 +1982,25 @@ function frame(now: number): void {
   const dt = (now - lastTs) / 1000;
   lastTs = now;
 
-  if (!menuOpen && !anyModalOpen()) {
+  const isVisible = !menuOpen && !anyModalOpen();
+  if (isVisible) {
     engine.update(dt, now);
-    renderer.render(ctx!, cssW, cssH, dpr, engine, now);
+    renderer.render(ctx!, cssW, cssH, dpr, engine, now, {
+      colorblindMarks: Boolean(save.colorblindMarks),
+    });
+    canvasDirty = false;
 
     const pct = engine.getClearedPercent();
-    if (pct !== lastPct || engine.status !== lastStatus || (engine.isBoardCleared() && !winRecordedForRun)) {
+    if (
+      pct !== lastPct ||
+      engine.roadWraps !== lastWraps ||
+      engine.combo !== lastCombo ||
+      engine.status !== lastStatus ||
+      (engine.isBoardCleared() && !winRecordedForRun)
+    ) {
       lastPct = pct;
+      lastWraps = engine.roadWraps;
+      lastCombo = engine.combo;
       lastStatus = engine.status;
       syncHud();
     }
@@ -1498,8 +2009,11 @@ function frame(now: number): void {
       lastAutosaveMs = now;
       persistActiveRun();
     }
-  } else {
-    renderer.render(ctx!, cssW, cssH, dpr, engine, now);
+  } else if (canvasDirty) {
+    renderer.render(ctx!, cssW, cssH, dpr, engine, now, {
+      colorblindMarks: Boolean(save.colorblindMarks),
+    });
+    canvasDirty = false;
   }
 
   requestAnimationFrame(frame);
@@ -1513,12 +2027,7 @@ void (async () => {
   let changed = false;
   if (idbSave) {
     const merged = mergeSaveData(save, idbSave);
-    if (
-      merged.highestUnlocked !== save.highestUnlocked ||
-      merged.completedLevels.length !== save.completedLevels.length ||
-      merged.totalLevelsCleared !== save.totalLevelsCleared ||
-      merged.perfectLevels.length !== save.perfectLevels.length
-    ) {
+    if (hasSaveChanged(save, merged)) {
       save = merged;
       writeSaveData(save);
       syncSettingsUi();
@@ -1526,14 +2035,16 @@ void (async () => {
     }
   }
   if (!hasStartedRun && engine.moves === 0 && engine.getClearedPercent() === 0 && idbRun) {
-    engine.loadLevel(getLevel(idbRun.levelId));
+    engine.loadLevel(getLevel(idbRun.levelId), { ironman: Boolean(save.ironmanMode) });
     if (engine.restoreRunState(idbRun)) {
       syncStageMetrics();
       hasStartedRun = true;
       changed = true;
     }
   } else if (changed && !hasStartedRun && engine.moves === 0 && engine.getClearedPercent() === 0) {
-    engine.loadLevel(getLevel(save.currentLevelId ?? save.highestUnlocked));
+    engine.loadLevel(getLevel(save.currentLevelId ?? save.highestUnlocked), {
+      ironman: Boolean(save.ironmanMode),
+    });
     syncStageMetrics();
   }
   if (changed) {

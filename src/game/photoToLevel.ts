@@ -1,21 +1,70 @@
 import { PALETTE, perceptualDistSq } from './palette';
+import { createRng } from './parkingLot';
 import { SAND_HEIGHT, SAND_WIDTH, SandGrid } from './sandGrid';
-import { generateSolvableParkingLot } from './solver';
-import type { LevelDef } from './types';
+import { estimateLevelPar, generateSolvableParkingLot } from './solver';
+import { type LevelDef, PALETTE_COUNT } from './types';
 
 export type PhotoDifficulty = 'casual' | 'standard' | 'tricky';
 
+export interface PhotoLevelOptions {
+  mysteryCount?: number;
+  maxDockSlots?: number;
+}
+
+function luminance(rgb: readonly [number, number, number]): number {
+  return rgb[0] * 0.299 + rgb[1] * 0.587 + rgb[2] * 0.114;
+}
+
 /**
- * Downscales an arbitrary browser ImageData onto our 160×124 sand grid and maps
- * pixel clusters to high-contrast sunlit palette colors, yielding a 100% solvable level.
+ * Removes isolated 1-2px dithering speckles using a local 3x3 majority filter
+ * while preserving genuine small color accents (unlike global count deletion).
+ */
+function smoothIsolatedSpeckles(cells: Uint8Array, width: number, height: number): void {
+  const src = new Uint8Array(cells);
+  const counts = new Uint8Array(PALETTE_COUNT + 1);
+  for (let y = 1; y < height - 1; y++) {
+    const row = y * width;
+    for (let x = 1; x < width - 1; x++) {
+      const idx = row + x;
+      const cur = src[idx]!;
+      counts.fill(0);
+      let sameNeighbors = 0;
+      let bestColor = cur;
+      let bestCount = 0;
+      for (let dy = -1; dy <= 1; dy++) {
+        const nRow = (y + dy) * width;
+        for (let dx = -1; dx <= 1; dx++) {
+          if (dx === 0 && dy === 0) continue;
+          const nc = src[nRow + x + dx]!;
+          if (nc === cur) sameNeighbors++;
+          const next = (counts[nc] ?? 0) + 1;
+          counts[nc] = next;
+          if (next > bestCount) {
+            bestCount = next;
+            bestColor = nc;
+          }
+        }
+      }
+      if (sameNeighbors <= 1 && bestColor > 0 && bestCount >= 5) {
+        cells[idx] = bestColor;
+      }
+    }
+  }
+}
+
+/**
+ * Downscales an arbitrary browser ImageData onto the full-frame 320×248 sand grid,
+ * clusters opaque pixels with seeded k-means++ and optimal palette matching,
+ * and generates a provably 0-booster solvable level.
  */
 export function imageDataToSandLevel(
   imageData: { width: number; height: number; data: Uint8ClampedArray },
   colorCount = 5,
   difficulty: PhotoDifficulty = 'standard',
-  name = 'Custom Photo'
+  name = 'Custom Photo',
+  options: PhotoLevelOptions = {}
 ): LevelDef {
-  const k = Math.max(3, Math.min(7, colorCount));
+  const k = Math.max(3, Math.min(PALETTE_COUNT, colorCount));
   const srcW = imageData.width;
   const srcH = imageData.height;
 
@@ -35,11 +84,12 @@ export function imageDataToSandLevel(
     cropY = Math.floor((srcH - cropH) * 0.5);
   }
 
-  // Sample 108x84 RGB pixels
+  // Sample 320×248 RGB pixels
   const sampledRgb: Array<readonly [number, number, number] | null> = new Array(
     SAND_WIDTH * SAND_HEIGHT
   ).fill(null);
 
+  let hash = 2166136261;
   for (let y = 0; y < SAND_HEIGHT; y++) {
     const sy = Math.min(srcH - 1, cropY + Math.floor(((y + 0.5) / SAND_HEIGHT) * cropH));
     for (let x = 0; x < SAND_WIDTH; x++) {
@@ -50,15 +100,19 @@ export function imageDataToSandLevel(
         sampledRgb[y * SAND_WIDTH + x] = null;
         continue;
       }
-      sampledRgb[y * SAND_WIDTH + x] = [
-        imageData.data[idx] ?? 0,
-        imageData.data[idx + 1] ?? 0,
-        imageData.data[idx + 2] ?? 0,
-      ];
+      const r = imageData.data[idx] ?? 0;
+      const g = imageData.data[idx + 1] ?? 0;
+      const b = imageData.data[idx + 2] ?? 0;
+      sampledRgb[y * SAND_WIDTH + x] = [r, g, b];
+      if (((x + y) & 15) === 0) {
+        hash = Math.imul(hash ^ (r + (g << 8) + (b << 16)), 16777619);
+      }
     }
   }
 
-  // Collect opaque RGB points for lightweight k-means++ clustering
+  const rand = createRng(hash || 777);
+
+  // Collect opaque RGB points for deterministic D²-weighted k-means++ clustering
   const points: Array<readonly [number, number, number]> = [];
   for (let i = 0; i < sampledRgb.length; i += 2) {
     const p = sampledRgb[i];
@@ -68,23 +122,32 @@ export function imageDataToSandLevel(
   const centroids: Array<[number, number, number]> = [];
 
   if (points.length > 0) {
-    centroids.push([...points[Math.floor(points.length * 0.25)]!]);
+    centroids.push([...points[Math.floor(rand() * points.length)]!]);
+    const stride = 3;
     while (centroids.length < k) {
-      let bestPt = points[0]!;
-      let bestDist = -1;
-      for (let i = 0; i < points.length; i += 3) {
+      let weightSum = 0;
+      const weights: number[] = [];
+      for (let i = 0; i < points.length; i += stride) {
         const pt = points[i]!;
         let minD = Infinity;
         for (const c of centroids) {
           const d = perceptualDistSq(pt, c);
           if (d < minD) minD = d;
         }
-        if (minD > bestDist) {
-          bestDist = minD;
-          bestPt = pt;
+        weights.push(minD);
+        weightSum += minD;
+      }
+      if (weightSum <= 0) break;
+      let target = rand() * weightSum;
+      let pickedPt = points[0]!;
+      for (let wi = 0; wi < weights.length; wi++) {
+        target -= weights[wi]!;
+        if (target <= 0) {
+          pickedPt = points[wi * stride]!;
+          break;
         }
       }
-      centroids.push([...bestPt]);
+      centroids.push([...pickedPt]);
     }
 
     // 6 fast k-means iterations
@@ -119,22 +182,40 @@ export function imageDataToSandLevel(
     }
   }
 
-  // Bijectively match centroids to distinct PALETTE colors so buses stay clearly distinguishable
-  const usedPalette = new Set<number>();
+  // Global minimum-distance bijective pairing (prevents early centroids from stealing optimal hues)
   const centroidToColorId: number[] = new Array(centroids.length).fill(1);
-  for (let ci = 0; ci < centroids.length; ci++) {
-    let bestId = PALETTE[0]!.id;
-    let bestD = Infinity;
-    for (const p of PALETTE) {
-      if (usedPalette.has(p.id)) continue;
-      const d = perceptualDistSq(centroids[ci]!, p.rgb);
-      if (d < bestD) {
-        bestD = d;
-        bestId = p.id;
+  if (centroids.length > 0) {
+    const pairs: Array<{ ci: number; pid: number; d: number }> = [];
+    for (let ci = 0; ci < centroids.length; ci++) {
+      for (const p of PALETTE) {
+        pairs.push({ ci, pid: p.id, d: perceptualDistSq(centroids[ci]!, p.rgb) });
       }
     }
-    usedPalette.add(bestId);
-    centroidToColorId[ci] = bestId;
+    pairs.sort((a, b) => a.d - b.d);
+    const assignedC = new Set<number>();
+    const usedPalette = new Set<number>();
+    for (const pair of pairs) {
+      if (assignedC.has(pair.ci) || usedPalette.has(pair.pid)) continue;
+      assignedC.add(pair.ci);
+      usedPalette.add(pair.pid);
+      centroidToColorId[pair.ci] = pair.pid;
+      if (assignedC.size === centroids.length) break;
+    }
+  }
+
+  // Map transparent backdrop pixels to the lightest selected centroid color so colorCount is never exceeded
+  let backdropColorId = 7;
+  if (centroids.length > 0) {
+    let bestLum = -1;
+    for (let ci = 0; ci < centroids.length; ci++) {
+      const pid = centroidToColorId[ci]!;
+      const pal = PALETTE[pid - 1];
+      const lum = pal ? luminance(pal.rgb) : luminance(centroids[ci]!);
+      if (lum > bestLum) {
+        bestLum = lum;
+        backdropColorId = pid;
+      }
+    }
   }
 
   // Organic sand-grain ordered dither matrix (used strictly along soft color transitions)
@@ -149,7 +230,7 @@ export function imageDataToSandLevel(
   for (let i = 0; i < sampledRgb.length; i++) {
     const pt = sampledRgb[i];
     if (!pt) {
-      cells[i] = 7; // Cream fill for transparent backdrop pixels
+      cells[i] = backdropColorId;
       continue;
     }
 
@@ -181,7 +262,6 @@ export function imageDataToSandLevel(
         const grainHash =
           (Math.imul(x * 374761393 + y * 668265263, 1274126177) >>> 24) / 255;
         const threshold = bayer * 0.65 + grainHash * 0.35;
-        // Probability of picking secondCi ramps smoothly from 0 at ratio=0.72 to 0.5 at ratio=1.0
         const blendProb = ((ratio - 0.72) / 0.28) * 0.5;
         if (threshold < blendProb) {
           chosenCi = secondCi;
@@ -189,29 +269,49 @@ export function imageDataToSandLevel(
       }
     }
 
-    cells[i] = centroidToColorId[chosenCi] ?? 1;
+    cells[i] = centroidToColorId[chosenCi] ?? backdropColorId;
   }
 
-  SandGrid.cleanupTinyClusters(cells, SAND_WIDTH, SAND_HEIGHT, 120);
+  // Smooth isolated 1-2px speckles locally so small intentional color accents remain intact
+  smoothIsolatedSpeckles(cells, SAND_WIDTH, SAND_HEIGHT);
+  // Guard only against degenerate < 32 grain orphan noise (0.04% of 79,360 cells)
+  SandGrid.cleanupTinyClusters(cells, SAND_WIDTH, SAND_HEIGHT, 32);
 
   const grid = new SandGrid(SAND_WIDTH, SAND_HEIGHT, cells, 888, false);
   grid.settleCompletely(160);
 
-  const lotSize =
+  const preset =
     difficulty === 'casual'
-      ? { cols: 5, rows: 4, desired: 8 }
+      ? { cols: 6, rows: 5, desired: 12, maxDockSlots: 5, mystery: 0, scrambleSwaps: 0, tag: 'chill' as const }
       : difficulty === 'tricky'
-        ? { cols: 7, rows: 6, desired: 15 }
-        : { cols: 6, rows: 5, desired: 11 };
+        ? { cols: 10, rows: 8, desired: 32, maxDockSlots: 4, mystery: 5, scrambleSwaps: 4, tag: 'tight' as const }
+        : { cols: 8, rows: 6, desired: 20, maxDockSlots: 5, mystery: 2, scrambleSwaps: 2, tag: 'standard' as const };
 
+  const maxDockSlots = Math.max(3, Math.min(6, options.maxDockSlots ?? preset.maxDockSlots));
+  const mysteryCount = Math.max(0, options.mysteryCount ?? preset.mystery);
+  const actualColors = Object.keys(grid.countByColor()).length;
   const buses = generateSolvableParkingLot(
     grid.cells,
     SAND_WIDTH,
     SAND_HEIGHT,
-    lotSize.cols,
-    lotSize.rows,
-    (Date.now() & 0xffffff) || 777,
-    lotSize.desired
+    preset.cols,
+    preset.rows,
+    (hash >>> 0) || 777,
+    preset.desired,
+    mysteryCount,
+    maxDockSlots,
+    {
+      scrambleSwaps: preset.scrambleSwaps,
+      targetedMystery: mysteryCount > 0,
+      maxVerifyStates: difficulty === 'tricky' ? 80 : 40,
+    }
+  );
+  const { parWraps, parTimeSec } = estimateLevelPar(
+    grid.totalGrains(),
+    buses.length,
+    maxDockSlots,
+    preset.rows,
+    mysteryCount
   );
 
   return {
@@ -223,10 +323,14 @@ export function imageDataToSandLevel(
     sandCells: new Uint8Array(grid.cells),
     buses,
     config: {
-      cols: lotSize.cols,
-      rows: lotSize.rows,
-      colorCount: k,
-      maxDockSlots: 5,
+      cols: preset.cols,
+      rows: preset.rows,
+      colorCount: Math.max(1, actualColors),
+      maxDockSlots,
     },
+    parWraps,
+    parTimeSec,
+    boardKey: 'photo:custom',
+    difficultyTag: preset.tag,
   };
 }

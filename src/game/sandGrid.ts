@@ -1,10 +1,22 @@
+import { PALETTE_COUNT } from './types';
+
 export const SAND_WIDTH = 320;
 export const SAND_HEIGHT = 248;
+/** @deprecated Alias kept temporarily for level imports; all stages use SAND_WIDTH. */
 export const SAND_WIDTH_GRAND = SAND_WIDTH;
+/** @deprecated Alias kept temporarily for level imports; all stages use SAND_HEIGHT. */
 export const SAND_HEIGHT_GRAND = SAND_HEIGHT;
+/** @deprecated Alias kept temporarily for level imports; all stages use SAND_WIDTH. */
 export const SAND_WIDTH_COLOSSUS = SAND_WIDTH;
+/** @deprecated Alias kept temporarily for level imports; all stages use SAND_HEIGHT. */
 export const SAND_HEIGHT_COLOSSUS = SAND_HEIGHT;
 export const DRAIN_ZONE_ROWS = 8;
+
+export interface CompactSandSnapshot {
+  cellsRle: Uint8Array;
+  rngState: number;
+  tickCount: number;
+}
 
 export class SandGrid {
   readonly width: number;
@@ -12,14 +24,20 @@ export class SandGrid {
   readonly initVisuals: boolean;
   cells: Uint8Array;
   shade: Int8Array;
-  vy: Uint8Array;
-  dirBias: Int8Array;
-  recentMoved: Uint8Array;
   lastMovedCount = 0;
   renderDirty = true;
-  private hasRecentMoved = false;
+
+  private baseSeed: number;
   private tickCount = 0;
   private rngState: number;
+  private colorCounts: Int32Array;
+  private totalGrainCount = 0;
+
+  // Pre-allocated flat scratch buffers for zero-allocation top-K hourglass draining
+  private candIdx: Int32Array = new Int32Array(0);
+  private candScore: Float32Array = new Float32Array(0);
+  private heapIdx: Int32Array = new Int32Array(0);
+  private heapScore: Float32Array = new Float32Array(0);
 
   constructor(
     width = SAND_WIDTH,
@@ -34,14 +52,14 @@ export class SandGrid {
     const len = width * height;
     this.cells = new Uint8Array(len);
     this.shade = initVisuals ? new Int8Array(len) : new Int8Array(0);
-    this.vy = initVisuals ? new Uint8Array(len) : new Uint8Array(0);
-    this.dirBias = initVisuals ? new Int8Array(len) : new Int8Array(0);
-    this.recentMoved = initVisuals ? new Uint8Array(len) : new Uint8Array(0);
-    this.rngState = seed >>> 0 || 1;
+    this.baseSeed = seed >>> 0 || 1;
+    this.rngState = this.baseSeed;
+    this.colorCounts = new Int32Array(PALETTE_COUNT + 1);
 
     if (initialCells) {
       this.cells.set(initialCells.subarray(0, len));
     }
+    this.recount();
     if (initVisuals) {
       this.initShade();
     }
@@ -56,6 +74,15 @@ export class SandGrid {
 
   private initShade(): void {
     if (!this.initVisuals) return;
+    // Dedicated local RNG so shade generation stays 100% deterministic without perturbing physics RNG
+    let shadeState = this.baseSeed >>> 0 || 1;
+    const rand = (): number => {
+      let t = (shadeState += 0x6d2b79f5);
+      t = Math.imul(t ^ (t >>> 15), t | 1);
+      t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+
     const w = this.width;
     const len = this.cells.length;
     let prevNoise = 0;
@@ -63,62 +90,185 @@ export class SandGrid {
       const y = Math.floor(i / w);
       const x = i - y * w;
       if (x === 0) prevNoise = 0;
-      // Gentle sedimentary bedding wave so hourglass funnel stretching stays visibly legible
       const strata = Math.round(
         Math.sin(y * 0.17 + Math.sin(x * 0.045) * 1.7 + Math.cos(x * 0.019) * 0.8) * 3.5
       );
-      const rawNoise = this.nextRand() * 30 - 15; // -15..+15
+      const rawNoise = rand() * 30 - 15; // -15..+15
       const base = Math.round(rawNoise * 0.78 + prevNoise * 0.22);
       prevNoise = rawNoise;
-      const r = this.nextRand();
+      const r = rand();
       const fleck =
         r < 0.075
-          ? 11 + Math.floor(this.nextRand() * 8)
+          ? 11 + Math.floor(rand() * 8)
           : r > 0.925
-            ? -(11 + Math.floor(this.nextRand() * 8))
+            ? -(11 + Math.floor(rand() * 8))
             : 0;
       const val = Math.max(-34, Math.min(34, base + strata + fleck));
       this.shade[i] = val;
     }
   }
 
+  /**
+   * Rebuilds incremental grain totals from `this.cells`.
+   */
+  recount(): void {
+    let maxColor = this.colorCounts.length - 1;
+    const cells = this.cells;
+    for (let i = 0; i < cells.length; i++) {
+      const c = cells[i]!;
+      if (c > maxColor) maxColor = c;
+    }
+    if (maxColor >= this.colorCounts.length) {
+      this.colorCounts = new Int32Array(maxColor + 1);
+    } else {
+      this.colorCounts.fill(0);
+    }
+    let total = 0;
+    for (let i = 0; i < cells.length; i++) {
+      const c = cells[i]!;
+      if (c > 0) {
+        this.colorCounts[c] = (this.colorCounts[c] ?? 0) + 1;
+        total++;
+      }
+    }
+    this.totalGrainCount = total;
+  }
+
+  private decrementColor(color: number): void {
+    if (color <= 0) return;
+    if (color < this.colorCounts.length && this.colorCounts[color]! > 0) {
+      this.colorCounts[color] = this.colorCounts[color]! - 1;
+    }
+    if (this.totalGrainCount > 0) {
+      this.totalGrainCount--;
+    }
+  }
+
+  clear(): void {
+    this.cells.fill(0);
+    this.colorCounts.fill(0);
+    this.totalGrainCount = 0;
+    this.lastMovedCount = 0;
+    this.renderDirty = true;
+  }
+
   loadCells(source: Uint8Array, seed = 1337): void {
     this.cells.fill(0);
     this.cells.set(source.subarray(0, this.cells.length));
-    if (this.initVisuals) {
-      this.vy.fill(0);
-      this.dirBias.fill(0);
-      this.recentMoved.fill(0);
-    }
-    this.hasRecentMoved = false;
-    this.rngState = seed >>> 0 || 1;
+    this.baseSeed = seed >>> 0 || 1;
+    this.rngState = this.baseSeed;
     this.lastMovedCount = 0;
     this.tickCount = 0;
     this.renderDirty = true;
+    this.recount();
     this.initShade();
   }
 
-  cloneState(): { cells: Uint8Array; shade: Int8Array } {
+  cloneState(): { cells: Uint8Array; shade: Int8Array; rngState: number; tickCount: number } {
     return {
       cells: new Uint8Array(this.cells),
       shade: new Int8Array(this.shade),
+      rngState: this.rngState,
+      tickCount: this.tickCount,
     };
   }
 
-  restoreState(cells: Uint8Array, shade: Int8Array): void {
+  restoreState(
+    cells: Uint8Array,
+    shade: Int8Array,
+    rngState?: number,
+    tickCount?: number
+  ): void {
     this.cells.set(cells);
     if (this.initVisuals && shade.length === this.shade.length) {
       this.shade.set(shade);
-      this.vy.fill(0);
-      this.dirBias.fill(0);
-      this.recentMoved.fill(0);
     }
-    this.hasRecentMoved = false;
+    if (typeof rngState === 'number' && Number.isFinite(rngState)) {
+      this.rngState = rngState >>> 0 || 1;
+    }
+    if (typeof tickCount === 'number' && Number.isFinite(tickCount)) {
+      this.tickCount = Math.max(0, Math.floor(tickCount));
+    }
     this.lastMovedCount = 0;
     this.renderDirty = true;
+    this.recount();
   }
 
-  private swap(a: number, b: number, markMoved = false, tumbleFacet = false): void {
+  /**
+   * Byte-packed RLE snapshot for low-memory Undo history (typically 4–12 KB vs 158 KB raw).
+   * Header byte: 1 = [value, runLen(1..255)] pairs; 0 = raw fallback if checkerboard exceeds raw size.
+   */
+  exportCompactSnapshot(): CompactSandSnapshot {
+    const cells = this.cells;
+    const len = cells.length;
+    const buf: number[] = [1];
+    let i = 0;
+    let overflowed = false;
+    while (i < len) {
+      const val = cells[i]!;
+      let count = 1;
+      while (i + count < len && count < 255 && cells[i + count] === val) {
+        count++;
+      }
+      buf.push(val, count);
+      i += count;
+      if (buf.length > len + 1) {
+        overflowed = true;
+        break;
+      }
+    }
+    let cellsRle: Uint8Array;
+    if (overflowed) {
+      cellsRle = new Uint8Array(len + 1);
+      cellsRle[0] = 0;
+      cellsRle.set(cells, 1);
+    } else {
+      cellsRle = Uint8Array.from(buf);
+    }
+    return {
+      cellsRle,
+      rngState: this.rngState,
+      tickCount: this.tickCount,
+    };
+  }
+
+  restoreCompactSnapshot(snap: CompactSandSnapshot): void {
+    const rle = snap.cellsRle;
+    const cells = this.cells;
+    const len = cells.length;
+    if (rle.length === 0) return;
+
+    if (rle[0] === 0 && rle.length >= len + 1) {
+      cells.set(rle.subarray(1, len + 1));
+    } else if (rle[0] === 1) {
+      let out = 0;
+      for (let i = 1; i + 1 < rle.length && out < len; i += 2) {
+        const val = rle[i]!;
+        const count = rle[i + 1]!;
+        const end = Math.min(len, out + count);
+        if (val === 0) {
+          cells.fill(0, out, end);
+        } else {
+          cells.fill(val, out, end);
+        }
+        out = end;
+      }
+      if (out < len) cells.fill(0, out, len);
+    } else {
+      return;
+    }
+
+    this.rngState = snap.rngState >>> 0 || 1;
+    this.tickCount = Math.max(0, Math.floor(snap.tickCount));
+    this.lastMovedCount = 0;
+    this.renderDirty = true;
+    this.recount();
+    if (this.initVisuals) {
+      this.initShade();
+    }
+  }
+
+  private swap(a: number, b: number, tumbleFacet = false): void {
     const tmpCell = this.cells[a]!;
     this.cells[a] = this.cells[b]!;
     this.cells[b] = tmpCell;
@@ -135,45 +285,20 @@ export class SandGrid {
       const nextShade = this.shade[b]! + nudge;
       this.shade[b] = nextShade < -34 ? -34 : nextShade > 34 ? 34 : nextShade;
     }
-
-    if (markMoved) {
-      if (this.cells[b] !== 0) {
-        this.recentMoved[b] = 4;
-        this.hasRecentMoved = true;
-      }
-      if (this.cells[a] !== 0) {
-        this.recentMoved[a] = 4;
-        this.hasRecentMoved = true;
-      }
-    }
   }
 
   /**
    * Advances cohesive kinetic-sand cellular automata by `substeps` passes.
    * Enforces 1-row vertical steps (zero mid-air tearing), blocked-side diagonal
-   * checks (no corner-tunneling), Mullins void diffusion inside packed sand,
-   * ~45 deg repose, and same-color cohesion while keeping full-frame packed images at 0% initial slump.
+   * checks (no corner-tunneling), same-color Mullins void diffusion inside packed sand,
+   * symmetric sweep-safe spire rounding, ~45 deg repose, and unified rule behavior across substep counts.
    */
-  stepPhysics(substeps = 2, visual = substeps >= 2, decayMoved = true): number {
+  stepPhysics(substeps = 2, visual = this.initVisuals): number {
     const w = this.width;
     const h = this.height;
     const cells = this.cells;
-    const trackGlint = this.initVisuals && visual;
+    const trackVisual = this.initVisuals && visual;
     let totalMoved = 0;
-
-    if (decayMoved && trackGlint && this.hasRecentMoved) {
-      const rm = this.recentMoved;
-      let any = false;
-      for (let i = 0; i < rm.length; i++) {
-        const v = rm[i]!;
-        if (v > 0) {
-          const nv = v - 1;
-          rm[i] = nv;
-          if (nv > 0) any = true;
-        }
-      }
-      this.hasRecentMoved = any;
-    }
 
     let minScanY = 0;
     for (let s = 0; s < substeps; s++) {
@@ -196,33 +321,36 @@ export class SandGrid {
 
           const belowIdx = belowOffset + x;
           if (cells[belowIdx] === 0) {
-            // Mullins kinematic void diffusion inside packed sand: breaks rigid vertical laser-cut
-            // shear seams into organic curved hourglass streamlines while keeping color boundaries crisp.
+            // Sweep-safe strata-preserving void collapse (zero spontaneous cross-color swapping in resting sand):
+            // - At a horizontal color boundary, slide a matching side neighbor into the void instead of
+            //   pulling the different color straight down vertically into 1px barcode streaks.
+            // - When a 1px vertical spike sits between identical flanking colors, let the flank close
+            //   the void beneath rather than telescoping a needle downward through the band.
             if (
-              trackGlint &&
+              trackVisual &&
               x > 0 &&
               x < w - 1 &&
               y > 0 &&
               cells[idx - 1] !== 0 &&
               cells[idx + 1] !== 0 &&
-              cells[idx - w] !== 0 &&
-              this.nextRand() < 0.22
+              cells[idx - w] !== 0
             ) {
-              const leftSame = cells[idx - 1] === c;
-              const rightSame = cells[idx + 1] === c;
-              let goLeft: boolean;
-              if (leftSame && !rightSame) {
-                goLeft = this.nextRand() < 0.78;
-              } else if (rightSame && !leftSame) {
-                goLeft = this.nextRand() >= 0.78;
-              } else {
-                goLeft = this.nextRand() < 0.5;
+              const nbIdx = leftToRight ? idx - 1 : idx + 1;
+              const aboveC = cells[idx - w]!;
+              if (aboveC !== c && cells[nbIdx] === c && cells[nbIdx - w] !== c) {
+                this.swap(nbIdx, belowIdx, true);
+                moved++;
+                continue;
               }
-              this.swap(idx + (goLeft ? -1 : 1), belowIdx, true, true);
-              moved++;
-              continue;
+              const leftC = cells[idx - 1]!;
+              const rightC = cells[idx + 1]!;
+              if (leftC === rightC && leftC !== c) {
+                this.swap(nbIdx, belowIdx, true);
+                moved++;
+                continue;
+              }
             }
-            this.swap(idx, belowIdx, trackGlint);
+            this.swap(idx, belowIdx, false);
             moved++;
             continue;
           }
@@ -231,27 +359,34 @@ export class SandGrid {
           const belowLeftBlocked = x === 0 || cells[belowIdx - 1] !== 0;
           const belowRightBlocked = x === w - 1 || cells[belowIdx + 1] !== 0;
           if (belowLeftBlocked && belowRightBlocked) {
-            if (!trackGlint || y + 2 >= h || (y > 0 && cells[idx - w] !== 0)) {
+            if (!trackVisual || y + 2 >= h || (y > 0 && cells[idx - w] !== 0)) {
               continue;
             }
-            // Round sharp exposed spikes & steeper-than-45° cliff shoulders into organic dune crests
+            // Round sharp exposed spikes only toward the already-visited sweep side
+            // so grains never double-move within the same substep.
             const below2Offset = belowOffset + w;
-            const roundLeft =
-              x >= 2 &&
-              cells[idx - 1] === 0 &&
-              cells[idx - 2] === 0 &&
-              cells[belowIdx - 2] === 0 &&
-              cells[below2Offset + x - 2] === 0;
-            const roundRight =
-              x <= w - 3 &&
-              cells[idx + 1] === 0 &&
-              cells[idx + 2] === 0 &&
-              cells[belowIdx + 2] === 0 &&
-              cells[below2Offset + x + 2] === 0;
-            if ((roundLeft || roundRight) && this.nextRand() < 0.45) {
-              const goLeft = roundLeft && roundRight ? this.nextRand() < 0.5 : roundLeft;
-              this.swap(idx, idx + (goLeft ? -1 : 1), true, true);
-              moved++;
+            if (leftToRight) {
+              const roundLeft =
+                x >= 2 &&
+                cells[idx - 1] === 0 &&
+                cells[idx - 2] === 0 &&
+                cells[belowIdx - 2] === 0 &&
+                cells[below2Offset + x - 2] === 0;
+              if (roundLeft && this.nextRand() < 0.68) {
+                this.swap(idx, idx - 1, true);
+                moved++;
+              }
+            } else {
+              const roundRight =
+                x <= w - 3 &&
+                cells[idx + 1] === 0 &&
+                cells[idx + 2] === 0 &&
+                cells[belowIdx + 2] === 0 &&
+                cells[below2Offset + x + 2] === 0;
+              if (roundRight && this.nextRand() < 0.68) {
+                this.swap(idx, idx + 1, true);
+                moved++;
+              }
             }
             continue;
           }
@@ -264,9 +399,9 @@ export class SandGrid {
 
           if (canLeft && canRight) {
             const sameAbove = y > 0 && cells[idx - w] === c;
-            if (!trackGlint || this.nextRand() < (sameAbove ? 0.78 : 0.94)) {
+            if (!trackVisual || this.nextRand() < (sameAbove ? 0.78 : 0.94)) {
               let goLeft: boolean;
-              if (trackGlint) {
+              if (trackVisual) {
                 const leftMatch =
                   (x >= 2 && cells[belowIdx - 2] === c) ||
                   (y + 2 < h && cells[belowOffset + w + x - 1] === c);
@@ -283,23 +418,23 @@ export class SandGrid {
               } else {
                 goLeft = this.nextRand() < 0.5;
               }
-              this.swap(idx, belowIdx + (goLeft ? -1 : 1), trackGlint, trackGlint);
+              this.swap(idx, belowIdx + (goLeft ? -1 : 1), trackVisual);
               moved++;
             }
           } else if (canLeft) {
             const sameCling =
               (x < w - 1 && cells[idx + 1] === c) ||
               (y > 0 && cells[idx - w] === c);
-            if (!trackGlint || this.nextRand() < (sameCling ? 0.78 : 0.94)) {
-              this.swap(idx, belowIdx - 1, trackGlint, trackGlint);
+            if (!trackVisual || this.nextRand() < (sameCling ? 0.78 : 0.94)) {
+              this.swap(idx, belowIdx - 1, trackVisual);
               moved++;
             }
           } else if (canRight) {
             const sameCling =
               (x > 0 && cells[idx - 1] === c) ||
               (y > 0 && cells[idx - w] === c);
-            if (!trackGlint || this.nextRand() < (sameCling ? 0.78 : 0.94)) {
-              this.swap(idx, belowIdx + 1, trackGlint, trackGlint);
+            if (!trackVisual || this.nextRand() < (sameCling ? 0.78 : 0.94)) {
+              this.swap(idx, belowIdx + 1, trackVisual);
               moved++;
             }
           }
@@ -320,11 +455,11 @@ export class SandGrid {
   }
 
   /**
-   * Runs physics until grains settle (or maxSteps reached). Useful for solvers/level setup.
+   * Runs physics until grains settle (or maxSteps reached). Uses unified rules matching live play.
    */
   settleCompletely(maxSteps = 160): void {
     for (let i = 0; i < maxSteps; i++) {
-      const moved = this.stepPhysics(1);
+      const moved = this.stepPhysics(1, this.initVisuals);
       if (moved === 0) break;
     }
   }
@@ -344,19 +479,18 @@ export class SandGrid {
           if (writeY !== y) {
             const writeIdx = writeY * w + x;
             this.cells[writeIdx] = c;
-            if (this.initVisuals) this.shade[writeIdx] = this.shade[readIdx]!;
+            if (this.initVisuals) {
+              this.shade[writeIdx] = this.shade[readIdx]!;
+              this.shade[readIdx] = 0;
+            }
             this.cells[readIdx] = 0;
           }
           writeY--;
         }
       }
     }
-    if (this.initVisuals) {
-      this.vy.fill(0);
-      this.dirBias.fill(0);
-    }
     for (let i = 0; i < slideSteps; i++) {
-      if (this.stepPhysics(1) === 0) break;
+      if (this.stepPhysics(1, this.initVisuals) === 0) break;
     }
   }
 
@@ -385,6 +519,7 @@ export class SandGrid {
         const idx = row + x;
         if (this.cells[idx] === color) {
           this.cells[idx] = 0;
+          this.decrementColor(color);
           popped++;
         }
       }
@@ -393,49 +528,29 @@ export class SandGrid {
     return popped;
   }
 
+  getTotalGrainsFast(): number {
+    return this.totalGrainCount;
+  }
+
+  getColorCount(color: number): number {
+    return color > 0 && color < this.colorCounts.length ? (this.colorCounts[color] ?? 0) : 0;
+  }
+
   totalGrains(): number {
-    let count = 0;
-    for (let i = 0; i < this.cells.length; i++) {
-      if (this.cells[i]! > 0) count++;
-    }
-    return count;
+    return this.totalGrainCount;
   }
 
   countByColor(): Record<number, number> {
-    const cells = this.cells;
-    let c1 = 0;
-    let c2 = 0;
-    let c3 = 0;
-    let c4 = 0;
-    let c5 = 0;
-    let c6 = 0;
-    let c7 = 0;
-    for (let i = 0; i < cells.length; i++) {
-      switch (cells[i]!) {
-        case 1: c1++; break;
-        case 2: c2++; break;
-        case 3: c3++; break;
-        case 4: c4++; break;
-        case 5: c5++; break;
-        case 6: c6++; break;
-        case 7: c7++; break;
-      }
-    }
     const counts: Record<number, number> = {};
-    if (c1 > 0) counts[1] = c1;
-    if (c2 > 0) counts[2] = c2;
-    if (c3 > 0) counts[3] = c3;
-    if (c4 > 0) counts[4] = c4;
-    if (c5 > 0) counts[5] = c5;
-    if (c6 > 0) counts[6] = c6;
-    if (c7 > 0) counts[7] = c7;
+    for (let c = 1; c < this.colorCounts.length; c++) {
+      const cnt = this.colorCounts[c]!;
+      if (cnt > 0) counts[c] = cnt;
+    }
     return counts;
   }
 
   /**
    * Returns color IDs currently reachable in the bottom drain zone.
-   * When settled, any remaining sand sits on the floor row, guaranteeing non-empty
-   * output whenever `totalGrains() > 0`.
    */
   getReachableColors(): Set<number> {
     const reachable = new Set<number>();
@@ -452,8 +567,6 @@ export class SandGrid {
       }
     }
 
-    // Also include the lowest exposed grain in each column within the lower drain lip
-    // so sparse edges remain clean without letting upper floating layers leak early.
     if (reachable.size === 0) {
       const fallbackStartY = Math.max(0, h - Math.round(drainRows * 1.5));
       for (let x = 0; x < w; x++) {
@@ -471,6 +584,188 @@ export class SandGrid {
   }
 
   /**
+   * Zero-allocation check for whether `color` sits inside the reachable drain zone.
+   */
+  hasReachableColor(color: number): boolean {
+    if (color <= 0 || this.getColorCount(color) === 0) return false;
+    const w = this.width;
+    const h = this.height;
+    const drainRows = this.getDrainZoneRows();
+    const startY = Math.max(0, h - drainRows);
+    let anyInZone = false;
+
+    for (let y = startY; y < h; y++) {
+      const row = y * w;
+      for (let x = 0; x < w; x++) {
+        const c = this.cells[row + x]!;
+        if (c > 0) {
+          anyInZone = true;
+          if (c === color) return true;
+        }
+      }
+    }
+
+    if (!anyInZone) {
+      const fallbackStartY = Math.max(0, h - Math.round(drainRows * 1.5));
+      for (let x = 0; x < w; x++) {
+        for (let y = h - 1; y >= 0; y--) {
+          const c = this.cells[y * w + x]!;
+          if (c > 0) {
+            if (y >= fallbackStartY && c === color) return true;
+            break;
+          }
+        }
+      }
+    }
+    return false;
+  }
+
+  private ensureScratch(candCap: number, heapCap: number): void {
+    if (this.candIdx.length < candCap) {
+      const next = Math.max(candCap, 512);
+      this.candIdx = new Int32Array(next);
+      this.candScore = new Float32Array(next);
+    }
+    if (this.heapIdx.length < heapCap) {
+      const next = Math.max(heapCap, 128);
+      this.heapIdx = new Int32Array(next);
+      this.heapScore = new Float32Array(next);
+    }
+  }
+
+  /**
+   * Zero-allocation curved parabolic hourglass X-sweep using flat typed-array scratch buffers
+   * and bounded max-heap top-K selection. Writes popped grain coordinates and mineral shades into
+   * caller-owned typed arrays and returns the number of popped grains.
+   */
+  popReachableGrainsNearXInto(
+    color: number,
+    maxCount: number,
+    centerNormX: number,
+    radiusNormX: number,
+    outX: Int16Array,
+    outY: Int16Array,
+    outShade: Int8Array
+  ): number {
+    if (maxCount <= 0 || this.getColorCount(color) === 0) return 0;
+    const cap = Math.min(maxCount, outX.length, outY.length, outShade.length);
+    if (cap <= 0) return 0;
+
+    const w = this.width;
+    const h = this.height;
+    const startY = Math.max(0, h - this.getDrainZoneRows());
+    const centerX = centerNormX * (w - 1);
+    const radiusPx = Math.max(1, radiusNormX * (w - 1));
+    const minX = Math.max(0, Math.floor(centerX - radiusPx));
+    const maxX = Math.min(w - 1, Math.ceil(centerX + radiusPx));
+    const maxCells = (h - startY) * (maxX - minX + 1);
+
+    this.ensureScratch(maxCells, cap);
+    const candIdx = this.candIdx;
+    const candScore = this.candScore;
+    const tickSalt = Math.imul(this.tickCount + 1, 1442695041);
+    const invRadius = 1 / radiusPx;
+    let candCount = 0;
+
+    for (let y = h - 1; y >= startY; y--) {
+      const row = y * w;
+      const rowFromFloor = h - 1 - y;
+      const ySalt = Math.imul(y + 31, 668265263) ^ tickSalt;
+      for (let x = minX; x <= maxX; x++) {
+        const idx = row + x;
+        if (this.cells[idx] === color) {
+          const hMix = (Math.imul(Math.imul(x + 17, 374761393) ^ ySalt, 1274126177) >>> 24) / 255;
+          const jitter = (hMix - 0.5) * 0.2;
+          const normDx = Math.abs(x - centerX) * invRadius;
+          // Smooth broad parabolic bowl: deeper at center than shoulders without single-column straws
+          const score = rowFromFloor * 8.0 + normDx * 4.5 + normDx * normDx * 12.0 + jitter;
+          candIdx[candCount] = idx;
+          candScore[candCount] = score;
+          candCount++;
+        }
+      }
+    }
+
+    if (candCount === 0) return 0;
+
+    let poppedCount = 0;
+    if (candCount <= cap) {
+      for (let i = 0; i < candCount; i++) {
+        const idx = candIdx[i]!;
+        const py = Math.floor(idx / w);
+        const px = idx - py * w;
+        outX[poppedCount] = px;
+        outY[poppedCount] = py;
+        outShade[poppedCount] = this.initVisuals ? this.shade[idx]! : 0;
+        this.cells[idx] = 0;
+        this.decrementColor(color);
+        poppedCount++;
+      }
+      this.renderDirty = true;
+      return poppedCount;
+    }
+
+    // Bounded max-heap of size `cap` keeps the lowest `cap` scores in O(N log K) with zero allocations
+    const heapIdx = this.heapIdx;
+    const heapScore = this.heapScore;
+    let heapSize = 0;
+
+    for (let i = 0; i < candCount; i++) {
+      const idx = candIdx[i]!;
+      const score = candScore[i]!;
+      if (heapSize < cap) {
+        let pos = heapSize++;
+        while (pos > 0) {
+          const parent = (pos - 1) >> 1;
+          if (heapScore[parent]! >= score) break;
+          heapIdx[pos] = heapIdx[parent]!;
+          heapScore[pos] = heapScore[parent]!;
+          pos = parent;
+        }
+        heapIdx[pos] = idx;
+        heapScore[pos] = score;
+      } else if (score < heapScore[0]!) {
+        // Replace root and sift down
+        let pos = 0;
+        while (true) {
+          const left = (pos << 1) + 1;
+          const right = left + 1;
+          let largest = pos;
+          let largestScore = score;
+          if (left < cap && heapScore[left]! > largestScore) {
+            largest = left;
+            largestScore = heapScore[left]!;
+          }
+          if (right < cap && heapScore[right]! > largestScore) {
+            largest = right;
+          }
+          if (largest === pos) break;
+          heapIdx[pos] = heapIdx[largest]!;
+          heapScore[pos] = heapScore[largest]!;
+          pos = largest;
+        }
+        heapIdx[pos] = idx;
+        heapScore[pos] = score;
+      }
+    }
+
+    for (let i = 0; i < heapSize; i++) {
+      const idx = heapIdx[i]!;
+      const py = Math.floor(idx / w);
+      const px = idx - py * w;
+      outX[poppedCount] = px;
+      outY[poppedCount] = py;
+      outShade[poppedCount] = this.initVisuals ? this.shade[idx]! : 0;
+      this.cells[idx] = 0;
+      this.decrementColor(color);
+      poppedCount++;
+    }
+
+    if (poppedCount > 0) this.renderDirty = true;
+    return poppedCount;
+  }
+
+  /**
    * Pops up to `maxCount` reachable grains matching `color`, prioritizing
    * bottom-most rows and horizontal proximity to `targetNormX` (0..1).
    */
@@ -483,9 +778,8 @@ export class SandGrid {
   }
 
   /**
-   * Pops up to `maxCount` reachable grains matching `color` whose normalized X
-   * sits within `radiusNormX` of `centerNormX`, carving a smooth curved hourglass
-   * arch deepest directly above the passing vehicle spout.
+   * Convenience wrapper returning grain objects for callers/tests.
+   * Hot engine loops should use `popReachableGrainsNearXInto`.
    */
   popReachableGrainsNearX(
     color: number,
@@ -494,56 +788,28 @@ export class SandGrid {
     radiusNormX = 0.14
   ): Array<{ x: number; y: number; shade: number }> {
     if (maxCount <= 0) return [];
-    const w = this.width;
-    const h = this.height;
-    const startY = Math.max(0, h - this.getDrainZoneRows());
-    const centerX = centerNormX * (w - 1);
-    const radiusPx = radiusNormX * (w - 1);
-    const minX = Math.max(0, Math.floor(centerX - radiusPx));
-    const maxX = Math.min(w - 1, Math.ceil(centerX + radiusPx));
-
-    const candidates: Array<{ idx: number; x: number; y: number; score: number }> = [];
-    const tickSalt = Math.imul(this.tickCount + 1, 1442695041);
-
-    for (let y = h - 1; y >= startY; y--) {
-      const row = y * w;
-      const rowFromFloor = h - 1 - y;
-      const ySalt = Math.imul(y + 31, 668265263) ^ tickSalt;
-      for (let x = minX; x <= maxX; x++) {
-        const idx = row + x;
-        if (this.cells[idx] === color) {
-          // Curved parabolic hourglass arch + non-repeating spatial jitter for organic granular draw
-          const hMix = (Math.imul(Math.imul(x + 17, 374761393) ^ ySalt, 1274126177) >>> 24) / 255;
-          const jitter = (hMix - 0.5) * 0.55;
-          const dx = Math.abs(x - centerX);
-          const score = rowFromFloor * 6.2 + dx * 0.55 + dx * dx * 0.055 + jitter;
-          candidates.push({ idx, x, y, score });
-        }
-      }
+    const outX = new Int16Array(maxCount);
+    const outY = new Int16Array(maxCount);
+    const outShade = new Int8Array(maxCount);
+    const n = this.popReachableGrainsNearXInto(
+      color,
+      maxCount,
+      centerNormX,
+      radiusNormX,
+      outX,
+      outY,
+      outShade
+    );
+    const popped: Array<{ x: number; y: number; shade: number }> = new Array(n);
+    for (let i = 0; i < n; i++) {
+      popped[i] = { x: outX[i]!, y: outY[i]!, shade: outShade[i]! };
     }
-
-    if (candidates.length === 0) return [];
-    candidates.sort((a, b) => a.score - b.score);
-
-    const popped: Array<{ x: number; y: number; shade: number }> = [];
-    const limit = Math.min(maxCount, candidates.length);
-    for (let i = 0; i < limit; i++) {
-      const pick = candidates[i]!;
-      const grainShade = this.initVisuals ? (this.shade[pick.idx] ?? 0) : 0;
-      this.cells[pick.idx] = 0;
-      if (this.initVisuals) {
-        this.vy[pick.idx] = 0;
-        this.dirBias[pick.idx] = 0;
-      }
-      popped.push({ x: pick.x, y: pick.y, shade: grainShade });
-    }
-    if (popped.length > 0) this.renderDirty = true;
     return popped;
   }
 
   /**
-   * Merges tiny isolated pixel clusters (< minGrains) into their nearest majority neighbor
-   * so custom photos never create frustrating 3-grain stray colors.
+   * Merges tiny isolated pixel clusters (< minGrains) into their nearest Euclidean
+   * majority neighbor so custom photos never create frustrating stray colors or empty holes.
    */
   static cleanupTinyClusters(
     cells: Uint8Array,
@@ -558,12 +824,18 @@ export class SandGrid {
     }
 
     const tinyColors = new Set<number>();
+    let dominantColor = 0;
+    let dominantCount = -1;
     for (const [c, cnt] of counts.entries()) {
-      if (cnt < minGrains) tinyColors.add(c);
+      if (cnt < minGrains) {
+        tinyColors.add(c);
+      } else if (cnt > dominantCount) {
+        dominantCount = cnt;
+        dominantColor = c;
+      }
     }
-    if (tinyColors.size === 0) return;
+    if (tinyColors.size === 0 || dominantColor === 0) return;
 
-    // Replace tiny color pixels with nearest non-tiny neighbor color
     const copy = new Uint8Array(cells);
     for (let y = 0; y < height; y++) {
       for (let x = 0; x < width; x++) {
@@ -572,26 +844,28 @@ export class SandGrid {
         if (c === 0 || !tinyColors.has(c)) continue;
 
         let replacement = 0;
-        for (let r = 1; r <= 6 && replacement === 0; r++) {
-          for (let dy = -r; dy <= r && replacement === 0; dy++) {
+        let bestDistSq = Infinity;
+        for (let r = 1; r <= 6; r++) {
+          if (r * r > bestDistSq) break;
+          for (let dy = -r; dy <= r; dy++) {
             const ny = y + dy;
             if (ny < 0 || ny >= height) continue;
             for (let dx = -r; dx <= r; dx++) {
+              if (Math.abs(dx) !== r && Math.abs(dy) !== r) continue;
               const nx = x + dx;
               if (nx < 0 || nx >= width) continue;
               const nc = copy[ny * width + nx]!;
               if (nc > 0 && !tinyColors.has(nc)) {
-                replacement = nc;
-                break;
+                const distSq = dx * dx + dy * dy;
+                if (distSq < bestDistSq) {
+                  bestDistSq = distSq;
+                  replacement = nc;
+                }
               }
             }
           }
         }
-        if (replacement > 0) {
-          cells[idx] = replacement;
-        } else {
-          cells[idx] = 0;
-        }
+        cells[idx] = replacement > 0 ? replacement : dominantColor;
       }
     }
   }

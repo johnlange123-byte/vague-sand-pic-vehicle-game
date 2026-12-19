@@ -49,4 +49,19 @@ export const ICONS = {
   feedback: svgWrap(
     `<path d="M21 14a2 2 0 0 1-2 2H8l-4 4V5a2 2 0 0 1 2-2h13a2 2 0 0 1 2 2Z"/>`
   ),
+  calendar: svgWrap(
+    `<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M16 3v4"/><path d="M8 3v4"/><path d="M3 10h18"/>`
+  ),
+  shield: svgWrap(
+    `<path d="M12 3 5 6v6c0 4.5 3 7.5 7 9 4-1.5 7-4.5 7-9V6l-7-3Z"/>`
+  ),
+  copy: svgWrap(
+    `<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>`
+  ),
+  medal: svgWrap(
+    `<circle cx="12" cy="14" r="6"/><path d="m8.5 8.5-2-5h11l-2 5"/>`
+  ),
+  eye: svgWrap(
+    `<path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6-10-6-10-6Z"/><circle cx="12" cy="12" r="2.5"/>`
+  ),
 };

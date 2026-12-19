@@ -11,10 +11,17 @@ import {
   detectInAppBrowser,
   encodeSandRle,
   encodeSaveCode,
+  hasSaveChanged,
+  medalRank,
   mergeSaveData,
   parseSaveData,
 } from '../../ui/storage';
-import { computeLevelScore, GameEngine } from '../engine';
+import {
+  computeLevelScore,
+  computeMedalTier,
+  computeRunScore,
+  GameEngine,
+} from '../engine';
 import {
   computeExitPathMetrics,
   easeExitProgress,
@@ -23,20 +30,25 @@ import {
   sampleExitTailpipe,
 } from '../exitKinematics';
 import { HapticsEngine } from '../haptics';
-import { CAMPAIGN_LEVEL_COUNT, getLevel } from '../levels';
-import { checkBusPath, peelParkingLot } from '../parkingLot';
+import {
+  CAMPAIGN_LEVEL_COUNT,
+  getChapterMeta,
+  getDailyLevel,
+  getLevel,
+  isDailyLevelId,
+} from '../levels';
+import { getColorMarkShape } from '../palette';
+import { checkBusPath, peelParkingLot, rebalanceAndShuffleParkedBuses } from '../parkingLot';
 import { imageDataToSandLevel } from '../photoToLevel';
 import { computeStageExitPads, computeStageLayout } from '../renderer';
-import {
-  SAND_HEIGHT,
-  SAND_HEIGHT_COLOSSUS,
-  SAND_HEIGHT_GRAND,
-  SAND_WIDTH,
-  SAND_WIDTH_COLOSSUS,
-  SAND_WIDTH_GRAND,
-  SandGrid,
-} from '../sandGrid';
+import { SAND_HEIGHT, SAND_WIDTH, SandGrid } from '../sandGrid';
 import { verifyLevelSolvable } from '../solver';
+import {
+  DAILY_LEVEL_ID_BASE,
+  PALETTE_COUNT,
+  SAVE_SCHEMA_VERSION,
+  SCORE_PENALTIES,
+} from '../types';
 import type { Bus } from '../types';
 
 describe('SandGrid falling-sand physics & localized sweep drain', () => {
@@ -166,7 +178,7 @@ function assertLevelRangeSolvable(startId: number, endId: number): void {
 
 describe('Campaign, endless, and Photo Mode 0-booster solvability', () => {
   it('verifies Coastal chapter (levels 1..9) 0-booster solvability', () => {
-    expect(CAMPAIGN_LEVEL_COUNT).toBe(63);
+    expect(CAMPAIGN_LEVEL_COUNT).toBe(81);
     assertLevelRangeSolvable(1, 9);
   });
 
@@ -202,15 +214,15 @@ describe('Campaign, endless, and Photo Mode 0-booster solvability', () => {
   );
 
   it(
-    'verifies Grand Lots chapter (levels 46..54, 192x148) 0-booster solvability',
+    'verifies Grand Lots chapter (levels 46..54, 320x248) 0-booster solvability',
     () => {
       assertLevelRangeSolvable(46, 54);
       for (const id of [47, 49, 51, 53, 54]) {
         expect(getLevel(id).config.maxDockSlots).toBe(4);
       }
       const finale = getLevel(54);
-      expect(finale.width).toBe(SAND_WIDTH_GRAND);
-      expect(finale.height).toBe(SAND_HEIGHT_GRAND);
+      expect(finale.width).toBe(SAND_WIDTH);
+      expect(finale.height).toBe(SAND_HEIGHT);
       expect(finale.config.cols).toBe(15);
       expect(finale.config.rows).toBe(11);
       expect(finale.buses.length).toBeGreaterThanOrEqual(55);
@@ -219,36 +231,56 @@ describe('Campaign, endless, and Photo Mode 0-booster solvability', () => {
   );
 
   it(
-    'verifies Colossus Lots chapter (levels 55..63, 224x172) 0-booster solvability',
+    'verifies Colossus Lots chapter (levels 55..63, 320x248) 0-booster solvability',
     () => {
       assertLevelRangeSolvable(55, 63);
       for (const id of [55, 57, 59, 61, 62, 63]) {
         expect(getLevel(id).config.maxDockSlots).toBe(4);
       }
       const finale = getLevel(63);
-      expect(finale.width).toBe(SAND_WIDTH_COLOSSUS);
-      expect(finale.height).toBe(SAND_HEIGHT_COLOSSUS);
+      expect(finale.width).toBe(SAND_WIDTH);
+      expect(finale.height).toBe(SAND_HEIGHT);
       expect(finale.config.cols).toBe(16);
       expect(finale.config.rows).toBe(12);
-      expect(finale.buses.length).toBeGreaterThanOrEqual(64);
+      expect(finale.buses.length).toBeGreaterThanOrEqual(58);
     },
     45000
   );
 
   it(
-    'verifies Endless Colossus levels (64..68, including 4-slot rounds) 0-booster solvability',
+    'verifies Botanicals chapter (levels 64..72, native 320x248) 0-booster solvability',
     () => {
-      assertLevelRangeSolvable(64, 68);
-      const lv64 = getLevel(64);
-      expect(lv64.width).toBe(SAND_WIDTH_COLOSSUS);
-      expect(lv64.height).toBe(SAND_HEIGHT_COLOSSUS);
-      expect(getLevel(66).config.maxDockSlots).toBe(4);
+      assertLevelRangeSolvable(64, 72);
+      expect(getLevel(68).config.maxDockSlots).toBe(3);
+      expect(getLevel(72).isBoss).toBe(true);
+    },
+    30000
+  );
+
+  it(
+    'verifies Night Markets chapter (levels 73..81, native 320x248) 0-booster solvability',
+    () => {
+      assertLevelRangeSolvable(73, 81);
+      expect(getLevel(77).config.maxDockSlots).toBe(3);
+      expect(getLevel(81).isBoss).toBe(true);
+    },
+    30000
+  );
+
+  it(
+    'verifies Endless Colossus levels (82..86, including 4-slot rounds) 0-booster solvability',
+    () => {
+      assertLevelRangeSolvable(82, 86);
+      const lv82 = getLevel(82);
+      expect(lv82.width).toBe(SAND_WIDTH);
+      expect(lv82.height).toBe(SAND_HEIGHT);
+      expect(getLevel(84).config.maxDockSlots).toBe(4);
     },
     30000
   );
 
   it('matches vehicle sand capacities strictly to vehicle size (car <= pickup <= bus)', () => {
-    for (const id of [1, 15, 36, 45, 54, 63]) {
+    for (const id of [1, 15, 36, 45, 54, 63, 72, 81]) {
       const level = getLevel(id);
       const cars = level.buses.filter((b) => b.kind === 'car');
       const pickups = level.buses.filter((b) => b.kind === 'pickup');
@@ -654,24 +686,25 @@ describe('GameEngine animations, mystery vehicles, and full sweep win', () => {
 
     let sawPour = false;
     let sawSplash = false;
-    let sawGlint = false;
     for (let f = 0; f < 260; f++) {
       engine.update(0.03, f * 30);
       if (engine.roadVehicles.some((v) => v.pourStrength > 0.2)) sawPour = true;
       if (engine.hopperSplashes.length > 0) sawSplash = true;
-      if (engine.sand.recentMoved.some((v) => v > 0)) sawGlint = true;
     }
     expect(sawPour).toBe(true);
     expect(sawSplash).toBe(true);
-    expect(sawGlint).toBe(true);
-    // Glint fades back down cleanly once grains settle
-    for (let f = 0; f < 220 && engine.sand.stepPhysics(4) > 0; f++) {
-      // settle remaining avalanches
+    // Remaining avalanches settle cleanly to rest without losing grains
+    const grainsBeforeSettle = engine.sand.getTotalGrainsFast();
+    let settledAfterPour = false;
+    for (let f = 0; f < 220; f++) {
+      if (engine.sand.stepPhysics(4) === 0) {
+        settledAfterPour = true;
+        break;
+      }
     }
-    for (let f = 0; f < 6; f++) {
-      engine.sand.stepPhysics(4);
-    }
-    expect(engine.sand.recentMoved.every((v) => v === 0)).toBe(true);
+    expect(settledAfterPour).toBe(true);
+    expect(engine.sand.getTotalGrainsFast()).toBe(grainsBeforeSettle);
+    expect(engine.sand.totalGrains()).toBe(grainsBeforeSettle);
   });
 
   it('keeps falling columns packed without tearing, blocks corner tunneling, forms ~45° kinetic dunes, and tightens pour dispersion', () => {
@@ -790,33 +823,63 @@ describe('GameEngine animations, mystery vehicles, and full sweep win', () => {
     expect(checkedSplashes).toBeGreaterThan(0);
   });
 
-  it('scores 100 Perfect with 0 added slots, deducts 25 per slot up to 2 slots, and restores on Undo', () => {
-    expect(computeLevelScore(0)).toEqual({ score: 100, perfect: true, extraSlotsUsed: 0 });
-    expect(computeLevelScore(1)).toEqual({ score: 75, perfect: false, extraSlotsUsed: 1 });
-    expect(computeLevelScore(2)).toEqual({ score: 50, perfect: false, extraSlotsUsed: 2 });
+  it('scores 100 Gold with 0 assists, deducts slot/assist penalties, and never launders Undo', () => {
+    expect(computeLevelScore(0)).toEqual({
+      score: 100,
+      perfect: true,
+      extraSlotsUsed: 0,
+      medal: 'gold',
+      assists: { extraSlots: 0, lifts: 0, shuffles: 0, undos: 0 },
+    });
+    expect(computeLevelScore(1)).toEqual({
+      score: 75,
+      perfect: false,
+      extraSlotsUsed: 1,
+      medal: 'bronze',
+      assists: { extraSlots: 1, lifts: 0, shuffles: 0, undos: 0 },
+    });
+    expect(computeLevelScore(2)).toEqual({
+      score: 50,
+      perfect: false,
+      extraSlotsUsed: 2,
+      medal: 'bronze',
+      assists: { extraSlots: 2, lifts: 0, shuffles: 0, undos: 0 },
+    });
 
     // Standard 5-slot level: 5 -> 6 -> 7 max
     const lv1 = getLevel(1);
     const engine = new GameEngine(lv1, new HapticsEngine(false));
     expect(engine.maxRoadSlots).toBe(5);
-    expect(engine.getLevelScore()).toEqual({ score: 100, perfect: true, extraSlotsUsed: 0 });
+    expect(engine.getLevelScore().score).toBe(100);
+    expect(engine.getLevelScore().medal).toBe('gold');
 
     expect(engine.useExtraSlot()).toBe(true);
     expect(engine.maxRoadSlots).toBe(6);
-    expect(engine.getLevelScore()).toEqual({ score: 75, perfect: false, extraSlotsUsed: 1 });
+    expect(engine.getLevelScore().score).toBe(75);
+    expect(engine.getLevelScore().perfect).toBe(false);
 
     expect(engine.useExtraSlot()).toBe(true);
     expect(engine.maxRoadSlots).toBe(7);
-    expect(engine.getLevelScore()).toEqual({ score: 50, perfect: false, extraSlotsUsed: 2 });
+    expect(engine.getLevelScore().score).toBe(50);
     expect(engine.useExtraSlot()).toBe(false);
 
-    // Undo restores both slots and Perfect eligibility
+    // Undo restores road slot count but NEVER launders assists.extraSlots, assists.undos, or Gold eligibility
     expect(engine.undo()).toBe(true);
     expect(engine.maxRoadSlots).toBe(6);
-    expect(engine.getLevelScore()).toEqual({ score: 75, perfect: false, extraSlotsUsed: 1 });
+    expect(engine.assists).toEqual({ extraSlots: 2, lifts: 0, shuffles: 0, undos: 1 });
+    expect(engine.getLevelScore().score).toBe(
+      100 - 2 * SCORE_PENALTIES.extraSlot - SCORE_PENALTIES.undo
+    );
+    expect(engine.getLevelScore().medal).toBe('bronze');
+
     expect(engine.undo()).toBe(true);
     expect(engine.maxRoadSlots).toBe(5);
-    expect(engine.getLevelScore()).toEqual({ score: 100, perfect: true, extraSlotsUsed: 0 });
+    expect(engine.assists).toEqual({ extraSlots: 2, lifts: 0, shuffles: 0, undos: 2 });
+    expect(engine.getLevelScore().score).toBe(
+      100 - 2 * SCORE_PENALTIES.extraSlot - 2 * SCORE_PENALTIES.undo
+    );
+    expect(engine.getLevelScore().perfect).toBe(false);
+    expect(engine.getLevelScore().medal).toBe('bronze');
 
     // 4-slot Master stage expands 4 -> 5 -> 6 max and triggers snap animations on tap
     const lv37 = getLevel(37);
@@ -869,14 +932,15 @@ describe('GameEngine animations, mystery vehicles, and full sweep win', () => {
   it('migrates legacy v1 save payloads cleanly with defaults for Scores & Settings', () => {
     const legacyJson = JSON.stringify({
       highestUnlocked: 8,
-      completedLevels: [1, 2, 3, 64],
+      completedLevels: [1, 2, 3, 82],
       hapticsEnabled: false,
       bestMovesByLevel: { 1: 12, 2: 14 },
       bestScoreByLevel: { 1: 100, 2: 75 },
     });
     const migrated = parseSaveData(legacyJson);
+    expect(migrated.schemaVersion).toBe(SAVE_SCHEMA_VERSION);
     expect(migrated.highestUnlocked).toBe(8);
-    expect(migrated.completedLevels).toEqual([1, 2, 3, 64]);
+    expect(migrated.completedLevels).toEqual([1, 2, 3, 82]);
     expect(migrated.perfectLevels).toEqual([1]);
     expect(migrated.hapticsEnabled).toBe(false);
     expect(migrated.iosHapticsEnabled).toBe(true);
@@ -885,7 +949,7 @@ describe('GameEngine animations, mystery vehicles, and full sweep win', () => {
     expect(migrated.bestTimeByLevel).toEqual({});
     expect(migrated.bestScoreByLevel).toEqual({ 1: 100, 2: 75 });
     expect(migrated.totalLevelsCleared).toBe(4);
-    expect(migrated.highestEndlessCleared).toBe(64);
+    expect(migrated.highestEndlessCleared).toBe(82);
 
     // Corrupted JSON falls back cleanly to defaults
     const fallback = parseSaveData('{not-json');
@@ -934,7 +998,7 @@ describe('GameEngine animations, mystery vehicles, and full sweep win', () => {
 
     const mockFetch = vi.fn().mockResolvedValue({ ok: true });
     const okRes = await submitFeedback(payload!, 'https://script.google.com/macros/s/test/exec', mockFetch as unknown as typeof fetch);
-    expect(okRes).toEqual({ ok: true, fallback: false });
+    expect(okRes).toEqual({ ok: true, fallback: false, unverified: true });
     expect(mockFetch).toHaveBeenCalledTimes(1);
     const [calledUrl, init] = mockFetch.mock.calls[0]!;
     expect(calledUrl).toBe('https://script.google.com/macros/s/test/exec');
@@ -996,7 +1060,7 @@ describe('GameEngine animations, mystery vehicles, and full sweep win', () => {
     expect(resumed.maxRoadSlots).toBe(engine.maxRoadSlots);
 
     // isBoardCleared returns true as soon as all sand drains even while a vehicle is still on road
-    resumed.sand.cells.fill(0);
+    resumed.sand.clear();
     resumed.exitingVehicles = [];
     resumed.roadVehicles = [
       {
@@ -1017,6 +1081,7 @@ describe('GameEngine animations, mystery vehicles, and full sweep win', () => {
     ];
     expect(resumed.status).toBe('playing');
     expect(resumed.isBoardCleared()).toBe(true);
+    expect(resumed.undo()).toBe(false);
   });
 
   it('round-trips SAND1 save codes, merges save progress monotonically, and detects in-app WebViews', () => {
@@ -1037,13 +1102,13 @@ describe('GameEngine animations, mystery vehicles, and full sweep win', () => {
     const b = parseSaveData(
       JSON.stringify({
         highestUnlocked: 8,
-        completedLevels: [2, 3, 5, 64],
+        completedLevels: [2, 3, 5, 82],
         perfectLevels: [2, 5],
         bestMovesByLevel: { 1: 12, 2: 20, 5: 25 },
         bestTimeByLevel: { 1: 25, 5: 41 },
         bestScoreByLevel: { 2: 100, 5: 100 },
         totalLevelsCleared: 6,
-        highestEndlessCleared: 64,
+        highestEndlessCleared: 82,
         hapticsEnabled: false,
         currentLevelId: 7,
         updatedAt: 2000,
@@ -1052,13 +1117,13 @@ describe('GameEngine animations, mystery vehicles, and full sweep win', () => {
 
     const merged = mergeSaveData(a, b);
     expect(merged.highestUnlocked).toBe(8);
-    expect(merged.completedLevels).toEqual([1, 2, 3, 4, 5, 64]);
+    expect(merged.completedLevels).toEqual([1, 2, 3, 4, 5, 82]);
     expect(merged.perfectLevels).toEqual([1, 2, 4, 5]);
     expect(merged.bestMovesByLevel).toEqual({ 1: 12, 2: 18, 5: 25 });
     expect(merged.bestTimeByLevel).toEqual({ 1: 22, 5: 41 });
     expect(merged.bestScoreByLevel).toEqual({ 1: 100, 2: 100, 5: 100 });
     expect(merged.totalLevelsCleared).toBe(6);
-    expect(merged.highestEndlessCleared).toBe(64);
+    expect(merged.highestEndlessCleared).toBe(82);
     expect(merged.hapticsEnabled).toBe(false);
     expect(merged.currentLevelId).toBe(7);
 
@@ -1067,7 +1132,7 @@ describe('GameEngine animations, mystery vehicles, and full sweep win', () => {
     const decoded = decodeSaveCode(code);
     expect(decoded).not.toBeNull();
     expect(decoded!.highestUnlocked).toBe(8);
-    expect(decoded!.completedLevels).toEqual([1, 2, 3, 4, 5, 64]);
+    expect(decoded!.completedLevels).toEqual([1, 2, 3, 4, 5, 82]);
     expect(decoded!.perfectLevels).toEqual([1, 2, 4, 5]);
     expect(decoded!.bestScoreByLevel).toEqual({ 1: 100, 2: 100, 5: 100 });
     expect(decodeSaveCode('INVALID-CODE')).toBeNull();
@@ -1085,11 +1150,12 @@ describe('GameEngine animations, mystery vehicles, and full sweep win', () => {
     ).toBeNull();
   });
 
-  it('keeps dt-normalized 60Hz vs 120Hz sand drain & physics consistent, carves parabolic hourglass spouts, and dithers Photo Mode gradients', () => {
-    // 1. 60Hz vs 120Hz drain and physics parity over identical elapsed wall time
+  it('keeps exact 60Hz/120Hz/144Hz full-engine parity, carves parabolic hourglass spouts, and dithers Photo Mode gradients', () => {
+    // 1. Exact fixed-120Hz parity across 60Hz, 120Hz, and 144Hz over 2.5s elapsed time
     const lv1 = getLevel(1);
     const engine60 = new GameEngine(lv1, new HapticsEngine(false));
     const engine120 = new GameEngine(lv1, new HapticsEngine(false));
+    const engine144 = new GameEngine(lv1, new HapticsEngine(false));
     const reachable = engine60.sand.getReachableColors();
     const targetBus = engine60.parkedBuses.find(
       (b) =>
@@ -1099,20 +1165,28 @@ describe('GameEngine animations, mystery vehicles, and full sweep win', () => {
     expect(targetBus).toBeDefined();
     expect(engine60.tapBus(targetBus!.id).ok).toBe(true);
     expect(engine120.tapBus(targetBus!.id).ok).toBe(true);
+    expect(engine144.tapBus(targetBus!.id).ok).toBe(true);
 
     for (let f = 0; f < 150; f++) {
-      engine60.update(1 / 60, Math.round((f * 1000) / 60));
+      engine60.update(1 / 60, (f * 1000) / 60);
     }
     for (let f = 0; f < 300; f++) {
-      engine120.update(1 / 120, Math.round((f * 1000) / 120));
+      engine120.update(1 / 120, (f * 1000) / 120);
+    }
+    for (let f = 0; f < 360; f++) {
+      engine144.update(1 / 144, (f * 1000) / 144);
     }
 
-    const drained60 = engine60.initialGrains - engine60.sand.totalGrains();
-    const drained120 = engine120.initialGrains - engine120.sand.totalGrains();
+    const drained60 = engine60.initialGrains - engine60.sand.getTotalGrainsFast();
+    const drained120 = engine120.initialGrains - engine120.sand.getTotalGrainsFast();
+    const drained144 = engine144.initialGrains - engine144.sand.getTotalGrainsFast();
     expect(drained60).toBeGreaterThan(200);
-    expect(drained120).toBeGreaterThan(200);
-    const relDiff = Math.abs(drained60 - drained120) / Math.max(drained60, drained120);
-    expect(relDiff).toBeLessThan(0.08);
+    expect(drained60).toBe(drained120);
+    expect(drained60).toBe(drained144);
+    expect(engine60.roadVehicles[0]?.filled).toBe(engine120.roadVehicles[0]?.filled);
+    expect(engine60.roadVehicles[0]?.filled).toBe(engine144.roadVehicles[0]?.filled);
+    expect(engine60.roadVehicles[0]?.roadX).toBeCloseTo(engine120.roadVehicles[0]?.roadX ?? -99, 6);
+    expect(engine60.roadVehicles[0]?.roadX).toBeCloseTo(engine144.roadVehicles[0]?.roadX ?? -99, 6);
 
     // 2. Parabolic hourglass spout carves deeper at center than shoulders and carries valid mineral shade
     const block = new Uint8Array(SAND_WIDTH * SAND_HEIGHT);
@@ -1202,5 +1276,380 @@ describe('GameEngine animations, mystery vehicles, and full sweep win', () => {
       300
     );
     expect(photoCheck.solvable).toBe(true);
+  });
+});
+
+describe('Wave 1+2 regressions, adversarial bounds, and competitive foundation', () => {
+  it('rebalances Shuffle strictly within length tiers on #45 and #81', () => {
+    for (const id of [45, 81]) {
+      const level = getLevel(id);
+      const needed: Record<number, number> = {};
+      for (const b of level.buses) needed[b.color] = (needed[b.color] ?? 0) + b.capacity;
+      const shuffled = rebalanceAndShuffleParkedBuses(
+        level.buses,
+        needed,
+        level.config.cols,
+        level.config.rows,
+        new Set([1, 2, 3, 4, 5, 6, 7]),
+        id * 97 + 13
+      );
+      const after: Record<number, number> = {};
+      for (const b of shuffled) after[b.color] = (after[b.color] ?? 0) + b.capacity;
+      expect(after).toEqual(needed);
+
+      const cars = shuffled.filter((b) => b.kind === 'car');
+      const pickups = shuffled.filter((b) => b.kind === 'pickup');
+      const buses = shuffled.filter((b) => b.kind === 'bus');
+      if (cars.length > 0 && pickups.length > 0) {
+        expect(Math.min(...pickups.map((b) => b.capacity))).toBeGreaterThanOrEqual(
+          Math.max(...cars.map((b) => b.capacity))
+        );
+      }
+      if (pickups.length > 0 && buses.length > 0) {
+        expect(Math.min(...buses.map((b) => b.capacity))).toBeGreaterThanOrEqual(
+          Math.max(...pickups.map((b) => b.capacity))
+        );
+      }
+    }
+  });
+
+  it('rejects unsolvable boards, pinwheels, and capacity shortfalls in verifyLevelSolvable', () => {
+    const sand = new Uint8Array(32 * 24).fill(1);
+    const pinwheel: Bus[] = [
+      { id: 'n', x: 1, y: 1, length: 2, dir: 'E', color: 1, capacity: 192, kind: 'car' },
+      { id: 'e', x: 3, y: 1, length: 2, dir: 'S', color: 1, capacity: 192, kind: 'car' },
+      { id: 's', x: 2, y: 3, length: 2, dir: 'W', color: 1, capacity: 192, kind: 'car' },
+      { id: 'w', x: 1, y: 2, length: 2, dir: 'N', color: 1, capacity: 192, kind: 'car' },
+    ];
+    expect(verifyLevelSolvable(sand, 32, 24, pinwheel, 5, 5, 5, 100).solvable).toBe(false);
+
+    // Capacity mismatch (too few or too many grains)
+    const shortfall: Bus[] = [
+      { id: 'a', x: 0, y: 0, length: 2, dir: 'W', color: 1, capacity: 100, kind: 'car' },
+    ];
+    expect(verifyLevelSolvable(sand, 32, 24, shortfall, 5, 5, 5, 50).solvable).toBe(false);
+    const surplus: Bus[] = [
+      { id: 'a', x: 0, y: 0, length: 2, dir: 'W', color: 1, capacity: 900, kind: 'car' },
+    ];
+    expect(verifyLevelSolvable(sand, 32, 24, surplus, 5, 5, 5, 50).solvable).toBe(false);
+
+    // Tight 1-slot trap: sky color 2 blocks bottom color 1
+    const layered = new Uint8Array(20 * 20);
+    for (let y = 0; y < 10; y++) {
+      for (let x = 0; x < 20; x++) layered[y * 20 + x] = 2;
+    }
+    for (let y = 10; y < 20; y++) {
+      for (let x = 0; x < 20; x++) layered[y * 20 + x] = 1;
+    }
+    const trapped: Bus[] = [
+      { id: 'front', x: 2, y: 0, length: 2, dir: 'E', color: 2, capacity: 200, kind: 'car' },
+      { id: 'back', x: 0, y: 0, length: 2, dir: 'E', color: 1, capacity: 200, kind: 'car' },
+    ];
+    expect(verifyLevelSolvable(layered, 20, 20, trapped, 5, 3, 1, 80).solvable).toBe(false);
+  });
+
+  it('prevents cross-color Mullins bleed, keeps incremental counts exact, and compacts undo snapshots', () => {
+    // 1. Vertical stripe void: Mullins diffusion must never pull foreign color across the boundary
+    const w = 40;
+    const h = 40;
+    const stripe = new Uint8Array(w * h);
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        stripe[y * w + x] = x < 20 ? 1 : 2;
+      }
+    }
+    // Carve 1-cell cavity at column 19 bottom (blocks 45° side-slide so only Mullins could cross seam)
+    stripe[(h - 1) * w + 19] = 0;
+    const g = new SandGrid(w, h, stripe, 7);
+    g.stepPhysics(40);
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < 20; x++) {
+        const c = g.cells[y * w + x]!;
+        expect(c === 0 || c === 1).toBe(true);
+      }
+      for (let x = 20; x < w; x++) {
+        expect(g.cells[y * w + x]).toBe(2);
+      }
+    }
+
+    // 2. Spire rounding conserves mass symmetrically across mirrored towers
+    const spire = new Uint8Array(60 * 30);
+    for (let y = 20; y < 30; y++) {
+      spire[y * 60 + 15] = 3;
+      spire[y * 60 + 44] = 3;
+    }
+    const sg = new SandGrid(60, 30, spire, 19);
+    sg.settleCompletely(100);
+    expect(sg.getTotalGrainsFast()).toBe(20);
+    expect(sg.totalGrains()).toBe(20);
+
+    // 3. Incremental color counts + compact RLE undo snapshot (< 16 KB on Level 1)
+    const lv1 = getLevel(1);
+    const grid = new SandGrid(lv1.width, lv1.height, lv1.sandCells, 42);
+    const snap = grid.exportCompactSnapshot();
+    expect(snap.cellsRle.byteLength).toBeLessThan(16_384);
+
+    const midFloorColor =
+      lv1.sandCells[(lv1.height - 1) * lv1.width + Math.floor(lv1.width * 0.5)]!;
+    const popped = grid.popReachableGrainsNearX(midFloorColor, 120, 0.5, 0.1);
+    expect(popped.length).toBeGreaterThan(0);
+    expect(grid.getTotalGrainsFast()).toBe(grid.totalGrains());
+    const fullCounts = grid.countByColor();
+    for (let c = 1; c <= PALETTE_COUNT; c++) {
+      expect(grid.getColorCount(c)).toBe(fullCounts[c] ?? 0);
+    }
+
+    grid.restoreCompactSnapshot(snap);
+    expect(Array.from(grid.cells)).toEqual(Array.from(lv1.sandCells));
+    expect(grid.getTotalGrainsFast()).toBe(lv1.width * lv1.height);
+    grid.clear();
+    expect(grid.getTotalGrainsFast()).toBe(0);
+    expect(grid.totalGrains()).toBe(0);
+  });
+
+  it('enforces Ironman mode, Lift + non-laundering Undo, deterministic Shuffle, gridlock, and restoreRunState validation', () => {
+    const lv1 = getLevel(1);
+    // Ironman: -1 slot (floor 3), 0 boosters, Undo/Lift/Shuffle/ExtraSlot disabled
+    const iron = new GameEngine(lv1, new HapticsEngine(false), { ironman: true });
+    expect(iron.ironman).toBe(true);
+    expect(iron.maxRoadSlots).toBe(Math.max(3, lv1.config.maxDockSlots - 1));
+    expect(iron.boosters).toEqual({ lift: 0, extraSlot: 0, shuffle: 0 });
+    expect(iron.useExtraSlot()).toBe(false);
+    expect(iron.toggleLiftMode()).toBe(false);
+    expect(iron.useShuffle()).toBe(false);
+    const firstClear = iron.parkedBuses.find(
+      (b) => checkBusPath(b, iron.parkedBuses, lv1.config.cols, lv1.config.rows).unblocked
+    )!;
+    expect(iron.tapBus(firstClear.id).ok).toBe(true);
+    expect(iron.undo()).toBe(false);
+
+    // 4-slot level in Ironman drops to floor 3
+    const lv37Iron = new GameEngine(getLevel(37), new HapticsEngine(false), { ironman: true });
+    expect(lv37Iron.maxRoadSlots).toBe(3);
+
+    // Lift on a blocked bus + Undo preserves elapsedSeconds, assists.lifts & assists.undos
+    const liftEngine = new GameEngine(lv1, new HapticsEngine(false));
+    const blocked = liftEngine.parkedBuses.find(
+      (b) => !checkBusPath(b, liftEngine.parkedBuses, lv1.config.cols, lv1.config.rows).unblocked
+    )!;
+    liftEngine.update(0.05, 50);
+    liftEngine.update(0.05, 100);
+    const elapsedBeforeUndo = liftEngine.elapsedSeconds;
+    expect(liftEngine.toggleLiftMode()).toBe(true);
+    expect(liftEngine.tapBus(blocked.id).ok).toBe(true);
+    expect(liftEngine.boosters.lift).toBe(1);
+    expect(liftEngine.assists.lifts).toBe(1);
+    expect(liftEngine.undo()).toBe(true);
+    expect(liftEngine.boosters.lift).toBe(2);
+    expect(liftEngine.elapsedSeconds).toBeCloseTo(elapsedBeforeUndo, 6);
+    expect(liftEngine.assists.lifts).toBe(1);
+    expect(liftEngine.assists.undos).toBe(1);
+    expect(liftEngine.getLevelScore().medal).toBe('bronze');
+
+    // Deterministic Shuffle across two fresh engines
+    const s1 = new GameEngine(getLevel(4), new HapticsEngine(false));
+    const s2 = new GameEngine(getLevel(4), new HapticsEngine(false));
+    expect(s1.useShuffle()).toBe(true);
+    expect(s2.useShuffle()).toBe(true);
+    expect(s1.parkedBuses).toEqual(s2.parkedBuses);
+
+    // Compute score & medal boundaries
+    expect(computeRunScore({ extraSlots: 5, lifts: 5, shuffles: 5, undos: 5 })).toBe(
+      SCORE_PENALTIES.minScore
+    );
+    expect(computeMedalTier({}, 0)).toBe('gold');
+    expect(computeMedalTier({}, 1)).toBe('silver');
+    expect(computeMedalTier({ undos: 1 }, 0)).toBe('silver');
+    expect(computeMedalTier({ undos: 2 }, 0)).toBe('bronze');
+    expect(computeMedalTier({ extraSlots: 1 }, 0)).toBe('bronze');
+
+    // Gridlock 1: all-parked pinwheel deadlock
+    const pinLevel = {
+      ...lv1,
+      id: 999999,
+      config: { cols: 5, rows: 5, colorCount: 4, maxDockSlots: 5 },
+      buses: [
+        { id: 'n', x: 1, y: 1, length: 2 as const, dir: 'E' as const, color: 1, capacity: 100, kind: 'car' as const },
+        { id: 'e', x: 3, y: 1, length: 2 as const, dir: 'S' as const, color: 2, capacity: 100, kind: 'car' as const },
+        { id: 's', x: 2, y: 3, length: 2 as const, dir: 'W' as const, color: 3, capacity: 100, kind: 'car' as const },
+        { id: 'w', x: 1, y: 2, length: 2 as const, dir: 'N' as const, color: 4, capacity: 100, kind: 'car' as const },
+      ],
+    };
+    const pinEngine = new GameEngine(pinLevel, new HapticsEngine(false));
+    for (let f = 0; f < 160 && pinEngine.status === 'playing'; f++) {
+      pinEngine.update(0.05, f * 50);
+    }
+    expect(pinEngine.status).toBe('gridlocked');
+
+    // restoreRunState rejects wrong levelId / bad bus items and clamps NaN / negatives / over-cap slots
+    const validEngine = new GameEngine(lv1, new HapticsEngine(false));
+    expect(validEngine.tapBus(firstClear.id).ok).toBe(true);
+    const validSnap = validEngine.exportRunState()!;
+    const fresh = new GameEngine(lv1, new HapticsEngine(false));
+    expect(fresh.restoreRunState({ ...validSnap, levelId: 2 })).toBe(false);
+    expect(
+      fresh.restoreRunState({
+        ...validSnap,
+        parkedBuses: [{ ...validSnap.parkedBuses[0]!, color: 99 }],
+      })
+    ).toBe(false);
+    expect(fresh.restoreRunState({ ...validSnap, elapsedSeconds: Number.NaN })).toBe(true);
+    expect(fresh.elapsedSeconds).toBe(0);
+    expect(
+      fresh.restoreRunState({
+        ...validSnap,
+        maxRoadSlots: validEngine.baseRoadSlots + 3,
+        boosters: { lift: -1, extraSlot: 2, shuffle: 2 },
+      })
+    ).toBe(true);
+    expect(fresh.maxRoadSlots).toBe(validEngine.baseRoadSlots + 2);
+    expect(fresh.boosters.lift).toBe(0);
+  });
+
+  it('exposes 9 chapters (81 stages), deterministic Daily Seed, accurate colorCount, and clean transparent Photo Mode', () => {
+    const chapters = getChapterMeta();
+    expect(chapters).toHaveLength(9);
+    expect(chapters.reduce((sum, ch) => sum + ch.count, 0)).toBe(81);
+
+    // Every campaign level's declared colorCount matches actual grains in built sand
+    for (let id = 1; id <= CAMPAIGN_LEVEL_COUNT; id++) {
+      const lv = getLevel(id);
+      const present = new Set<number>();
+      for (let i = 0; i < lv.sandCells.length; i++) {
+        if (lv.sandCells[i]! > 0) present.add(lv.sandCells[i]!);
+      }
+      expect(lv.config.colorCount, `Level ${id} colorCount mismatch`).toBe(present.size);
+    }
+
+    // Daily Seed determinism + invariants + solvability
+    const d1 = getDailyLevel('2026-12-19');
+    const d2 = getDailyLevel('2026-12-19');
+    expect(isDailyLevelId(d1.id)).toBe(true);
+    expect(d1.boardKey).toBe('daily:2026-12-19');
+    expect(d1.sandCells).toEqual(d2.sandCells);
+    expect(d1.buses).toEqual(d2.buses);
+    const dg = new SandGrid(d1.width, d1.height, d1.sandCells, 1);
+    expect(dg.totalGrains()).toBe(d1.width * d1.height);
+    expect(dg.stepPhysics(4)).toBe(0);
+    expect(
+      verifyLevelSolvable(
+        d1.sandCells,
+        d1.width,
+        d1.height,
+        d1.buses,
+        d1.config.cols,
+        d1.config.rows,
+        d1.config.maxDockSlots,
+        300
+      ).solvable
+    ).toBe(true);
+
+    // Photo Mode transparent border with k=3 never injects spurious 4th Cream color
+    const pw = 96;
+    const ph = 72;
+    const data = new Uint8ClampedArray(pw * ph * 4);
+    for (let y = 0; y < ph; y++) {
+      for (let x = 0; x < pw; x++) {
+        const i = (y * pw + x) * 4;
+        if (x < 12) {
+          data[i + 3] = 0; // transparent margin
+        } else if (y < 24) {
+          data[i] = 224;
+          data[i + 1] = 82;
+          data[i + 2] = 75;
+          data[i + 3] = 255;
+        } else if (y < 48) {
+          data[i] = 46;
+          data[i + 1] = 116;
+          data[i + 2] = 192;
+          data[i + 3] = 255;
+        } else {
+          data[i] = 47;
+          data[i + 1] = 158;
+          data[i + 2] = 102;
+          data[i + 3] = 255;
+        }
+      }
+    }
+    const photo = imageDataToSandLevel({ width: pw, height: ph, data }, 3, 'tricky', 'Transparent');
+    const photoColors = new Set<number>();
+    for (let i = 0; i < photo.sandCells.length; i++) {
+      if (photo.sandCells[i]! > 0) photoColors.add(photo.sandCells[i]!);
+    }
+    expect(photoColors.size).toBeLessThanOrEqual(3);
+    expect(photo.config.colorCount).toBe(photoColors.size);
+    expect(
+      verifyLevelSolvable(
+        photo.sandCells,
+        photo.width,
+        photo.height,
+        photo.buses,
+        photo.config.cols,
+        photo.config.rows,
+        photo.config.maxDockSlots,
+        300
+      ).solvable
+    ).toBe(true);
+  }, 45000);
+
+  it('hardens SAND1 UTF-8 checksums, RLE bounds, Daily ID isolation, hasSaveChanged, and distinct colorblind marks', () => {
+    const save = parseSaveData(
+      JSON.stringify({
+        highestUnlocked: 5,
+        completedLevels: [1, 2, DAILY_LEVEL_ID_BASE + 123],
+        bestScoreByLevel: { 1: 150, 2: Number.POSITIVE_INFINITY, [DAILY_LEVEL_ID_BASE + 5]: 100 },
+        bestMedalByLevel: { 1: 'gold', 2: 'silver' },
+        bestWrapsByLevel: { 1: 0, 2: 3 },
+        playerDisplayName: 'Café 🌟',
+      })
+    );
+    expect(save.completedLevels).toEqual([1, 2]);
+    expect(save.bestScoreByLevel).toEqual({ 1: 100 });
+    expect(save.playerDisplayName).toBe('Café 🌟');
+
+    const code = encodeSaveCode(save);
+    expect(code).toMatch(/^SAND1-[A-Za-z0-9\-_]+\.[0-9a-f]{8}$/);
+    const decoded = decodeSaveCode(code);
+    expect(decoded).not.toBeNull();
+    expect(decoded!.playerDisplayName).toBe('Café 🌟');
+    expect(decoded!.bestMedalByLevel).toEqual({ 1: 'gold', 2: 'silver' });
+
+    // Rejects tampered checksum, double dot, oversized code
+    const tampered = `${code.slice(0, -1)}${code.endsWith('0') ? '1' : '0'}`;
+    expect(decodeSaveCode(tampered)).toBeNull();
+    expect(decodeSaveCode(`${code}.deadbeef`)).toBeNull();
+    expect(decodeSaveCode(`SAND1-${'A'.repeat(60000)}`)).toBeNull();
+
+    // Still accepts legacy un-checksummed v: 1 code
+    const legacyB64 = btoa(
+      JSON.stringify({ v: 1, h: 4, c: [1, 2], p: [1], m: {}, t: {}, s: { 1: 100 }, n: 2, e: 0 })
+    )
+      .replace(/\+/g, '-')
+      .replace(/\//g, '_')
+      .replace(/=+$/g, '');
+    const legacyDecoded = decodeSaveCode(`SAND1-${legacyB64}`);
+    expect(legacyDecoded).not.toBeNull();
+    expect(legacyDecoded!.highestUnlocked).toBe(4);
+
+    // RLE bounds rejections
+    expect(decodeSandRle('8:10', 10)).toBeNull();
+    expect(decodeSandRle('1:0,1:10', 10)).toBeNull();
+    expect(decodeSandRle('1:-5', 10)).toBeNull();
+    expect(decodeSandRle('1:100', 1_000_000)).toBeNull();
+
+    // hasSaveChanged catches score/time/medal/endless deltas
+    const nextScore = { ...save, bestScoreByLevel: { ...save.bestScoreByLevel, 2: 90 } };
+    expect(hasSaveChanged(save, nextScore)).toBe(true);
+    expect(hasSaveChanged(save, { ...save })).toBe(false);
+    expect(medalRank('gold')).toBeGreaterThan(medalRank('silver'));
+    expect(medalRank('silver')).toBeGreaterThan(medalRank('bronze'));
+    expect(medalRank('bronze')).toBeGreaterThan(medalRank('none'));
+
+    // 7 distinct CVD colorblind mark shapes
+    const shapes = new Set<string>();
+    for (let c = 1; c <= PALETTE_COUNT; c++) {
+      shapes.add(getColorMarkShape(c));
+    }
+    expect(shapes.size).toBe(PALETTE_COUNT);
   });
 });

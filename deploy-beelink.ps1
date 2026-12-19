@@ -39,24 +39,43 @@ if (-not $ServiceName) { $ServiceName = 'vspvg.service' }
 if ($Port -eq 0) { $Port = 8097 }
 if ($TailscaleHttpsPort -eq 0) { $TailscaleHttpsPort = 8443 }
 
+foreach ($pair in @(
+  @{ Name = 'SshHost'; Value = $SshHost; Pattern = '^[A-Za-z0-9._@-]+$' },
+  @{ Name = 'RemoteUser'; Value = $RemoteUser; Pattern = '^[A-Za-z0-9._-]+$' },
+  @{ Name = 'RemoteDir'; Value = $RemoteDir; Pattern = '^/[A-Za-z0-9._/-]+$' },
+  @{ Name = 'ServiceName'; Value = $ServiceName; Pattern = '^[A-Za-z0-9._@-]+$' }
+)) {
+  if ($pair.Value -notmatch $pair.Pattern) {
+    throw "Invalid $($pair.Name) value: '$($pair.Value)'."
+  }
+}
+
+$HasWebhook = [bool]$env:VITE_FEEDBACK_WEBHOOK_URL
+if (-not $HasWebhook -and (Test-Path (Join-Path $RootDir '.env.local'))) {
+  $HasWebhook = [bool](Select-String -Path (Join-Path $RootDir '.env.local') -Pattern '^\s*VITE_FEEDBACK_WEBHOOK_URL\s*=\s*\S+' -Quiet)
+}
+if (-not $HasWebhook) {
+  Write-Warning 'VITE_FEEDBACK_WEBHOOK_URL is not set; Feedback modal will fall back to GitHub Issues.'
+}
+
 Write-Host '[1/5] Building production bundle...'
 npm run build
 if ($LASTEXITCODE -ne 0) {
   throw 'Production build failed.'
 }
 
-Write-Host "[2/5] Preparing $RemoteDir on $SshHost..."
-ssh $SshHost "mkdir -p '$RemoteDir/dist' && rm -rf '$RemoteDir/dist/'*"
+Write-Host "[2/5] Preparing staging dir $RemoteDir/dist.new on $SshHost..."
+ssh $SshHost "mkdir -p '$RemoteDir/dist.new' && rm -rf '$RemoteDir/dist.new/'*"
 if ($LASTEXITCODE -ne 0) {
-  throw "Failed to prepare remote directory on $SshHost."
+  throw "Failed to prepare staging directory on $SshHost."
 }
 
-Write-Host '[3/5] Uploading dist/ and server files...'
-scp -r "$RootDir\dist\*" "${SshHost}:${RemoteDir}/dist/"
-if ($LASTEXITCODE -ne 0) { throw 'Failed to upload dist files.' }
+Write-Host '[3/5] Uploading dist/ to staging dir and server files...'
+scp -r "$RootDir\dist\*" "${SshHost}:${RemoteDir}/dist.new/"
+if ($LASTEXITCODE -ne 0) { throw 'Failed to upload dist files (live dist untouched).' }
 
-scp "$RootDir\deploy\server.py" "${SshHost}:${RemoteDir}/server.py"
-if ($LASTEXITCODE -ne 0) { throw 'Failed to upload server.py.' }
+scp "$RootDir\deploy\server.py" "${SshHost}:${RemoteDir}/server.py.new"
+if ($LASTEXITCODE -ne 0) { throw 'Failed to upload server.py (live server.py untouched).' }
 
 $ServiceContent = (Get-Content -Raw "$RootDir\deploy\vspvg.service") `
   -replace '__USER__', $RemoteUser `
@@ -71,8 +90,8 @@ try {
   Remove-Item -Force -ErrorAction SilentlyContinue $TempService
 }
 
-Write-Host "[4/5] Installing/restarting $ServiceName and exposing Tailscale :$TailscaleHttpsPort..."
-$InstallCmd = "tr -d '\r' < '$RemoteDir/server.py' > '$RemoteDir/server.py.tmp' && mv '$RemoteDir/server.py.tmp' '$RemoteDir/server.py' && chmod +x '$RemoteDir/server.py' && sudo mv '/tmp/$ServiceName' '/etc/systemd/system/$ServiceName' && sudo systemctl daemon-reload && sudo systemctl enable --now '$ServiceName' && sudo systemctl restart '$ServiceName' && sudo tailscale serve --bg --https=$TailscaleHttpsPort http://127.0.0.1:$Port"
+Write-Host "[4/5] Atomically swapping dist/, restarting $ServiceName, and exposing Tailscale :$TailscaleHttpsPort..."
+$InstallCmd = "set -e; test -f '$RemoteDir/dist.new/index.html'; rm -rf '$RemoteDir/dist.old'; if [ -d '$RemoteDir/dist' ]; then mv '$RemoteDir/dist' '$RemoteDir/dist.old'; fi; mv '$RemoteDir/dist.new' '$RemoteDir/dist'; rm -rf '$RemoteDir/dist.old'; tr -d '\r' < '$RemoteDir/server.py.new' > '$RemoteDir/server.py.tmp' && mv '$RemoteDir/server.py.tmp' '$RemoteDir/server.py' && rm -f '$RemoteDir/server.py.new' && chmod +x '$RemoteDir/server.py' && sudo mv '/tmp/$ServiceName' '/etc/systemd/system/$ServiceName' && sudo systemctl daemon-reload && sudo systemctl enable --now '$ServiceName' && sudo systemctl restart '$ServiceName' && sudo tailscale serve --bg --https=$TailscaleHttpsPort http://127.0.0.1:$Port"
 ssh $SshHost $InstallCmd
 if ($LASTEXITCODE -ne 0) {
   throw "Failed to activate $ServiceName or Tailscale Serve on :$TailscaleHttpsPort."

@@ -1,14 +1,17 @@
+import { createRng } from './parkingLot';
+import { SAND_HEIGHT, SAND_WIDTH, SandGrid } from './sandGrid';
 import {
-  SAND_HEIGHT,
-  SAND_HEIGHT_COLOSSUS,
-  SAND_HEIGHT_GRAND,
-  SAND_WIDTH,
-  SAND_WIDTH_COLOSSUS,
-  SAND_WIDTH_GRAND,
-  SandGrid,
-} from './sandGrid';
-import { generateSolvableParkingLot } from './solver';
-import type { ChapterName, LevelConfig, LevelDef } from './types';
+  estimateLevelPar,
+  generateSolvableParkingLot,
+  type LotGenerationOptions,
+} from './solver';
+import {
+  type ChapterName,
+  DAILY_LEVEL_ID_BASE,
+  type DifficultyTag,
+  type LevelConfig,
+  type LevelDef,
+} from './types';
 
 type SetPx = (x: number, y: number, color: number) => void;
 type PixelPainter = (setPixel: SetPx, w: number, h: number) => void;
@@ -21,8 +24,8 @@ interface CampaignBlueprint {
   config: LevelConfig;
   seed: number;
   desiredBuses: number;
-  width?: number;
-  height?: number;
+  isBoss?: boolean;
+  difficultyTag?: DifficultyTag;
   paint: PixelPainter;
 }
 
@@ -250,7 +253,6 @@ const BLUEPRINTS: CampaignBlueprint[] = [
     seed: 101,
     desiredBuses: 12,
     paint: (set, w, h) => {
-      fillBg(set, w, h, 7);
       for (let y = 0; y < h; y++) {
         for (let x = 0; x < w; x++) {
           const wave = Math.sin(y * 0.075) * 20 + Math.cos(x * 0.04) * 6;
@@ -378,7 +380,7 @@ const BLUEPRINTS: CampaignBlueprint[] = [
     name: 'Rubber Duck',
     chapter: 'Coastal',
     mysteryCount: 0,
-    config: { cols: 8, rows: 5, colorCount: 5, maxDockSlots: 5 },
+    config: { cols: 8, rows: 5, colorCount: 6, maxDockSlots: 5 },
     seed: 606,
     desiredBuses: 15,
     paint: (set, w, h) => {
@@ -421,7 +423,7 @@ const BLUEPRINTS: CampaignBlueprint[] = [
     name: 'Hot Air Balloon',
     chapter: 'Coastal',
     mysteryCount: 1,
-    config: { cols: 8, rows: 6, colorCount: 5, maxDockSlots: 5 },
+    config: { cols: 8, rows: 6, colorCount: 6, maxDockSlots: 5 },
     seed: 808,
     desiredBuses: 17,
     paint: (set, w, h) => {
@@ -494,7 +496,7 @@ const BLUEPRINTS: CampaignBlueprint[] = [
     name: 'Ice Cream Cone',
     chapter: 'Nature & Play',
     mysteryCount: 1,
-    config: { cols: 9, rows: 6, colorCount: 5, maxDockSlots: 5 },
+    config: { cols: 9, rows: 6, colorCount: 6, maxDockSlots: 5 },
     seed: 1111,
     desiredBuses: 19,
     paint: (set, w, h) => {
@@ -530,7 +532,7 @@ const BLUEPRINTS: CampaignBlueprint[] = [
     name: 'Koi Pond',
     chapter: 'Nature & Play',
     mysteryCount: 2,
-    config: { cols: 9, rows: 6, colorCount: 6, maxDockSlots: 5 },
+    config: { cols: 9, rows: 6, colorCount: 7, maxDockSlots: 5 },
     seed: 1313,
     desiredBuses: 21,
     paint: (set, w, h) => {
@@ -553,7 +555,7 @@ const BLUEPRINTS: CampaignBlueprint[] = [
     name: 'Pixel Castle',
     chapter: 'Nature & Play',
     mysteryCount: 2,
-    config: { cols: 9, rows: 7, colorCount: 6, maxDockSlots: 5 },
+    config: { cols: 9, rows: 7, colorCount: 7, maxDockSlots: 5 },
     seed: 1414,
     desiredBuses: 22,
     paint: (set, w, h) => {
@@ -573,7 +575,7 @@ const BLUEPRINTS: CampaignBlueprint[] = [
     name: 'Grand Arch',
     chapter: 'Nature & Play',
     mysteryCount: 2,
-    config: { cols: 9, rows: 7, colorCount: 6, maxDockSlots: 5 },
+    config: { cols: 9, rows: 7, colorCount: 7, maxDockSlots: 5 },
     seed: 1515,
     desiredBuses: 23,
     paint: (set, w, h) => {
@@ -623,7 +625,7 @@ const BLUEPRINTS: CampaignBlueprint[] = [
     name: 'Tulip Vase',
     chapter: 'Nature & Play',
     mysteryCount: 2,
-    config: { cols: 10, rows: 7, colorCount: 6, maxDockSlots: 5 },
+    config: { cols: 10, rows: 7, colorCount: 7, maxDockSlots: 5 },
     seed: 1717,
     desiredBuses: 25,
     paint: (set, w, h) => {
@@ -663,13 +665,13 @@ const BLUEPRINTS: CampaignBlueprint[] = [
     },
   },
 
-  // Chapter 3: Gallery (19..30)
+  // Chapter 3: Gallery (19..27)
   {
     id: 19,
     name: 'Campfire Night',
     chapter: 'Gallery',
     mysteryCount: 3,
-    config: { cols: 10, rows: 7, colorCount: 6, maxDockSlots: 5 },
+    config: { cols: 10, rows: 7, colorCount: 7, maxDockSlots: 5 },
     seed: 1919,
     desiredBuses: 26,
     paint: (set, w, h) => {
@@ -687,7 +689,7 @@ const BLUEPRINTS: CampaignBlueprint[] = [
     name: 'Butterfly Wing',
     chapter: 'Gallery',
     mysteryCount: 3,
-    config: { cols: 10, rows: 7, colorCount: 6, maxDockSlots: 5 },
+    config: { cols: 10, rows: 7, colorCount: 7, maxDockSlots: 5 },
     seed: 2020,
     desiredBuses: 27,
     paint: (set, w, h) => {
@@ -726,7 +728,7 @@ const BLUEPRINTS: CampaignBlueprint[] = [
     name: 'Coral Reef',
     chapter: 'Gallery',
     mysteryCount: 3,
-    config: { cols: 10, rows: 8, colorCount: 6, maxDockSlots: 5 },
+    config: { cols: 10, rows: 8, colorCount: 7, maxDockSlots: 5 },
     seed: 2222,
     desiredBuses: 29,
     paint: (set, w, h) => {
@@ -747,7 +749,7 @@ const BLUEPRINTS: CampaignBlueprint[] = [
     name: 'Vintage Camera',
     chapter: 'Gallery',
     mysteryCount: 3,
-    config: { cols: 10, rows: 8, colorCount: 6, maxDockSlots: 5 },
+    config: { cols: 10, rows: 8, colorCount: 7, maxDockSlots: 5 },
     seed: 2323,
     desiredBuses: 30,
     paint: (set, w, h) => {
@@ -812,7 +814,7 @@ const BLUEPRINTS: CampaignBlueprint[] = [
     name: 'Modern Portrait',
     chapter: 'Gallery',
     mysteryCount: 3,
-    config: { cols: 11, rows: 8, colorCount: 6, maxDockSlots: 5 },
+    config: { cols: 11, rows: 8, colorCount: 7, maxDockSlots: 5 },
     seed: 2626,
     desiredBuses: 33,
     paint: (set, w, h) => {
@@ -830,7 +832,7 @@ const BLUEPRINTS: CampaignBlueprint[] = [
     name: 'Toucan Perch',
     chapter: 'Gallery',
     mysteryCount: 4,
-    config: { cols: 11, rows: 8, colorCount: 6, maxDockSlots: 5 },
+    config: { cols: 11, rows: 8, colorCount: 7, maxDockSlots: 5 },
     seed: 2727,
     desiredBuses: 34,
     paint: (set, w, h) => {
@@ -854,7 +856,6 @@ const BLUEPRINTS: CampaignBlueprint[] = [
     seed: 2828,
     desiredBuses: 34,
     paint: (set, w, h) => {
-      fillBg(set, w, h, 7);
       for (let y = 0; y < h; y++) {
         for (let x = 0; x < w; x++) {
           const band = Math.floor(x / 22) + Math.floor(y / 24);
@@ -868,7 +869,7 @@ const BLUEPRINTS: CampaignBlueprint[] = [
     name: 'Saturn Rings',
     chapter: 'Mega Lots',
     mysteryCount: 4,
-    config: { cols: 12, rows: 8, colorCount: 6, maxDockSlots: 5 },
+    config: { cols: 12, rows: 8, colorCount: 7, maxDockSlots: 5 },
     seed: 2929,
     desiredBuses: 36,
     paint: (set, w, h) => {
@@ -899,7 +900,6 @@ const BLUEPRINTS: CampaignBlueprint[] = [
     seed: 3030,
     desiredBuses: 37,
     paint: (set, w, h) => {
-      fillBg(set, w, h, 7);
       const cx = w * 0.5;
       const cy = h * 0.52;
       for (let y = 0; y < h; y++) {
@@ -938,7 +938,7 @@ const BLUEPRINTS: CampaignBlueprint[] = [
     name: 'Alpine Express',
     chapter: 'Mega Lots',
     mysteryCount: 5,
-    config: { cols: 12, rows: 9, colorCount: 6, maxDockSlots: 5 },
+    config: { cols: 12, rows: 9, colorCount: 7, maxDockSlots: 5 },
     seed: 3232,
     desiredBuses: 39,
     paint: (set, w, h) => {
@@ -960,7 +960,7 @@ const BLUEPRINTS: CampaignBlueprint[] = [
     name: 'Harbor Sunset',
     chapter: 'Mega Lots',
     mysteryCount: 5,
-    config: { cols: 12, rows: 9, colorCount: 6, maxDockSlots: 5 },
+    config: { cols: 12, rows: 9, colorCount: 7, maxDockSlots: 5 },
     seed: 3333,
     desiredBuses: 40,
     paint: (set, w, h) => {
@@ -1034,7 +1034,6 @@ const BLUEPRINTS: CampaignBlueprint[] = [
     seed: 3636,
     desiredBuses: 42,
     paint: (set, w, h) => {
-      fillBg(set, w, h, 7);
       const cx = w * 0.5;
       const cy = h * 0.5;
       for (let y = 0; y < h; y++) {
@@ -1289,8 +1288,9 @@ const BLUEPRINTS: CampaignBlueprint[] = [
     config: { cols: 13, rows: 10, colorCount: 7, maxDockSlots: 4 },
     seed: 4545,
     desiredBuses: 50,
+    isBoss: true,
+    difficultyTag: 'boss',
     paint: (set, w, h) => {
-      fillBg(set, w, h, 7);
       const cx = w * 0.5;
       const cy = h * 0.5;
       for (let y = 0; y < h; y++) {
@@ -1319,8 +1319,6 @@ const BLUEPRINTS: CampaignBlueprint[] = [
     config: { cols: 13, rows: 10, colorCount: 7, maxDockSlots: 5 },
     seed: 4646,
     desiredBuses: 52,
-    width: SAND_WIDTH_GRAND,
-    height: SAND_HEIGHT_GRAND,
     paint: (set, w, h) => {
       fillBg(set, w, h, 7);
       fillRect(set, 0, 0, w, h * 0.42, 6);
@@ -1346,8 +1344,6 @@ const BLUEPRINTS: CampaignBlueprint[] = [
     config: { cols: 14, rows: 10, colorCount: 7, maxDockSlots: 4 },
     seed: 4747,
     desiredBuses: 54,
-    width: SAND_WIDTH_GRAND,
-    height: SAND_HEIGHT_GRAND,
     paint: (set, w, h) => {
       fillBg(set, w, h, 2);
       const cx = w * 0.5;
@@ -1378,8 +1374,6 @@ const BLUEPRINTS: CampaignBlueprint[] = [
     config: { cols: 14, rows: 10, colorCount: 7, maxDockSlots: 5 },
     seed: 4848,
     desiredBuses: 56,
-    width: SAND_WIDTH_GRAND,
-    height: SAND_HEIGHT_GRAND,
     paint: (set, w, h) => {
       fillBg(set, w, h, 7);
       fillRect(set, 0, 0, w, h * 0.32, 3);
@@ -1408,8 +1402,6 @@ const BLUEPRINTS: CampaignBlueprint[] = [
     config: { cols: 14, rows: 11, colorCount: 7, maxDockSlots: 4 },
     seed: 4949,
     desiredBuses: 58,
-    width: SAND_WIDTH_GRAND,
-    height: SAND_HEIGHT_GRAND,
     paint: (set, w, h) => {
       fillBg(set, w, h, 7);
       // Glass dome
@@ -1435,8 +1427,6 @@ const BLUEPRINTS: CampaignBlueprint[] = [
     config: { cols: 14, rows: 11, colorCount: 7, maxDockSlots: 5 },
     seed: 5050,
     desiredBuses: 60,
-    width: SAND_WIDTH_GRAND,
-    height: SAND_HEIGHT_GRAND,
     paint: (set, w, h) => {
       fillBg(set, w, h, 6);
       fillRect(set, 0, 0, w, h * 0.28, 3);
@@ -1466,8 +1456,6 @@ const BLUEPRINTS: CampaignBlueprint[] = [
     config: { cols: 14, rows: 11, colorCount: 7, maxDockSlots: 4 },
     seed: 5151,
     desiredBuses: 61,
-    width: SAND_WIDTH_GRAND,
-    height: SAND_HEIGHT_GRAND,
     paint: (set, w, h) => {
       fillBg(set, w, h, 2);
       const cx = w * 0.5;
@@ -1492,11 +1480,9 @@ const BLUEPRINTS: CampaignBlueprint[] = [
     name: 'Terracotta Bazaar',
     chapter: 'Grand Lots',
     mysteryCount: 11,
-    config: { cols: 15, rows: 11, colorCount: 7, maxDockSlots: 5 },
+    config: { cols: 15, rows: 11, colorCount: 6, maxDockSlots: 5 },
     seed: 5252,
     desiredBuses: 62,
-    width: SAND_WIDTH_GRAND,
-    height: SAND_HEIGHT_GRAND,
     paint: (set, w, h) => {
       fillBg(set, w, h, 7);
       fillRect(set, 0, 0, w, h * 0.28, 6);
@@ -1523,8 +1509,6 @@ const BLUEPRINTS: CampaignBlueprint[] = [
     config: { cols: 15, rows: 11, colorCount: 7, maxDockSlots: 4 },
     seed: 5353,
     desiredBuses: 63,
-    width: SAND_WIDTH_GRAND,
-    height: SAND_HEIGHT_GRAND,
     paint: (set, w, h) => {
       fillBg(set, w, h, 5);
       // Aurora bands
@@ -1551,10 +1535,9 @@ const BLUEPRINTS: CampaignBlueprint[] = [
     config: { cols: 15, rows: 11, colorCount: 7, maxDockSlots: 4 },
     seed: 5454,
     desiredBuses: 64,
-    width: SAND_WIDTH_GRAND,
-    height: SAND_HEIGHT_GRAND,
+    isBoss: true,
+    difficultyTag: 'boss',
     paint: (set, w, h) => {
-      fillBg(set, w, h, 7);
       const cx = w * 0.5;
       const cy = h * 0.5;
       for (let y = 0; y < h; y++) {
@@ -1580,8 +1563,6 @@ const BLUEPRINTS: CampaignBlueprint[] = [
     config: { cols: 15, rows: 11, colorCount: 7, maxDockSlots: 4 },
     seed: 5555,
     desiredBuses: 64,
-    width: SAND_WIDTH_COLOSSUS,
-    height: SAND_HEIGHT_COLOSSUS,
     paint: (set, w, h) => {
       fillBg(set, w, h, 6);
       fillCircle(set, w * 0.5, h * 0.22, h * 0.11, 3);
@@ -1605,8 +1586,6 @@ const BLUEPRINTS: CampaignBlueprint[] = [
     config: { cols: 15, rows: 11, colorCount: 7, maxDockSlots: 5 },
     seed: 5656,
     desiredBuses: 66,
-    width: SAND_WIDTH_COLOSSUS,
-    height: SAND_HEIGHT_COLOSSUS,
     paint: (set, w, h) => {
       fillBg(set, w, h, 2);
       const cx = w * 0.5;
@@ -1630,8 +1609,6 @@ const BLUEPRINTS: CampaignBlueprint[] = [
     config: { cols: 15, rows: 12, colorCount: 7, maxDockSlots: 4 },
     seed: 5757,
     desiredBuses: 67,
-    width: SAND_WIDTH_COLOSSUS,
-    height: SAND_HEIGHT_COLOSSUS,
     paint: (set, w, h) => {
       fillBg(set, w, h, 7);
       fillRect(set, 0, 0, w, h * 0.44, 3);
@@ -1656,8 +1633,6 @@ const BLUEPRINTS: CampaignBlueprint[] = [
     config: { cols: 15, rows: 12, colorCount: 7, maxDockSlots: 5 },
     seed: 5858,
     desiredBuses: 68,
-    width: SAND_WIDTH_COLOSSUS,
-    height: SAND_HEIGHT_COLOSSUS,
     paint: (set, w, h) => {
       fillBg(set, w, h, 6);
       fillCircle(set, w * 0.82, h * 0.18, h * 0.10, 3);
@@ -1682,8 +1657,6 @@ const BLUEPRINTS: CampaignBlueprint[] = [
     config: { cols: 16, rows: 11, colorCount: 7, maxDockSlots: 4 },
     seed: 5959,
     desiredBuses: 70,
-    width: SAND_WIDTH_COLOSSUS,
-    height: SAND_HEIGHT_COLOSSUS,
     paint: (set, w, h) => {
       fillBg(set, w, h, 2);
       // Starfield
@@ -1708,8 +1681,6 @@ const BLUEPRINTS: CampaignBlueprint[] = [
     config: { cols: 16, rows: 11, colorCount: 7, maxDockSlots: 5 },
     seed: 6060,
     desiredBuses: 71,
-    width: SAND_WIDTH_COLOSSUS,
-    height: SAND_HEIGHT_COLOSSUS,
     paint: (set, w, h) => {
       fillBg(set, w, h, 7);
       fillRect(set, 0, 0, w, h * 0.36, 6);
@@ -1735,10 +1706,7 @@ const BLUEPRINTS: CampaignBlueprint[] = [
     config: { cols: 16, rows: 12, colorCount: 7, maxDockSlots: 4 },
     seed: 6161,
     desiredBuses: 72,
-    width: SAND_WIDTH_COLOSSUS,
-    height: SAND_HEIGHT_COLOSSUS,
     paint: (set, w, h) => {
-      fillBg(set, w, h, 7);
       for (let y = 0; y < h; y++) {
         for (let x = 0; x < w; x++) {
           const tx = Math.abs((x % 32) - 16);
@@ -1763,8 +1731,6 @@ const BLUEPRINTS: CampaignBlueprint[] = [
     config: { cols: 16, rows: 12, colorCount: 7, maxDockSlots: 4 },
     seed: 6262,
     desiredBuses: 73,
-    width: SAND_WIDTH_COLOSSUS,
-    height: SAND_HEIGHT_COLOSSUS,
     paint: (set, w, h) => {
       fillBg(set, w, h, 5);
       fillCircle(set, w * 0.78, h * 0.18, h * 0.10, 3);
@@ -1790,10 +1756,9 @@ const BLUEPRINTS: CampaignBlueprint[] = [
     config: { cols: 16, rows: 12, colorCount: 7, maxDockSlots: 4 },
     seed: 6363,
     desiredBuses: 74,
-    width: SAND_WIDTH_COLOSSUS,
-    height: SAND_HEIGHT_COLOSSUS,
+    isBoss: true,
+    difficultyTag: 'boss',
     paint: (set, w, h) => {
-      fillBg(set, w, h, 7);
       const cx = w * 0.5;
       const cy = h * 0.5;
       for (let y = 0; y < h; y++) {
@@ -1813,184 +1778,1018 @@ const BLUEPRINTS: CampaignBlueprint[] = [
       fillCircle(set, cx, cy, h * 0.06, 7);
     },
   },
+  // Chapter 8: Botanicals (64..72, native 320x248, fresh non-radial compositions)
+  {
+    id: 64,
+    name: 'Monstera Canopy',
+    chapter: 'Botanicals',
+    mysteryCount: 12,
+    config: { cols: 14, rows: 11, colorCount: 7, maxDockSlots: 5 },
+    seed: 6464,
+    desiredBuses: 60,
+    paint: (set, w, h) => {
+      fillBg(set, w, h, 7);
+      fillTriangle(set, 0, 0, w * 0.65, 0, 0, h * 0.58, 3);
+      fillTriangle(set, w, h * 0.25, w, h, w * 0.42, h, 1);
+      fillEllipse(set, w * 0.28, h * 0.52, w * 0.23, h * 0.28, 4);
+      fillStrokeLine(set, w * 0.14, h * 0.72, w * 0.42, h * 0.30, 3, 7);
+      fillEllipse(set, w * 0.70, h * 0.36, w * 0.22, h * 0.24, 6);
+      fillStrokeLine(set, w * 0.56, h * 0.52, w * 0.84, h * 0.18, 3, 7);
+      fillEllipse(set, w * 0.56, h * 0.78, w * 0.24, h * 0.19, 2);
+      fillCircle(set, w * 0.80, h * 0.74, h * 0.10, 5);
+      fillCircle(set, w * 0.20, h * 0.20, h * 0.08, 1);
+      fillRect(set, 0, h * 0.89, w, h * 0.11, 5);
+    },
+  },
+  {
+    id: 65,
+    name: 'Terraced Rice',
+    chapter: 'Botanicals',
+    mysteryCount: 12,
+    config: { cols: 14, rows: 11, colorCount: 7, maxDockSlots: 4 },
+    seed: 6565,
+    desiredBuses: 62,
+    difficultyTag: 'tight',
+    paint: (set, w, h) => {
+      fillBg(set, w, h, 6);
+      fillCircle(set, w * 0.78, h * 0.18, h * 0.10, 3);
+      const terraceColors = [4, 7, 3, 6, 4, 2, 5, 1];
+      for (let t = 0; t < terraceColors.length; t++) {
+        const baseY = h * (0.24 + t * 0.098);
+        const phase = t * 0.85;
+        const amp = h * (0.045 - t * 0.002);
+        const col = terraceColors[t]!;
+        for (let x = 0; x < w; x++) {
+          const yTop = Math.round(
+            baseY + Math.sin(x * 0.022 + phase) * amp + Math.cos(x * 0.011 - phase * 0.5) * amp * 0.6
+          );
+          fillRect(set, x, yTop, 1, h - yTop, col);
+        }
+      }
+    },
+  },
+  {
+    id: 66,
+    name: 'Woven Basket',
+    chapter: 'Botanicals',
+    mysteryCount: 13,
+    config: { cols: 15, rows: 11, colorCount: 7, maxDockSlots: 5 },
+    seed: 6666,
+    desiredBuses: 64,
+    paint: (set, w, h) => {
+      const bw = 20;
+      for (let y = 0; y < h; y++) {
+        const ry = Math.floor(y / bw);
+        const fy = y - ry * bw;
+        for (let x = 0; x < w; x++) {
+          const rx = Math.floor(x / bw);
+          const fx = x - rx * bw;
+          const overHoriz = (rx + ry) % 2 === 0;
+          const isEdge = overHoriz ? fy < 2 || fy >= bw - 2 : fx < 2 || fx >= bw - 2;
+          if (isEdge) {
+            set(x, y, 7);
+          } else if (overHoriz) {
+            set(x, y, 1 + ((ry * 2) % 6));
+          } else {
+            set(x, y, 1 + ((rx * 2 + 1) % 6));
+          }
+        }
+      }
+    },
+  },
+  {
+    id: 67,
+    name: 'Greenhouse Arches',
+    chapter: 'Botanicals',
+    mysteryCount: 13,
+    config: { cols: 15, rows: 11, colorCount: 7, maxDockSlots: 4 },
+    seed: 6767,
+    desiredBuses: 65,
+    difficultyTag: 'tight',
+    paint: (set, w, h) => {
+      fillBg(set, w, h, 2);
+      const bayColors = [7, 6, 7];
+      for (let i = 0; i < 3; i++) {
+        const cx = w * (0.18 + i * 0.32);
+        const bw = w * 0.25;
+        fillRect(set, cx - bw * 0.5, h * 0.30, bw, h * 0.56, bayColors[i]!);
+        fillCircle(set, cx, h * 0.30, bw * 0.5, bayColors[i]!);
+        fillRect(set, cx - 2, h * 0.14, 4, h * 0.18, 5);
+        fillCircle(set, cx, h * 0.38, w * 0.055, i === 1 ? 3 : 4);
+        fillCircle(set, cx, h * 0.52, w * 0.04, 1);
+      }
+      fillRect(set, 0, h * 0.78, w, h * 0.22, 1);
+      fillRect(set, 0, h * 0.74, w, h * 0.05, 3);
+      for (let i = 0; i < 5; i++) {
+        const px = w * (0.10 + i * 0.20);
+        fillQuad(set, px - 14, h * 0.80, px + 14, h * 0.80, px + 9, h * 0.96, px - 9, h * 0.96, i % 2 === 0 ? 5 : 4);
+      }
+    },
+  },
+  {
+    id: 68,
+    name: 'Citrus Orchard',
+    chapter: 'Botanicals',
+    mysteryCount: 14,
+    config: { cols: 15, rows: 12, colorCount: 7, maxDockSlots: 3 },
+    seed: 6868,
+    desiredBuses: 66,
+    difficultyTag: 'tight',
+    paint: (set, w, h) => {
+      for (let y = 0; y < h; y++) {
+        for (let x = 0; x < w; x++) {
+          const band = Math.floor((x * 0.7 + y) / 42);
+          set(x, y, band % 3 === 0 ? 6 : band % 3 === 1 ? 7 : 2);
+        }
+      }
+      fillRect(set, 0, h * 0.78, w, h * 0.22, 5);
+      const trees = [
+        [w * 0.18, h * 0.50, h * 0.24, 3],
+        [w * 0.50, h * 0.44, h * 0.28, 1],
+        [w * 0.82, h * 0.50, h * 0.24, 3],
+      ] as const;
+      for (const [tx, ty, tr, fruit] of trees) {
+        fillRect(set, tx - 8, ty, 16, h * 0.80 - ty, 5);
+        fillCircle(set, tx, ty, tr, 4);
+        fillCircle(set, tx - tr * 0.4, ty - tr * 0.25, tr * 0.20, fruit);
+        fillCircle(set, tx + tr * 0.38, ty - tr * 0.12, tr * 0.18, fruit);
+        fillCircle(set, tx, ty + tr * 0.32, tr * 0.19, fruit);
+      }
+    },
+  },
+  {
+    id: 69,
+    name: 'Ikat Loom',
+    chapter: 'Botanicals',
+    mysteryCount: 14,
+    config: { cols: 15, rows: 12, colorCount: 7, maxDockSlots: 4 },
+    seed: 6969,
+    desiredBuses: 68,
+    difficultyTag: 'tight',
+    paint: (set, w, h) => {
+      for (let y = 0; y < h; y++) {
+        const wy = Math.floor(y / 6);
+        for (let x = 0; x < w; x++) {
+          const px = Math.abs((x % 64) - 32);
+          const zigzag = Math.abs(((wy * 10 + px) % 40) - 20);
+          const stripe = Math.floor(x / 64);
+          set(x, y, 1 + ((Math.floor(zigzag / 4) + stripe * 2) % 7));
+        }
+      }
+      fillRect(set, 0, 0, w, 14, 2);
+      fillRect(set, 0, h - 14, w, 14, 2);
+      for (let x = 0; x < w; x += 24) {
+        fillRect(set, x, 4, 12, 6, 3);
+        fillRect(set, x + 8, h - 10, 12, 6, 7);
+      }
+    },
+  },
+  {
+    id: 70,
+    name: 'Lotus Courtyard',
+    chapter: 'Botanicals',
+    mysteryCount: 15,
+    config: { cols: 16, rows: 11, colorCount: 7, maxDockSlots: 4 },
+    seed: 7070,
+    desiredBuses: 70,
+    difficultyTag: 'tight',
+    paint: (set, w, h) => {
+      for (let y = 0; y < h; y++) {
+        for (let x = 0; x < w; x++) {
+          const tile = (Math.floor(x / 20) + Math.floor(y / 20)) % 2;
+          set(x, y, tile === 0 ? 7 : 3);
+        }
+      }
+      fillRect(set, w * 0.12, h * 0.14, w * 0.76, h * 0.72, 1);
+      fillRect(set, w * 0.18, h * 0.21, w * 0.64, h * 0.58, 6);
+      fillRect(set, w * 0.25, h * 0.28, w * 0.50, h * 0.44, 2);
+      fillCircle(set, w * 0.36, h * 0.42, h * 0.10, 4);
+      fillCircle(set, w * 0.36, h * 0.42, h * 0.045, 5);
+      fillCircle(set, w * 0.64, h * 0.58, h * 0.11, 4);
+      fillCircle(set, w * 0.64, h * 0.58, h * 0.05, 1);
+      fillEllipse(set, w * 0.52, h * 0.36, w * 0.06, h * 0.04, 3);
+      fillEllipse(set, w * 0.44, h * 0.63, w * 0.06, h * 0.04, 7);
+    },
+  },
+  {
+    id: 71,
+    name: 'Wildflower Meadow',
+    chapter: 'Botanicals',
+    mysteryCount: 15,
+    config: { cols: 16, rows: 12, colorCount: 7, maxDockSlots: 4 },
+    seed: 7171,
+    desiredBuses: 72,
+    difficultyTag: 'tight',
+    paint: (set, w, h) => {
+      for (let y = 0; y < h * 0.56; y++) {
+        for (let x = 0; x < w; x++) {
+          const ray = Math.floor((x + y * 0.8) / 56);
+          set(x, y, ray % 2 === 0 ? 7 : 6);
+        }
+      }
+      for (let x = 0; x < w; x++) {
+        const y1 = Math.round(h * 0.48 + Math.sin(x * 0.018) * h * 0.06);
+        const y2 = Math.round(h * 0.66 + Math.cos(x * 0.021) * h * 0.05);
+        fillRect(set, x, y1, 1, h - y1, 4);
+        fillRect(set, x, y2, 1, h - y2, 2);
+      }
+      const blooms: Array<[number, number, number, number]> = [
+        [0.12, 0.42, 18, 1],
+        [0.26, 0.50, 16, 3],
+        [0.40, 0.36, 20, 5],
+        [0.56, 0.48, 18, 1],
+        [0.72, 0.38, 22, 3],
+        [0.86, 0.52, 17, 5],
+      ];
+      for (const [fx, fy, fr, fc] of blooms) {
+        fillRect(set, w * fx - 3, h * fy, 6, h - h * fy, 4);
+        fillCircle(set, w * fx, h * fy, fr, fc);
+        fillCircle(set, w * fx, h * fy, fr * 0.38, 7);
+      }
+    },
+  },
+  {
+    id: 72,
+    name: 'Herbarium Tapestry',
+    chapter: 'Botanicals',
+    mysteryCount: 16,
+    config: { cols: 16, rows: 12, colorCount: 7, maxDockSlots: 4 },
+    seed: 7272,
+    desiredBuses: 74,
+    isBoss: true,
+    difficultyTag: 'boss',
+    paint: (set, w, h) => {
+      fillBg(set, w, h, 2);
+      const pad = 8;
+      const cw = (w - pad * 4) / 3;
+      const ch = (h - pad * 4) / 3;
+      const bgCols = [7, 3, 6, 4, 7, 5, 1, 6, 3];
+      for (let r = 0; r < 3; r++) {
+        for (let c = 0; c < 3; c++) {
+          const i = r * 3 + c;
+          const x0 = pad + c * (cw + pad);
+          const y0 = pad + r * (ch + pad);
+          const cx = x0 + cw * 0.5;
+          const cy = y0 + ch * 0.5;
+          fillRect(set, x0, y0, cw, ch, bgCols[i]!);
+          if (i % 3 === 0) {
+            fillEllipse(set, cx, cy, cw * 0.28, ch * 0.36, i === 6 ? 7 : 1);
+            fillRect(set, cx - 2, cy - ch * 0.32, 4, ch * 0.64, 2);
+          } else if (i % 3 === 1) {
+            fillStar(set, cx, cy, Math.min(cw, ch) * 0.38, Math.min(cw, ch) * 0.17, 5, i === 4 ? 1 : 7);
+          } else {
+            fillTriangle(set, cx - cw * 0.30, cy + ch * 0.28, cx + cw * 0.30, cy + ch * 0.28, cx, cy - ch * 0.30, i === 5 ? 3 : 4);
+            fillCircle(set, cx, cy + ch * 0.08, Math.min(cw, ch) * 0.13, 1);
+          }
+        }
+      }
+    },
+  },
+
+  // Chapter 9: Night Markets (73..81, native 320x248, architectural dusk scenes)
+  {
+    id: 73,
+    name: 'Lantern Alley',
+    chapter: 'Night Markets',
+    mysteryCount: 14,
+    config: { cols: 15, rows: 11, colorCount: 7, maxDockSlots: 4 },
+    seed: 7373,
+    desiredBuses: 66,
+    difficultyTag: 'tight',
+    paint: (set, w, h) => {
+      fillBg(set, w, h, 2);
+      fillQuad(set, 0, 0, w * 0.30, h * 0.20, w * 0.30, h * 0.80, 0, h, 5);
+      fillQuad(set, w, 0, w * 0.70, h * 0.20, w * 0.70, h * 0.80, w, h, 5);
+      fillQuad(set, 0, h, w * 0.30, h * 0.80, w * 0.70, h * 0.80, w, h, 6);
+      fillTriangle(set, w * 0.30, h * 0.80, w * 0.70, h * 0.80, w * 0.50, h * 0.28, 3);
+      fillStrokeLine(set, 0, h * 0.18, w, h * 0.24, 2, 7);
+      for (let i = 0; i < 5; i++) {
+        const lx = w * (0.14 + i * 0.18);
+        const ly = h * (0.24 + (i % 2) * 0.04);
+        fillEllipse(set, lx, ly, w * 0.045, h * 0.065, i % 2 === 0 ? 1 : 3);
+      }
+      fillRect(set, w * 0.02, h * 0.56, w * 0.22, h * 0.14, 1);
+      fillRect(set, w * 0.76, h * 0.54, w * 0.22, h * 0.14, 4);
+      fillRect(set, w * 0.04, h * 0.70, w * 0.18, h * 0.18, 7);
+      fillRect(set, w * 0.78, h * 0.68, w * 0.18, h * 0.18, 7);
+    },
+  },
+  {
+    id: 74,
+    name: 'Ramen Counter',
+    chapter: 'Night Markets',
+    mysteryCount: 15,
+    config: { cols: 15, rows: 12, colorCount: 7, maxDockSlots: 4 },
+    seed: 7474,
+    desiredBuses: 68,
+    difficultyTag: 'tight',
+    paint: (set, w, h) => {
+      fillBg(set, w, h, 2);
+      fillRect(set, 0, 0, w, h * 0.14, 5);
+      for (let i = 0; i < 5; i++) {
+        const nx = (w / 5) * i + 4;
+        fillRect(set, nx, h * 0.14, w / 5 - 8, h * 0.22, i % 2 === 0 ? 1 : 6);
+        fillCircle(set, nx + (w / 5 - 8) * 0.5, h * 0.25, h * 0.04, 7);
+      }
+      fillRect(set, 0, h * 0.36, w, h * 0.28, 7);
+      fillRect(set, 0, h * 0.64, w, h * 0.36, 3);
+      for (const [bx, bc] of [
+        [w * 0.28, 1],
+        [w * 0.72, 4],
+      ] as const) {
+        fillQuad(set, bx - 44, h * 0.56, bx + 44, h * 0.56, bx + 28, h * 0.78, bx - 28, h * 0.78, bc);
+        fillEllipse(set, bx, h * 0.56, 40, 12, 5);
+        fillCircle(set, bx - 14, h * 0.54, 8, 7);
+        fillCircle(set, bx + 14, h * 0.53, 8, 3);
+        fillStrokeLine(set, bx - 12, h * 0.44, bx - 4, h * 0.34, 2.5, 6);
+        fillStrokeLine(set, bx + 10, h * 0.44, bx + 18, h * 0.33, 2.5, 6);
+      }
+    },
+  },
+  {
+    id: 75,
+    name: 'Spice Souk',
+    chapter: 'Night Markets',
+    mysteryCount: 15,
+    config: { cols: 16, rows: 11, colorCount: 7, maxDockSlots: 4 },
+    seed: 7575,
+    desiredBuses: 70,
+    difficultyTag: 'tight',
+    paint: (set, w, h) => {
+      fillBg(set, w, h, 7);
+      fillRect(set, 0, 0, w, h * 0.48, 2);
+      for (let i = 0; i < 3; i++) {
+        const cx = w * (0.20 + i * 0.30);
+        fillRect(set, cx - w * 0.10, h * 0.18, w * 0.20, h * 0.30, 5);
+        fillCircle(set, cx, h * 0.18, w * 0.10, 5);
+        fillCircle(set, cx, h * 0.22, w * 0.04, 3);
+      }
+      const cones: Array<[number, number, number]> = [
+        [0.14, 0.88, 1],
+        [0.32, 0.88, 3],
+        [0.50, 0.88, 4],
+        [0.68, 0.88, 6],
+        [0.86, 0.88, 5],
+      ];
+      for (const [fx, fy, fc] of cones) {
+        fillTriangle(set, w * (fx - 0.13), h * fy, w * (fx + 0.13), h * fy, w * fx, h * 0.42, fc);
+        fillRect(set, w * (fx - 0.11), h * (fy - 0.06), w * 0.22, h * 0.08, 7);
+      }
+      fillRect(set, 0, h * 0.88, w, h * 0.12, 2);
+    },
+  },
+  {
+    id: 76,
+    name: 'Canal Boats',
+    chapter: 'Night Markets',
+    mysteryCount: 16,
+    config: { cols: 16, rows: 12, colorCount: 6, maxDockSlots: 4 },
+    seed: 7676,
+    desiredBuses: 71,
+    difficultyTag: 'tight',
+    paint: (set, w, h) => {
+      fillBg(set, w, h, 5);
+      fillQuad(set, 0, 0, w * 0.42, 0, w * 0.16, h, 0, h, 1);
+      fillQuad(set, w * 0.62, 0, w, 0, w, h, w * 0.84, h, 4);
+      fillQuad(set, w * 0.42, 0, w * 0.62, 0, w * 0.84, h, w * 0.16, h, 2);
+      for (const [by, bx, bc, cargo] of [
+        [h * 0.34, w * 0.50, 7, 3],
+        [h * 0.60, w * 0.42, 7, 1],
+        [h * 0.78, w * 0.60, 7, 6],
+      ] as const) {
+        fillEllipse(set, bx, by, w * 0.15, h * 0.075, bc);
+        fillEllipse(set, bx, by - 4, w * 0.10, h * 0.045, cargo);
+        fillCircle(set, bx - w * 0.11, by - 6, 6, 3);
+      }
+    },
+  },
+  {
+    id: 77,
+    name: 'Night Train',
+    chapter: 'Night Markets',
+    mysteryCount: 16,
+    config: { cols: 16, rows: 12, colorCount: 7, maxDockSlots: 3 },
+    seed: 7777,
+    desiredBuses: 72,
+    difficultyTag: 'tight',
+    paint: (set, w, h) => {
+      fillBg(set, w, h, 2);
+      fillCrescent(set, w * 0.82, h * 0.18, h * 0.09, -10, -4, 7);
+      fillTriangle(set, 0, h * 0.66, w * 0.52, h * 0.66, w * 0.20, h * 0.20, 5);
+      fillTriangle(set, w * 0.44, h * 0.66, w, h * 0.66, w * 0.76, h * 0.24, 6);
+      fillRect(set, 0, h * 0.54, w, h * 0.06, 7);
+      for (let i = 0; i < 6; i++) {
+        fillRect(set, w * (0.06 + i * 0.17), h * 0.60, w * 0.05, h * 0.40, 4);
+      }
+      for (let c = 0; c < 4; c++) {
+        const cx = w * (0.08 + c * 0.22);
+        fillRect(set, cx, h * 0.39, w * 0.19, h * 0.15, c === 0 ? 1 : 1 + ((c + 1) % 2) * 3);
+        fillRect(set, cx + 10, h * 0.43, w * 0.05, h * 0.06, 3);
+        fillRect(set, cx + w * 0.10, h * 0.43, w * 0.05, h * 0.06, 3);
+      }
+      fillRect(set, 0, h * 0.80, w, h * 0.20, 6);
+    },
+  },
+  {
+    id: 78,
+    name: 'Tile Promenade',
+    chapter: 'Night Markets',
+    mysteryCount: 16,
+    config: { cols: 16, rows: 12, colorCount: 7, maxDockSlots: 4 },
+    seed: 7878,
+    desiredBuses: 74,
+    difficultyTag: 'tight',
+    paint: (set, w, h) => {
+      const scale = 28;
+      for (let y = 0; y < h; y++) {
+        for (let x = 0; x < w; x++) {
+          const u = x / scale;
+          const v = y / (scale * 0.866);
+          const row = Math.floor(v);
+          const fx = (u + (row % 2) * 0.5) % 1;
+          const fy = v - row;
+          const cell = Math.floor(u + (row % 2) * 0.5) + row;
+          const face = fy < 0.35 + (fx < 0.5 ? fx : 1 - fx) * 0.3 ? 0 : fx < 0.5 ? 1 : 2;
+          const paletteSet = [7, 1, 2, 3, 6, 4, 5];
+          set(x, y, paletteSet[(cell + face * 2) % paletteSet.length]!);
+        }
+      }
+    },
+  },
+  {
+    id: 79,
+    name: 'Bookstall Arcade',
+    chapter: 'Night Markets',
+    mysteryCount: 17,
+    config: { cols: 16, rows: 12, colorCount: 7, maxDockSlots: 4 },
+    seed: 7979,
+    desiredBuses: 75,
+    difficultyTag: 'tight',
+    paint: (set, w, h) => {
+      fillBg(set, w, h, 2);
+      for (let shelf = 0; shelf < 4; shelf++) {
+        const sy = Math.round(h * (0.12 + shelf * 0.21));
+        fillRect(set, 0, sy + h * 0.16, w, h * 0.05, 7);
+        let x = 8;
+        let idx = shelf * 5;
+        while (x < w - 12) {
+          const bw = 14 + ((idx * 7) % 14);
+          const bh = h * (0.11 + ((idx * 3) % 4) * 0.015);
+          fillRect(set, x, sy + h * 0.16 - bh, Math.min(bw, w - x - 6), bh, 1 + (idx % 6));
+          x += bw + 4;
+          idx++;
+        }
+      }
+      fillCircle(set, w * 0.25, h * 0.10, h * 0.055, 3);
+      fillCircle(set, w * 0.75, h * 0.10, h * 0.055, 3);
+      fillRect(set, 0, h * 0.92, w, h * 0.08, 5);
+    },
+  },
+  {
+    id: 80,
+    name: 'Harbor Market',
+    chapter: 'Night Markets',
+    mysteryCount: 17,
+    config: { cols: 16, rows: 12, colorCount: 7, maxDockSlots: 4 },
+    seed: 8080,
+    desiredBuses: 76,
+    difficultyTag: 'tight',
+    paint: (set, w, h) => {
+      fillBg(set, w, h, 5);
+      for (let i = 0; i < 8; i++) {
+        const px = (w / 8) * i;
+        fillTriangle(set, px, h * 0.08, px + w / 8, h * 0.08, px + w / 16, h * 0.20, 1 + (i % 6));
+      }
+      for (let i = 0; i < 4; i++) {
+        const sx = w * (0.04 + i * 0.235);
+        fillRect(set, sx, h * 0.34, w * 0.21, h * 0.12, i % 2 === 0 ? 1 : 3);
+        fillRect(set, sx + 6, h * 0.46, w * 0.17, h * 0.22, 7);
+        fillRect(set, sx + 12, h * 0.56, w * 0.13, h * 0.12, i % 2 === 0 ? 4 : 6);
+      }
+      fillRect(set, 0, h * 0.68, w, h * 0.08, 3);
+      fillRect(set, 0, h * 0.76, w, h * 0.24, 2);
+      for (let i = 0; i < 6; i++) {
+        fillRect(set, w * (0.08 + i * 0.16), h * (0.80 + (i % 2) * 0.06), w * 0.10, h * 0.05, i % 2 === 0 ? 1 : 3);
+      }
+    },
+  },
+  {
+    id: 81,
+    name: 'Grand Bazaar',
+    chapter: 'Night Markets',
+    mysteryCount: 18,
+    config: { cols: 16, rows: 12, colorCount: 7, maxDockSlots: 4 },
+    seed: 8181,
+    desiredBuses: 78,
+    isBoss: true,
+    difficultyTag: 'boss',
+    paint: (set, w, h) => {
+      fillBg(set, w, h, 2);
+      fillCrescent(set, w * 0.16, h * 0.15, h * 0.085, -8, -3, 7);
+      fillStar(set, w * 0.84, h * 0.14, h * 0.055, h * 0.025, 5, 3);
+      fillRect(set, w * 0.06, h * 0.22, w * 0.08, h * 0.54, 7);
+      fillTriangle(set, w * 0.04, h * 0.22, w * 0.16, h * 0.22, w * 0.10, h * 0.10, 1);
+      fillRect(set, w * 0.86, h * 0.22, w * 0.08, h * 0.54, 7);
+      fillTriangle(set, w * 0.84, h * 0.22, w * 0.96, h * 0.22, w * 0.90, h * 0.10, 1);
+      fillCircle(set, w * 0.50, h * 0.34, h * 0.20, 6);
+      fillCircle(set, w * 0.30, h * 0.42, h * 0.13, 5);
+      fillCircle(set, w * 0.70, h * 0.42, h * 0.13, 5);
+      fillRect(set, w * 0.14, h * 0.46, w * 0.72, h * 0.32, 3);
+      fillRect(set, w * 0.40, h * 0.54, w * 0.20, h * 0.24, 1);
+      fillCircle(set, w * 0.50, h * 0.54, w * 0.10, 1);
+      fillRect(set, w * 0.44, h * 0.60, w * 0.12, h * 0.18, 7);
+      for (let y = Math.floor(h * 0.78); y < h; y++) {
+        for (let x = 0; x < w; x++) {
+          const v = Math.floor((Math.abs((x % 48) - 24) + Math.max(0, y - h * 0.78)) / 8);
+          set(x, y, 1 + (v % 7));
+        }
+      }
+    },
+  },
 ];
 
 export const CAMPAIGN_LEVEL_COUNT = BLUEPRINTS.length;
 
+const MAX_CACHE_ENTRIES = 24;
 const levelCache = new Map<number, LevelDef>();
 
+function cloneLevel(def: LevelDef): LevelDef {
+  return {
+    ...def,
+    sandCells: new Uint8Array(def.sandCells),
+    buses: def.buses.map((b) => ({ ...b })),
+    config: { ...def.config },
+  };
+}
+
+function cacheLevel(key: number, def: LevelDef): LevelDef {
+  if (levelCache.has(key)) {
+    levelCache.delete(key);
+  } else if (levelCache.size >= MAX_CACHE_ENTRIES) {
+    const oldestKey = levelCache.keys().next().value;
+    if (oldestKey !== undefined) levelCache.delete(oldestKey);
+  }
+  levelCache.set(key, def);
+  return cloneLevel(def);
+}
+
+function getChapterDifficultyOptions(bp: CampaignBlueprint): LotGenerationOptions {
+  const isBoss = bp.isBoss === true;
+  if (bp.id <= 9) {
+    return { scrambleSwaps: 0, minSlotsNeeded: 1, targetedMystery: false, maxVerifyStates: 40 };
+  }
+  if (bp.id <= 18) {
+    return { scrambleSwaps: 1, minSlotsNeeded: 1, targetedMystery: false, maxVerifyStates: 50 };
+  }
+  if (bp.id <= 27) {
+    return { scrambleSwaps: 2, minSlotsNeeded: 2, targetedMystery: false, maxVerifyStates: 60 };
+  }
+  if (bp.id <= 36) {
+    return { scrambleSwaps: 3, minSlotsNeeded: 2, targetedMystery: true, maxVerifyStates: 70 };
+  }
+  if (bp.id <= 45) {
+    return {
+      scrambleSwaps: isBoss ? 6 : 4,
+      minSlotsNeeded: 3,
+      targetedMystery: true,
+      maxVerifyStates: isBoss ? 120 : 80,
+    };
+  }
+  if (bp.id <= 54) {
+    return {
+      scrambleSwaps: isBoss ? 7 : 5,
+      minSlotsNeeded: 3,
+      targetedMystery: true,
+      maxVerifyStates: isBoss ? 120 : 80,
+    };
+  }
+  if (bp.id <= 63) {
+    return {
+      scrambleSwaps: isBoss ? 8 : 6,
+      minSlotsNeeded: 3,
+      targetedMystery: true,
+      maxVerifyStates: isBoss ? 120 : 90,
+    };
+  }
+  if (bp.id <= 72) {
+    return {
+      scrambleSwaps: isBoss ? 9 : 7,
+      minSlotsNeeded: isBoss ? Math.min(4, bp.config.maxDockSlots) : 3,
+      targetedMystery: true,
+      maxVerifyStates: isBoss ? 140 : 100,
+    };
+  }
+  return {
+    scrambleSwaps: isBoss ? 10 : 8,
+    minSlotsNeeded: isBoss ? Math.min(4, bp.config.maxDockSlots) : 3,
+    targetedMystery: true,
+    maxVerifyStates: isBoss ? 140 : 100,
+  };
+}
+
+function resolveDifficultyTag(bp: CampaignBlueprint): DifficultyTag {
+  if (bp.difficultyTag) return bp.difficultyTag;
+  if (bp.isBoss) return 'boss';
+  if (bp.id <= 18) return 'chill';
+  if (bp.config.maxDockSlots <= 4) return 'tight';
+  return 'standard';
+}
+
+function countDistinctColors(cells: Uint8Array): number {
+  const seen = new Uint8Array(8);
+  let count = 0;
+  for (let i = 0; i < cells.length; i++) {
+    const c = cells[i]!;
+    if (c > 0 && c < 8 && seen[c] === 0) {
+      seen[c] = 1;
+      count++;
+    }
+  }
+  return Math.max(1, count);
+}
+
+/**
+ * Shared 8-mode native 320x248 procedural mosaic painter used by Endless (#82+) and Daily Seed.
+ */
+function paintProceduralMosaic(set: SetPx, w: number, h: number, mode: number, index: number, seed: number): void {
+  const colorCount = 7;
+  const rnd = createRng(seed);
+  const cx = w * 0.5;
+  const cy = h * 0.5;
+
+  if (mode === 0) {
+    const wedges = 12 + (index % 3) * 2;
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const d = Math.hypot(x - cx, y - cy);
+        const ang = Math.atan2(y - cy, x - cx) + Math.PI;
+        const idx = Math.floor(d / (h * 0.10)) + Math.floor((ang / (Math.PI * 2)) * wedges);
+        set(x, y, 1 + (idx % colorCount));
+      }
+    }
+    fillStar(set, cx, cy, h * 0.15, h * 0.065, 6, 3);
+  } else if (mode === 1) {
+    const pitch = Math.round(h * 0.13);
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const u = Math.floor((x + y) / pitch);
+        const v = Math.floor((x - y + w * 2) / pitch);
+        set(x, y, 1 + ((u * 2 + v) % colorCount));
+      }
+    }
+    fillCircle(set, cx, cy, h * 0.16, 7);
+    fillCircle(set, cx, cy, h * 0.10, 1);
+  } else if (mode === 2) {
+    const skyColor = 2 + (index % 2) * 3;
+    fillBg(set, w, h, skyColor);
+    fillCircle(set, w * 0.18 + rnd() * (w * 0.64), h * 0.20, h * 0.11, 3);
+    for (let band = 0; band < 4; band++) {
+      const baseY = h * (0.38 + band * 0.145);
+      const c = 1 + ((band + index) % colorCount);
+      const freq = 0.036 + band * 0.01;
+      const phase = rnd() * Math.PI * 2;
+      for (let x = 0; x < w; x++) {
+        const yTop = Math.round(baseY + Math.sin(x * freq + phase) * (h * 0.075));
+        fillRect(set, x, yTop, 1, h - yTop, c);
+      }
+    }
+  } else if (mode === 3) {
+    const step = Math.max(10, Math.round(h * 0.085));
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const d = Math.hypot(x - cx, y - cy);
+        set(x, y, 1 + (Math.floor(d / step) % colorCount));
+      }
+    }
+    for (let i = 0; i < 6; i++) {
+      fillCircle(
+        set,
+        w * 0.14 + rnd() * (w * 0.72),
+        h * 0.16 + rnd() * (h * 0.68),
+        h * 0.075,
+        1 + ((i + 3) % colorCount)
+      );
+    }
+  } else if (mode === 4) {
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const d = Math.hypot(x - cx, y - cy);
+        const ang = Math.atan2(y - cy, x - cx) + Math.PI;
+        const swirl = Math.floor((ang / (Math.PI * 2)) * colorCount + d * 0.06);
+        set(x, y, 1 + (swirl % colorCount));
+      }
+    }
+    fillCircle(set, cx, cy, h * 0.11, 7);
+  } else if (mode === 5) {
+    const scale = 26 + (index % 3) * 4;
+    const offset = index % colorCount;
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const u = x / scale;
+        const v = y / (scale * 0.866);
+        const row = Math.floor(v);
+        const fx = (u + (row % 2) * 0.5) % 1;
+        const fy = v - row;
+        const cell = Math.floor(u + (row % 2) * 0.5) + row;
+        const face = fy < 0.35 + (fx < 0.5 ? fx : 1 - fx) * 0.3 ? 0 : fx < 0.5 ? 1 : 2;
+        set(x, y, 1 + ((cell + face * 2 + offset) % colorCount));
+      }
+    }
+  } else if (mode === 6) {
+    const bw = 18 + (index % 3) * 4;
+    const shift = index % 6;
+    for (let y = 0; y < h; y++) {
+      const ry = Math.floor(y / bw);
+      const fy = y - ry * bw;
+      for (let x = 0; x < w; x++) {
+        const rx = Math.floor(x / bw);
+        const fx = x - rx * bw;
+        const overH = (rx + ry) % 2 === 0;
+        if (overH ? fy < 2 : fx < 2) {
+          set(x, y, 7);
+        } else {
+          set(x, y, 1 + (((overH ? ry * 2 : rx * 2 + 1) + shift) % 6));
+        }
+      }
+    }
+  } else {
+    const p1 = rnd() * Math.PI * 2;
+    const p2 = rnd() * Math.PI * 2;
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const hField =
+          Math.sin(x * 0.021 + p1) * 1.4 +
+          Math.cos(y * 0.027 + p2) * 1.3 +
+          Math.sin((x + y) * 0.015) * 0.9;
+        const band = Math.floor((hField + 4) * 1.75);
+        set(x, y, 1 + (Math.abs(band) % colorCount));
+      }
+    }
+  }
+}
+
+export function formatUtcDateKey(date = new Date()): string {
+  const y = date.getUTCFullYear();
+  const m = String(date.getUTCMonth() + 1).padStart(2, '0');
+  const d = String(date.getUTCDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+export function isDailyLevelId(id: number): boolean {
+  return id >= DAILY_LEVEL_ID_BASE;
+}
+
+function normalizeDateKey(dateStr?: string): string {
+  if (dateStr && /^\d{4}-\d{2}-\d{2}$/.test(dateStr)) {
+    const parsed = Date.parse(`${dateStr}T00:00:00Z`);
+    if (Number.isFinite(parsed)) return dateStr;
+  }
+  return formatUtcDateKey();
+}
+
+function dateKeyToDayOffset(dateKey: string): number {
+  const epochMs = Date.UTC(2026, 0, 1);
+  const targetMs = Date.parse(`${dateKey}T00:00:00Z`);
+  return Math.max(0, Math.floor((targetMs - epochMs) / 86_400_000));
+}
+
+/**
+ * Generates the deterministic Daily Seed challenge shared identically by all players
+ * for a given UTC date (`YYYY-MM-DD`). Uses IDs >= `DAILY_LEVEL_ID_BASE` so campaign
+ * progression and Endless `#82+` never collide.
+ */
+export function getDailyLevel(dateStr?: string): LevelDef {
+  const dateKey = normalizeDateKey(dateStr);
+  const dayOffset = dateKeyToDayOffset(dateKey);
+  const id = DAILY_LEVEL_ID_BASE + dayOffset;
+
+  const cached = levelCache.get(id);
+  if (cached) return cloneLevel(cached);
+
+  const seed = ((dayOffset + 1) * 7919 + 0x51a7) >>> 0;
+  const dims = [
+    { cols: 14, rows: 11 },
+    { cols: 15, rows: 11 },
+    { cols: 16, rows: 12 },
+  ][dayOffset % 3]!;
+  const maxDockSlots = dayOffset % 4 === 0 ? 3 : 4;
+  const desiredBuses = 62 + (dayOffset % 11);
+  const mysteryCount = 10 + (dayOffset % 5);
+  const mode = (dayOffset * 3 + 1) % 8;
+
+  const sandCells = buildMosaic(
+    (set, w, h) => paintProceduralMosaic(set, w, h, mode, dayOffset, seed),
+    SAND_WIDTH,
+    SAND_HEIGHT
+  );
+  const actualColors = countDistinctColors(sandCells);
+  const buses = generateSolvableParkingLot(
+    sandCells,
+    SAND_WIDTH,
+    SAND_HEIGHT,
+    dims.cols,
+    dims.rows,
+    seed,
+    desiredBuses,
+    mysteryCount,
+    maxDockSlots,
+    {
+      scrambleSwaps: maxDockSlots <= 3 ? 6 : 7,
+      minSlotsNeeded: Math.min(3, maxDockSlots),
+      targetedMystery: true,
+      maxVerifyStates: 120,
+    }
+  );
+  const { parWraps, parTimeSec } = estimateLevelPar(
+    SAND_WIDTH * SAND_HEIGHT,
+    buses.length,
+    maxDockSlots,
+    dims.rows,
+    mysteryCount
+  );
+
+  const def: LevelDef = {
+    id,
+    name: `Daily · ${dateKey}`,
+    width: SAND_WIDTH,
+    height: SAND_HEIGHT,
+    sandCells,
+    buses,
+    config: {
+      cols: dims.cols,
+      rows: dims.rows,
+      colorCount: actualColors,
+      maxDockSlots,
+    },
+    parWraps,
+    parTimeSec,
+    dailyDate: dateKey,
+    boardKey: `daily:${dateKey}`,
+    difficultyTag: maxDockSlots <= 3 ? 'boss' : 'tight',
+  };
+  return cacheLevel(id, def);
+}
+
 export function getLevel(levelId: number): LevelDef {
+  if (isDailyLevelId(levelId)) {
+    const epochMs = Date.UTC(2026, 0, 1);
+    const dayOffset = Math.max(0, levelId - DAILY_LEVEL_ID_BASE);
+    return getDailyLevel(formatUtcDateKey(new Date(epochMs + dayOffset * 86_400_000)));
+  }
+
   const cached = levelCache.get(levelId);
   if (cached) {
-    return {
-      ...cached,
-      sandCells: new Uint8Array(cached.sandCells),
-      buses: cached.buses.map((b) => ({ ...b })),
-    };
+    return cloneLevel(cached);
   }
 
   const blueprint = BLUEPRINTS.find((b) => b.id === levelId);
   if (blueprint) {
-    const sandW = blueprint.width ?? SAND_WIDTH;
-    const sandH = blueprint.height ?? SAND_HEIGHT;
     const sandCells =
       blueprint.id <= 45
         ? upscale2xEPX(buildMosaic(blueprint.paint, 160, 124), 160, 124)
-        : buildMosaic(blueprint.paint, sandW, sandH);
+        : buildMosaic(blueprint.paint, SAND_WIDTH, SAND_HEIGHT);
+    const actualColors = countDistinctColors(sandCells);
+    const opts = getChapterDifficultyOptions(blueprint);
     const buses = generateSolvableParkingLot(
       sandCells,
-      sandW,
-      sandH,
+      SAND_WIDTH,
+      SAND_HEIGHT,
       blueprint.config.cols,
       blueprint.config.rows,
       blueprint.seed,
       blueprint.desiredBuses,
       blueprint.mysteryCount,
-      blueprint.config.maxDockSlots
+      blueprint.config.maxDockSlots,
+      opts
+    );
+    const { parWraps, parTimeSec } = estimateLevelPar(
+      SAND_WIDTH * SAND_HEIGHT,
+      buses.length,
+      blueprint.config.maxDockSlots,
+      blueprint.config.rows,
+      blueprint.mysteryCount
     );
     const def: LevelDef = {
       id: blueprint.id,
       name: blueprint.name,
       chapter: blueprint.chapter,
-      width: sandW,
-      height: sandH,
+      width: SAND_WIDTH,
+      height: SAND_HEIGHT,
       sandCells,
       buses,
-      config: { ...blueprint.config },
+      config: { ...blueprint.config, colorCount: actualColors },
+      parWraps,
+      parTimeSec,
+      isBoss: blueprint.isBoss,
+      boardKey: `campaign:${blueprint.id}`,
+      difficultyTag: resolveDifficultyTag(blueprint),
     };
-    levelCache.set(levelId, def);
-    return {
-      ...def,
-      sandCells: new Uint8Array(def.sandCells),
-      buses: def.buses.map((b) => ({ ...b })),
-    };
+    return cacheLevel(levelId, def);
   }
 
-  // Endless deterministic escalating Colossus stages (64+)
+  // Endless deterministic escalating native 320x248 stages (82+)
   const endlessIndex = Math.max(0, levelId - CAMPAIGN_LEVEL_COUNT - 1);
-  const colorCount = 7;
+  const tier = Math.floor(endlessIndex / 10);
   const dims = [
     { cols: 14, rows: 11 },
     { cols: 15, rows: 11 },
     { cols: 16, rows: 12 },
   ][endlessIndex % 3]!;
   const { cols, rows } = dims;
-  const maxDockSlots = levelId % 3 === 0 ? 4 : 5;
-  const mysteryCount = 10 + (endlessIndex % 5);
-  const desiredBuses = 60 + (endlessIndex % 15);
-  const seed = levelId * 9973 + 42;
-  const sandW = SAND_WIDTH_COLOSSUS;
-  const sandH = SAND_HEIGHT_COLOSSUS;
 
-  const sandCells = buildMosaic((set, w, h) => {
-    fillBg(set, w, h, 7);
-    let s = seed >>> 0;
-    const rnd = () => {
-      s = (Math.imul(s, 1664525) + 1013904223) >>> 0;
-      return s / 4294967296;
-    };
-    const mode = endlessIndex % 5;
-    const cx = w * 0.5;
-    const cy = h * 0.5;
+  const isBoss = endlessIndex % 10 === 9 || (tier >= 2 && endlessIndex % 5 === 4);
+  const maxDockSlots = isBoss && tier >= 1
+    ? 3
+    : tier === 0
+      ? levelId % 3 === 0 ? 4 : 5
+      : tier === 1
+        ? levelId % 2 === 0 ? 4 : 5
+        : levelId % 3 === 0 ? 5 : 4;
 
-    if (mode === 0) {
-      // Kaleidoscope wedges & concentric rings
-      const wedges = 12 + (endlessIndex % 3) * 2;
-      for (let y = 0; y < h; y++) {
-        for (let x = 0; x < w; x++) {
-          const d = Math.hypot(x - cx, y - cy);
-          const ang = Math.atan2(y - cy, x - cx) + Math.PI;
-          const idx = Math.floor(d / (h * 0.10)) + Math.floor((ang / (Math.PI * 2)) * wedges);
-          set(x, y, 1 + (idx % colorCount));
-        }
-      }
-      fillStar(set, cx, cy, h * 0.15, h * 0.065, 6, 3);
-    } else if (mode === 1) {
-      // Diagonal tartan quilt + center medallion
-      const pitch = Math.round(h * 0.13);
-      for (let y = 0; y < h; y++) {
-        for (let x = 0; x < w; x++) {
-          const u = Math.floor((x + y) / pitch);
-          const v = Math.floor((x - y + w * 2) / pitch);
-          set(x, y, 1 + ((u * 2 + v) % colorCount));
-        }
-      }
-      fillCircle(set, cx, cy, h * 0.16, 7);
-      fillCircle(set, cx, cy, h * 0.10, 1);
-    } else if (mode === 2) {
-      // Layered horizon mountain bands + sun/moon
-      const skyColor = 2 + (endlessIndex % 2) * 3;
-      fillBg(set, w, h, skyColor);
-      fillCircle(set, w * 0.18 + rnd() * (w * 0.64), h * 0.20, h * 0.11, 3);
-      for (let band = 0; band < 4; band++) {
-        const baseY = h * (0.38 + band * 0.145);
-        const c = 1 + ((band + endlessIndex) % colorCount);
-        const freq = 0.036 + band * 0.01;
-        const phase = rnd() * Math.PI * 2;
-        for (let x = 0; x < w; x++) {
-          const yTop = Math.round(baseY + Math.sin(x * freq + phase) * (h * 0.075));
-          fillRect(set, x, yTop, 1, h - yTop, c);
-        }
-      }
-    } else if (mode === 3) {
-      // Concentric ripple bullseye + floating circles
-      const step = Math.max(10, Math.round(h * 0.085));
-      for (let y = 0; y < h; y++) {
-        for (let x = 0; x < w; x++) {
-          const d = Math.hypot(x - cx, y - cy);
-          set(x, y, 1 + (Math.floor(d / step) % colorCount));
-        }
-      }
-      for (let i = 0; i < 6; i++) {
-        fillCircle(
-          set,
-          w * 0.14 + rnd() * (w * 0.72),
-          h * 0.16 + rnd() * (h * 0.68),
-          h * 0.075,
-          1 + ((i + 3) % colorCount)
-        );
-      }
-    } else {
-      // Dual spiral mosaic
-      for (let y = 0; y < h; y++) {
-        for (let x = 0; x < w; x++) {
-          const d = Math.hypot(x - cx, y - cy);
-          const ang = Math.atan2(y - cy, x - cx) + Math.PI;
-          const swirl = Math.floor((ang / (Math.PI * 2)) * colorCount + d * 0.06);
-          set(x, y, 1 + (swirl % colorCount));
-        }
-      }
-      fillCircle(set, cx, cy, h * 0.11, 7);
-    }
-  }, sandW, sandH);
+  const desiredBuses = Math.min(78, 60 + Math.min(10, tier * 2) + (endlessIndex % 12));
+  const rawMystery = 11 + Math.min(8, tier * 2) + (endlessIndex % 5);
+  const mysteryCount = Math.min(rawMystery, Math.floor(desiredBuses * 0.35));
+  const scrambleSwaps = Math.min(14, 6 + tier * 2);
+  const minSlotsNeeded = Math.min(maxDockSlots, tier >= 1 ? 3 : 2);
+  const seed = (levelId * 9973 + 42) >>> 0;
+  const mode = endlessIndex % 8;
+
+  const sandCells = buildMosaic(
+    (set, w, h) => paintProceduralMosaic(set, w, h, mode, endlessIndex, seed),
+    SAND_WIDTH,
+    SAND_HEIGHT
+  );
+  const actualColors = countDistinctColors(sandCells);
 
   const buses = generateSolvableParkingLot(
     sandCells,
-    sandW,
-    sandH,
+    SAND_WIDTH,
+    SAND_HEIGHT,
     cols,
     rows,
     seed,
     desiredBuses,
     mysteryCount,
-    maxDockSlots
+    maxDockSlots,
+    {
+      scrambleSwaps,
+      minSlotsNeeded,
+      targetedMystery: true,
+      maxVerifyStates: isBoss ? 140 : 100,
+    }
+  );
+  const { parWraps, parTimeSec } = estimateLevelPar(
+    SAND_WIDTH * SAND_HEIGHT,
+    buses.length,
+    maxDockSlots,
+    rows,
+    mysteryCount
   );
 
   const def: LevelDef = {
     id: levelId,
-    name: `Mosaic ${levelId}`,
-    width: sandW,
-    height: sandH,
+    name: isBoss ? `Boss Mosaic ${levelId}` : `Mosaic ${levelId}`,
+    width: SAND_WIDTH,
+    height: SAND_HEIGHT,
     sandCells,
     buses,
-    config: { cols, rows, colorCount, maxDockSlots },
+    config: { cols, rows, colorCount: actualColors, maxDockSlots },
+    parWraps,
+    parTimeSec,
+    isBoss,
+    boardKey: `endless:${levelId}`,
+    difficultyTag: isBoss ? 'boss' : maxDockSlots <= 4 ? 'tight' : 'standard',
   };
-  levelCache.set(levelId, def);
-  return {
-    ...def,
-    sandCells: new Uint8Array(def.sandCells),
-    buses: def.buses.map((b) => ({ ...b })),
-  };
+  return cacheLevel(levelId, def);
+}
+
+export function getChapterMeta(): Array<{
+  chapter: ChapterName;
+  firstId: number;
+  lastId: number;
+  count: number;
+}> {
+  const chapters: Array<{
+    chapter: ChapterName;
+    firstId: number;
+    lastId: number;
+    count: number;
+  }> = [];
+  for (const bp of BLUEPRINTS) {
+    const last = chapters[chapters.length - 1];
+    if (last && last.chapter === bp.chapter) {
+      last.lastId = bp.id;
+      last.count++;
+    } else {
+      chapters.push({
+        chapter: bp.chapter,
+        firstId: bp.id,
+        lastId: bp.id,
+        count: 1,
+      });
+    }
+  }
+  return chapters;
 }
 
 export function listCampaignMeta(): Array<{
@@ -2000,6 +2799,8 @@ export function listCampaignMeta(): Array<{
   chapter: ChapterName;
   mysteryCount: number;
   maxDockSlots: number;
+  isBoss?: boolean;
+  difficultyTag?: DifficultyTag;
 }> {
   return BLUEPRINTS.map((b) => ({
     id: b.id,
@@ -2008,5 +2809,7 @@ export function listCampaignMeta(): Array<{
     chapter: b.chapter,
     mysteryCount: b.mysteryCount,
     maxDockSlots: b.config.maxDockSlots,
+    isBoss: b.isBoss,
+    difficultyTag: resolveDifficultyTag(b),
   }));
 }
