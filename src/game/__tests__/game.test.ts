@@ -149,6 +149,9 @@ function assertLevelRangeSolvable(startId: number, endId: number): void {
     );
     expect(grid.stepPhysics(4), `Level ${id} must have 0% slump at start`).toBe(0);
     const sandCounts = grid.countByColor();
+    expect(level.config.colorCount, `Level ${id} colorCount mismatch`).toBe(
+      Object.keys(sandCounts).length
+    );
 
     const busCounts: Record<number, number> = {};
     for (const b of level.buses) {
@@ -1509,17 +1512,10 @@ describe('Wave 1+2 regressions, adversarial bounds, and competitive foundation',
   it('exposes 9 chapters (81 stages), deterministic Daily Seed, accurate colorCount, and clean transparent Photo Mode', () => {
     const chapters = getChapterMeta();
     expect(chapters).toHaveLength(9);
-    expect(chapters.reduce((sum, ch) => sum + ch.count, 0)).toBe(81);
+    expect(chapters.reduce((sum, ch) => sum + ch.count, 0)).toBe(CAMPAIGN_LEVEL_COUNT);
 
-    // Every campaign level's declared colorCount matches actual grains in built sand
-    for (let id = 1; id <= CAMPAIGN_LEVEL_COUNT; id++) {
-      const lv = getLevel(id);
-      const present = new Set<number>();
-      for (let i = 0; i < lv.sandCells.length; i++) {
-        if (lv.sandCells[i]! > 0) present.add(lv.sandCells[i]!);
-      }
-      expect(lv.config.colorCount, `Level ${id} colorCount mismatch`).toBe(present.size);
-    }
+    // Per-stage colorCount across all 81 campaign stages (+ Endless 82..86) is verified inside
+    // assertLevelRangeSolvable to avoid synchronously regenerating all 81 stages in one worker tick.
 
     // Daily Seed determinism + invariants + solvability
     const d1 = getDailyLevel('2026-12-19');
@@ -1531,6 +1527,7 @@ describe('Wave 1+2 regressions, adversarial bounds, and competitive foundation',
     const dg = new SandGrid(d1.width, d1.height, d1.sandCells, 1);
     expect(dg.totalGrains()).toBe(d1.width * d1.height);
     expect(dg.stepPhysics(4)).toBe(0);
+    expect(d1.config.colorCount).toBe(Object.keys(dg.countByColor()).length);
     expect(
       verifyLevelSolvable(
         d1.sandCells,
