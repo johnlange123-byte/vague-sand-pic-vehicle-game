@@ -1429,7 +1429,7 @@ export class GameEngine {
 
     // Drain-before-physics same-tick refill keeps the bottom lip flush (extra substep on active drain)
     if (anyPopped || this.sand.lastMovedCount > 0 || (this.simTickCount & 3) === 0) {
-      const substeps = this.sand.height >= 200 ? (anyPopped ? 3 : 2) : anyPopped ? 2 : 1;
+      const substeps = this.sand.height >= 200 ? (anyPopped ? 2 : 1) : 1;
       this.sand.stepPhysics(substeps, this.sand.initVisuals);
     }
 

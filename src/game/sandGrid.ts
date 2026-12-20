@@ -288,10 +288,11 @@ export class SandGrid {
   }
 
   /**
-   * Advances cohesive kinetic-sand cellular automata by `substeps` passes.
+   * Advances cohesive sticky kinetic-sand cellular automata by `substeps` passes.
    * Enforces 1-row vertical steps (zero mid-air tearing), blocked-side diagonal
-   * checks (no corner-tunneling), same-color Mullins void diffusion inside packed sand,
-   * symmetric sweep-safe spire rounding, ~45 deg repose, and unified rule behavior across substep counts.
+   * checks (no corner-tunneling), same-color strata-preserving void collapse,
+   * ~63° same-color cliff cling (2-row drop requirement when clinging), viscous slump drag
+   * with an exact fixed-point guard, and unified geometric rules across substep counts.
    */
   stepPhysics(substeps = 2, visual = this.initVisuals): number {
     const w = this.width;
@@ -305,6 +306,8 @@ export class SandGrid {
       this.tickCount++;
       const leftToRight = (this.tickCount & 1) === 0;
       let moved = 0;
+      let deferredFrom = -1;
+      let deferredTo = -1;
       let highestNonZeroY = h;
 
       for (let y = h - 2; y >= minScanY; y--) {
@@ -355,91 +358,93 @@ export class SandGrid {
             continue;
           }
 
-          // Fast interior resting skip: both diagonals below occupied -> skip unless exposed top surface
+          // Fast interior resting skip: both diagonals below occupied -> skip so sculpted ridges hold
           const belowLeftBlocked = x === 0 || cells[belowIdx - 1] !== 0;
           const belowRightBlocked = x === w - 1 || cells[belowIdx + 1] !== 0;
           if (belowLeftBlocked && belowRightBlocked) {
-            if (!trackVisual || y + 2 >= h || (y > 0 && cells[idx - w] !== 0)) {
-              continue;
-            }
-            // Round sharp exposed spikes only toward the already-visited sweep side
-            // so grains never double-move within the same substep.
-            const below2Offset = belowOffset + w;
-            if (leftToRight) {
-              const roundLeft =
-                x >= 2 &&
-                cells[idx - 1] === 0 &&
-                cells[idx - 2] === 0 &&
-                cells[belowIdx - 2] === 0 &&
-                cells[below2Offset + x - 2] === 0;
-              if (roundLeft && this.nextRand() < 0.68) {
-                this.swap(idx, idx - 1, true);
-                moved++;
-              }
-            } else {
-              const roundRight =
-                x <= w - 3 &&
-                cells[idx + 1] === 0 &&
-                cells[idx + 2] === 0 &&
-                cells[belowIdx + 2] === 0 &&
-                cells[below2Offset + x + 2] === 0;
-              if (roundRight && this.nextRand() < 0.68) {
-                this.swap(idx, idx + 1, true);
-                moved++;
-              }
-            }
             continue;
           }
 
-          // Require both side and diagonal-below to be empty (no corner-tunneling, ~45 deg repose)
+          // Require both side and diagonal-below to be empty (no corner-tunneling)
           const sideLeftBlocked = x === 0 || cells[idx - 1] !== 0;
           const sideRightBlocked = x === w - 1 || cells[idx + 1] !== 0;
-          const canLeft = !belowLeftBlocked && !sideLeftBlocked;
-          const canRight = !belowRightBlocked && !sideRightBlocked;
+          let canLeft = !belowLeftBlocked && !sideLeftBlocked;
+          let canRight = !belowRightBlocked && !sideRightBlocked;
+          if (!canLeft && !canRight) continue;
+
+          // Unified geometric ~63° sticky cliff rule (applies identically to solver and live play)
+          const sameBelow = cells[belowIdx] === c;
+          const sameAbove = y > 0 && cells[idx - w] === c;
+          const sameRight = x < w - 1 && cells[idx + 1] === c;
+          const sameLeft = x > 0 && cells[idx - 1] === c;
+          const clingLeft = (sameBelow ? 1 : 0) + (sameAbove ? 1 : 0) + (sameRight ? 1 : 0);
+          const clingRight = (sameBelow ? 1 : 0) + (sameAbove ? 1 : 0) + (sameLeft ? 1 : 0);
+          const below2EmptyOffset = belowOffset + w;
+          if (canLeft && clingLeft >= 1) {
+            canLeft = y + 2 < h && cells[below2EmptyOffset + x - 1] === 0;
+          }
+          if (canRight && clingRight >= 1) {
+            canRight = y + 2 < h && cells[below2EmptyOffset + x + 1] === 0;
+          }
 
           if (canLeft && canRight) {
-            const sameAbove = y > 0 && cells[idx - w] === c;
-            if (!trackVisual || this.nextRand() < (sameAbove ? 0.78 : 0.94)) {
-              let goLeft: boolean;
-              if (trackVisual) {
-                const leftMatch =
-                  (x >= 2 && cells[belowIdx - 2] === c) ||
-                  (y + 2 < h && cells[belowOffset + w + x - 1] === c);
-                const rightMatch =
-                  (x <= w - 3 && cells[belowIdx + 2] === c) ||
-                  (y + 2 < h && cells[belowOffset + w + x + 1] === c);
-                if (leftMatch && !rightMatch) {
-                  goLeft = this.nextRand() < 0.82;
-                } else if (rightMatch && !leftMatch) {
-                  goLeft = this.nextRand() >= 0.82;
-                } else {
-                  goLeft = this.nextRand() < 0.5;
-                }
+            const clingBoth = (sameBelow ? 1 : 0) + (sameAbove ? 1 : 0);
+            const slideProb = clingBoth >= 2 ? 0.30 : clingBoth === 1 ? 0.46 : 0.82;
+            let goLeft: boolean;
+            if (trackVisual) {
+              const leftMatch =
+                (x >= 2 && cells[belowIdx - 2] === c) ||
+                (y + 2 < h && cells[below2EmptyOffset + x - 1] === c);
+              const rightMatch =
+                (x <= w - 3 && cells[belowIdx + 2] === c) ||
+                (y + 2 < h && cells[below2EmptyOffset + x + 1] === c);
+              if (leftMatch && !rightMatch) {
+                goLeft = this.nextRand() < 0.88;
+              } else if (rightMatch && !leftMatch) {
+                goLeft = this.nextRand() >= 0.88;
               } else {
                 goLeft = this.nextRand() < 0.5;
               }
-              this.swap(idx, belowIdx + (goLeft ? -1 : 1), trackVisual);
+            } else {
+              goLeft = this.nextRand() < 0.5;
+            }
+            const targetIdx = belowIdx + (goLeft ? -1 : 1);
+            if (!trackVisual || this.nextRand() < slideProb) {
+              this.swap(idx, targetIdx, trackVisual);
               moved++;
+            } else if (deferredFrom < 0) {
+              deferredFrom = idx;
+              deferredTo = targetIdx;
             }
           } else if (canLeft) {
-            const sameCling =
-              (x < w - 1 && cells[idx + 1] === c) ||
-              (y > 0 && cells[idx - w] === c);
-            if (!trackVisual || this.nextRand() < (sameCling ? 0.78 : 0.94)) {
-              this.swap(idx, belowIdx - 1, trackVisual);
+            const slideProb = clingLeft >= 2 ? 0.30 : clingLeft === 1 ? 0.46 : 0.82;
+            const targetIdx = belowIdx - 1;
+            if (!trackVisual || this.nextRand() < slideProb) {
+              this.swap(idx, targetIdx, trackVisual);
               moved++;
+            } else if (deferredFrom < 0) {
+              deferredFrom = idx;
+              deferredTo = targetIdx;
             }
           } else if (canRight) {
-            const sameCling =
-              (x > 0 && cells[idx - 1] === c) ||
-              (y > 0 && cells[idx - w] === c);
-            if (!trackVisual || this.nextRand() < (sameCling ? 0.78 : 0.94)) {
-              this.swap(idx, belowIdx + 1, trackVisual);
+            const slideProb = clingRight >= 2 ? 0.30 : clingRight === 1 ? 0.46 : 0.82;
+            const targetIdx = belowIdx + 1;
+            if (!trackVisual || this.nextRand() < slideProb) {
+              this.swap(idx, targetIdx, trackVisual);
               moved++;
+            } else if (deferredFrom < 0) {
+              deferredFrom = idx;
+              deferredTo = targetIdx;
             }
           }
         }
         if (rowHasSand) highestNonZeroY = y;
+      }
+
+      // Exact fixed-point guard: never report settled while a geometrically valid viscous slide remains
+      if (moved === 0 && deferredFrom >= 0) {
+        this.swap(deferredFrom, deferredTo, trackVisual);
+        moved = 1;
       }
 
       if (highestNonZeroY > minScanY && highestNonZeroY < h) {

@@ -159,6 +159,35 @@ export function verifyLevelSolvable(
 
   const rootCells = new Uint8Array(startSand.cells);
 
+  // Strict-index construction-order probe: resolves isChunkOrderSolvable-verified lots in exact N steps
+  {
+    const oSand = new SandGrid(width, height, rootCells, 101, false);
+    const oRem = new Int32Array(rootRemByColor);
+    let oParked = buses.map((b) => ({ ...b }));
+    const oDocked: DockSimBus[] = [];
+    const oMoves: string[] = [];
+    let oExplored = 0;
+
+    while (oParked.length > 0 && oDocked.length < dockSlots) {
+      oExplored++;
+      const unblocked = findUnblockedIndices(oParked, cols, rows);
+      if (unblocked.length === 0) break;
+      const picked = oParked[unblocked[0]!]!;
+      oParked = oParked.filter((b) => b.id !== picked.id);
+      oDocked.push({ color: picked.color, remaining: picked.capacity });
+      oMoves.push(picked.id);
+      drainDock(oSand, oDocked, oRem, 1);
+
+      if (oSand.totalGrains() === 0 && oDocked.length === 0) {
+        return {
+          solvable: true,
+          moveOrder: oMoves,
+          statesExplored: oExplored,
+        };
+      }
+    }
+  }
+
   // Exact construction-order probe: resolves peel-built lots in O(N) states without beam search
   {
     const cSand = new SandGrid(width, height, rootCells, 101, false);
@@ -402,48 +431,205 @@ interface DrainChunk {
 }
 
 /**
- * Merges tiny residual slivers (< minChunkCap) into a nearby same-color chunk within `maxWindow`
- * steps (preferring immediate neighbor first) so dud cars disappear WITHOUT inverting long-range
- * bottom-up drain dependencies across 4-slot / 3-slot stages.
+ * Fast exact check proving a chunk sequence clears the sand grid using at most `dockSlots`
+ * simultaneous slots under the exact `drainDock(..., 1)` solver rules.
+ */
+function isChunkOrderSolvable(
+  sandCells: Uint8Array,
+  width: number,
+  height: number,
+  chunks: readonly DrainChunk[],
+  dockSlots: number
+): boolean {
+  if (dockSlots <= 0) return false;
+  const sim = new SandGrid(width, height, sandCells, 101, false);
+  sim.settleVerticalThenSlide(2);
+  const rem = buildColorRemaining(sim);
+  const docked: DockSimBus[] = [];
+
+  for (const ch of chunks) {
+    if (docked.length >= dockSlots) return false;
+    docked.push({ color: ch.color, remaining: ch.capacity });
+    drainDock(sim, docked, rem, 1);
+  }
+  return sim.totalGrains() === 0 && docked.length === 0;
+}
+
+/**
+ * Repeatedly merges tiny residual slivers (< min(strictFloor, initialByColor[color])) into the
+ * best nearby same-color chunk within `maxWindow` steps until a fixed point is reached.
+ * Prefers staying under `softMaxCap`, closest distance, merging early tiny nibbles forward
+ * (so earlier buses don't wait), and coalescing tail scraps into the closest preceding wave.
  */
 function absorbTinyChunks(
   chunks: DrainChunk[],
-  minChunkCap: number,
-  maxWindow = 3
+  strictFloor: number,
+  initialByColor: Record<number, number>,
+  maxWindow: number,
+  softMaxCap: number
 ): DrainChunk[] {
   const out = chunks.map((c) => ({ ...c }));
-  for (let i = out.length - 1; i >= 0; i--) {
-    const cur = out[i]!;
-    if (cur.capacity >= minChunkCap) continue;
-    let targetIdx = -1;
-    // Prefer closest preceding same-color chunk within window (already on road!)
-    for (let j = i - 1; j >= 0 && i - j <= maxWindow; j--) {
-      if (out[j]!.color === cur.color) {
-        targetIdx = j;
-        break;
-      }
-    }
-    // Else closest subsequent same-color chunk within window
-    if (targetIdx < 0) {
-      for (let j = i + 1; j < out.length && j - i <= maxWindow; j++) {
-        if (out[j]!.color === cur.color) {
-          targetIdx = j;
-          break;
+
+  while (true) {
+    let bestSrc = -1;
+    let bestSrcCap = Infinity;
+    let bestDst = -1;
+
+    for (let i = 0; i < out.length; i++) {
+      const cur = out[i]!;
+      const colorFloor = Math.min(strictFloor, initialByColor[cur.color] ?? strictFloor);
+      if (cur.capacity >= colorFloor) continue;
+
+      let candidateDst = -1;
+      let candidateScore = Infinity;
+
+      for (let j = 0; j < out.length; j++) {
+        if (j === i || out[j]!.color !== cur.color) continue;
+        const dist = Math.abs(j - i);
+        if (dist > maxWindow) continue;
+
+        const target = out[j]!;
+        const overCap = target.capacity + cur.capacity > softMaxCap ? 1 : 0;
+        // Prefer forward merge for very close early nibbles (<= 4), else closest preceding wave
+        const isForward = j > i;
+        const dirPenalty = dist <= 4 ? (isForward ? 0 : 0.25) : isForward ? 0.25 : 0;
+        const sizeTie = (target.capacity / Math.max(1, softMaxCap)) * 0.1;
+        const score = overCap * 10000 + dist + dirPenalty + sizeTie;
+
+        if (score < candidateScore) {
+          candidateScore = score;
+          candidateDst = j;
         }
       }
+
+      if (candidateDst >= 0 && cur.capacity < bestSrcCap) {
+        bestSrcCap = cur.capacity;
+        bestSrc = i;
+        bestDst = candidateDst;
+      }
     }
-    if (targetIdx >= 0) {
-      out[targetIdx]!.capacity += cur.capacity;
-      out.splice(i, 1);
-    }
+
+    if (bestSrc < 0 || bestDst < 0) break;
+    out[bestDst]!.capacity += out[bestSrc]!.capacity;
+    out.splice(bestSrc, 1);
   }
+
   return out;
 }
 
 /**
- * Pure chunk-first bottom-up sand drain builder with deliberate size-tier scoops
- * (`car`, `pickup`, `bus`) and same-color sliver absorption so no 1-10 grain dud
- * cars appear on high-res 320x248 boards.
+ * Solvability-guarded sliver absorption: tries merging everything first (fast path), and if
+ * a tight 3/4-slot stage would deadlock, selectively merges only tiny slivers that keep
+ * `isChunkOrderSolvable(..., maxDockSlots)` true.
+ */
+function absorbTinyChunksSafe(
+  sandCells: Uint8Array,
+  width: number,
+  height: number,
+  chunks: DrainChunk[],
+  strictFloor: number,
+  initialByColor: Record<number, number>,
+  maxDockSlots: number,
+  softMaxCap: number
+): DrainChunk[] {
+  const allMerged = absorbTinyChunks(chunks, strictFloor, initialByColor, Infinity, softMaxCap);
+  if (
+    allMerged.length === chunks.length ||
+    isChunkOrderSolvable(sandCells, width, height, allMerged, maxDockSlots)
+  ) {
+    return allMerged;
+  }
+
+  let out = chunks.map((c) => ({ ...c }));
+  while (true) {
+    const tinyIndices: number[] = [];
+    for (let i = 0; i < out.length; i++) {
+      const cur = out[i]!;
+      const colorFloor = Math.min(strictFloor, initialByColor[cur.color] ?? strictFloor);
+      if (cur.capacity < colorFloor) tinyIndices.push(i);
+    }
+    if (tinyIndices.length === 0) break;
+    tinyIndices.sort((a, b) => out[a]!.capacity - out[b]!.capacity);
+
+    let mergedAny = false;
+    for (const src of tinyIndices) {
+      const cur = out[src]!;
+      const candidates: Array<{ dst: number; score: number }> = [];
+      for (let j = 0; j < out.length; j++) {
+        if (j === src || out[j]!.color !== cur.color) continue;
+        const dist = Math.abs(j - src);
+        const target = out[j]!;
+        const overCap = target.capacity + cur.capacity > softMaxCap ? 1 : 0;
+        const isForward = j > src;
+        const dirPenalty = dist <= 4 ? (isForward ? 0 : 0.25) : isForward ? 0.25 : 0;
+        const sizeTie = (target.capacity / Math.max(1, softMaxCap)) * 0.1;
+        candidates.push({ dst: j, score: overCap * 10000 + dist + dirPenalty + sizeTie });
+      }
+      candidates.sort((a, b) => a.score - b.score);
+
+      for (const cand of candidates.slice(0, 4)) {
+        const trial = out.map((c) => ({ ...c }));
+        trial[cand.dst]!.capacity += trial[src]!.capacity;
+        trial.splice(src, 1);
+        if (isChunkOrderSolvable(sandCells, width, height, trial, maxDockSlots)) {
+          out = trial;
+          mergedAny = true;
+          break;
+        }
+      }
+      if (mergedAny) break;
+    }
+
+    if (!mergedAny) break;
+  }
+
+  return out;
+}
+
+/**
+ * Splits oversized same-color chunks in-place into two adjacent chunks when lot space permits.
+ * Adjacent splits preserve exact solvability while keeping capacities correlated across vehicles.
+ */
+function splitOversizedChunks(
+  chunks: DrainChunk[],
+  maxChunkCap: number,
+  minChunkCap: number,
+  maxFit: number
+): DrainChunk[] {
+  const out = chunks.map((c) => ({ ...c }));
+  const splitThreshold = Math.round(maxChunkCap * 1.15);
+  const minSplittable = Math.round(minChunkCap * 2.2);
+
+  while (out.length < maxFit) {
+    let largestIdx = -1;
+    let largestCap = -1;
+    for (let i = 0; i < out.length; i++) {
+      const cap = out[i]!.capacity;
+      if (cap > splitThreshold && cap >= minSplittable && cap > largestCap) {
+        largestCap = cap;
+        largestIdx = i;
+      }
+    }
+    if (largestIdx < 0) break;
+    const chunk = out[largestIdx]!;
+    const first = Math.floor(chunk.capacity / 2);
+    const second = chunk.capacity - first;
+    out.splice(
+      largestIdx,
+      1,
+      { color: chunk.color, capacity: first },
+      { color: chunk.color, capacity: second }
+    );
+  }
+
+  return out;
+}
+
+/**
+ * Dock-aware bottom-up sand drain builder (`openSlots.length <= maxDockSlots`) with deliberate
+ * size-tier scoops (`car`, `pickup`, `bus`), smart slot eviction so tiny remaining color tails
+ * stay open until drained, mid-level slot hygiene, fixed-point tiny-sliver absorption, and
+ * oversized adjacent splitting.
  */
 function buildExactDrainChunks(
   sandCells: Uint8Array,
@@ -452,30 +638,94 @@ function buildExactDrainChunks(
   targetCount: number,
   maxFit: number,
   rand: () => number,
-  mergeWindow = 2
+  maxDockSlots = 5,
+  mergeWindow = Infinity
 ): DrainChunk[] {
-  const probe = new SandGrid(width, height, sandCells, 77, false);
-  probe.settleVerticalThenSlide(0);
+  const probe = new SandGrid(width, height, sandCells, 101, false);
+  probe.settleVerticalThenSlide(2);
   const totalGrains = probe.totalGrains();
   if (totalGrains === 0) return [];
 
-  const minChunkCap = Math.max(
-    48,
-    Math.round((totalGrains / Math.max(4, targetCount)) * 0.35)
-  );
-  let baseCap = Math.max(minChunkCap, Math.round(totalGrains / Math.max(4, targetCount * 1.12)));
+  const initialByColor = probe.countByColor();
+  const avgCap = totalGrains / Math.max(4, targetCount);
+  const minChunkCap = Math.max(120, Math.round(avgCap * 0.48));
+  const strictFloor = Math.max(100, Math.round(avgCap * 0.45));
+  const maxChunkCap = Math.max(minChunkCap * 2, Math.round(avgCap * 2.15));
+  let baseCap = Math.max(minChunkCap, Math.round(totalGrains / Math.max(4, targetCount * 1.1)));
   let chunks: DrainChunk[] = [];
 
   for (let retry = 0; retry < 4; retry++) {
-    const sim = new SandGrid(width, height, probe.cells, 77, false);
+    const sim = new SandGrid(width, height, probe.cells, 101, false);
     const remByColor = sim.countByColor();
     const drainRows = sim.getDrainZoneRows();
     const startY = Math.max(0, height - drainRows);
     let remTotal = totalGrains;
     chunks = [];
+    const openSlots: Array<{ chunkIdx: number; color: number; collected: number; target: number }> =
+      [];
+
+    const pickEvictIndex = (): number => {
+      let bestIdx = 0;
+      let bestScore = -1;
+      for (let i = 0; i < openSlots.length; i++) {
+        const sl = openSlots[i]!;
+        const cFloor = Math.min(minChunkCap, initialByColor[sl.color] ?? minChunkCap);
+        const remC = remByColor[sl.color] ?? 0;
+        const cleanSplit = sl.collected >= cFloor && remC >= cFloor ? 1 : 0;
+        const noTinyHere = sl.collected >= cFloor ? 1 : 0;
+        const sc = cleanSplit * 10_000_000 + noTinyHere * 1_000_000 + Math.min(sl.collected, remC);
+        if (sc > bestScore) {
+          bestScore = sc;
+          bestIdx = i;
+        }
+      }
+      return bestIdx;
+    };
+
+    // Aligned bit-for-bit with drainDock(..., 1) in verifyLevelSolvable
+    const drainOpen = (): number => {
+      let totalPopped = 0;
+      let didSlide = false;
+      let progress = true;
+      while (progress) {
+        progress = false;
+        for (let i = openSlots.length - 1; i >= 0; i--) {
+          const sl = openSlots[i]!;
+          const need = sl.target - sl.collected;
+          if (need > 0) {
+            const popped = sim.popReachableGrainsFast(sl.color, need);
+            if (popped > 0) {
+              sl.collected += popped;
+              chunks[sl.chunkIdx]!.capacity += popped;
+              remTotal -= popped;
+              remByColor[sl.color] = Math.max(0, (remByColor[sl.color] ?? 0) - popped);
+              totalPopped += popped;
+              progress = true;
+            }
+          }
+          if (sl.collected >= sl.target || (remByColor[sl.color] ?? 0) === 0) {
+            openSlots.splice(i, 1);
+            progress = true;
+          }
+        }
+        if (progress) {
+          sim.settleVerticalThenSlide(0);
+          didSlide = true;
+          for (let i = openSlots.length - 1; i >= 0; i--) {
+            if ((remByColor[openSlots[i]!.color] ?? 0) === 0) {
+              openSlots.splice(i, 1);
+            }
+          }
+        }
+      }
+      if (didSlide) {
+        sim.stepPhysics(1, false);
+      }
+      return totalPopped;
+    };
 
     let safety = 0;
-    while (remTotal > 0 && safety < 400) {
+    while (remTotal > 0 && safety < 500) {
       safety++;
       let reachable = [...sim.getReachableColors()];
       if (reachable.length === 0) {
@@ -484,11 +734,10 @@ function buildExactDrainChunks(
         if (reachable.length === 0) break;
       }
 
+      const openColors = new Set(openSlots.map((s) => s.color));
       const availList: Array<{ color: number; avail: number; remColor: number }> = [];
-      let bestColor = reachable[0]!;
-      let bestAvail = -1;
-
       for (const c of reachable) {
+        if (openColors.has(c)) continue;
         let avail = 0;
         for (let y = startY; y < height; y++) {
           const row = y * width;
@@ -498,14 +747,37 @@ function buildExactDrainChunks(
         }
         const remC = remByColor[c] ?? 0;
         availList.push({ color: c, avail, remColor: remC });
-        if (avail > bestAvail) {
-          bestAvail = avail;
-          bestColor = c;
+      }
+
+      if (availList.length === 0) {
+        const popped = drainOpen();
+        if (popped === 0) {
+          if (openSlots.length > 0) {
+            openSlots.splice(pickEvictIndex(), 1);
+          } else {
+            sim.stepPhysics(2, false);
+          }
+        }
+        continue;
+      }
+
+      // Prefer colors with a healthy vein or a final completable remainder over tiny stray nibbles
+      const substantial = availList.filter(
+        (a) => a.avail >= Math.min(minChunkCap * 0.3, a.remColor) || a.remColor <= maxChunkCap
+      );
+      const pool = substantial.length > 0 ? substantial : availList;
+
+      let bestColor = pool[0]!.color;
+      let bestAvail = -1;
+      for (const item of pool) {
+        if (item.avail > bestAvail) {
+          bestAvail = item.avail;
+          bestColor = item.color;
         }
       }
 
-      if (availList.length > 1 && rand() < 0.22) {
-        const viable = availList.filter((a) => a.avail >= Math.min(minChunkCap, bestAvail * 0.5));
+      if (pool.length > 1 && rand() < 0.22) {
+        const viable = pool.filter((a) => a.avail >= Math.min(minChunkCap, bestAvail * 0.5));
         if (viable.length > 0) {
           bestColor = viable[Math.floor(rand() * viable.length)]!.color;
         }
@@ -514,46 +786,64 @@ function buildExactDrainChunks(
       const remColor = remByColor[bestColor] ?? 0;
       const tier = rand();
       const mult =
-        tier < 0.25
-          ? 2.1 + rand() * 0.45
+        tier < 0.24
+          ? 1.55 + rand() * 0.3
           : tier < 0.58
-            ? 1.15 + rand() * 0.25
-            : 0.62 + rand() * 0.22;
-      const desired = Math.max(minChunkCap, Math.round(baseCap * mult));
-      const targetTake = remColor <= Math.round(desired * 1.35) ? remColor : desired;
-
-      let collected = 0;
-      let subIter = 0;
-      while (collected < targetTake && subIter < 24) {
-        subIter++;
-        const popped = sim.popReachableGrainsFast(bestColor, targetTake - collected);
-        if (popped === 0) break;
-        collected += popped;
-        sim.settleVerticalThenSlide(0);
-      }
-      if (collected > 0) {
-        sim.stepPhysics(1, false);
+            ? 1.05 + rand() * 0.22
+            : 0.65 + rand() * 0.2;
+      const colorFloor = Math.min(minChunkCap, initialByColor[bestColor] ?? minChunkCap);
+      const desired = Math.max(colorFloor, Math.min(maxChunkCap, Math.round(baseCap * mult)));
+      let targetTake = desired;
+      if (remColor <= Math.max(maxChunkCap, Math.round(desired * 1.35))) {
+        targetTake = remColor;
+      } else if (remColor - desired < colorFloor) {
+        targetTake = Math.max(colorFloor, Math.floor(remColor / 2));
       }
 
-      if (collected > 0) {
-        remTotal -= collected;
-        remByColor[bestColor] = Math.max(0, remColor - collected);
-        const prev = chunks[chunks.length - 1];
-        if (collected < minChunkCap && prev && prev.color === bestColor) {
-          prev.capacity += collected;
-        } else {
-          chunks.push({ color: bestColor, capacity: collected });
+      const chunkIdx = chunks.length;
+      chunks.push({ color: bestColor, capacity: 0 });
+      openSlots.push({ chunkIdx, color: bestColor, collected: 0, target: targetTake });
+      drainOpen();
+
+      // Mid-level slot hygiene: close slots only when doing so won't leave a tiny sliver
+      for (let i = openSlots.length - 1; i >= 0; i--) {
+        const sl = openSlots[i]!;
+        const cFloor = Math.min(minChunkCap, initialByColor[sl.color] ?? minChunkCap);
+        const remC = remByColor[sl.color] ?? 0;
+        const wouldMakeTinyHere = sl.collected < cFloor;
+        const wouldMakeTinyTail = remC > 0 && remC < cFloor;
+        const almostFull = sl.target - sl.collected < cFloor;
+        if (!wouldMakeTinyHere && !wouldMakeTinyTail && !almostFull) {
+          openSlots.splice(i, 1);
         }
       }
+      // Hard invariant: keep at most maxDockSlots - 1 open after every turn
+      while (openSlots.length >= maxDockSlots) {
+        openSlots.splice(pickEvictIndex(), 1);
+      }
     }
 
-    if (mergeWindow > 0) {
-      chunks = absorbTinyChunks(chunks, minChunkCap, mergeWindow);
+    chunks = chunks.filter((c) => c.capacity > 0);
+    const softMaxCap = Math.round(maxChunkCap * 1.15);
+    if (mergeWindow === Infinity) {
+      chunks = absorbTinyChunksSafe(
+        sandCells,
+        width,
+        height,
+        chunks,
+        strictFloor,
+        initialByColor,
+        maxDockSlots,
+        softMaxCap
+      );
+    } else if (mergeWindow > 0) {
+      chunks = absorbTinyChunks(chunks, strictFloor, initialByColor, mergeWindow, softMaxCap);
     }
+    chunks = splitOversizedChunks(chunks, maxChunkCap, minChunkCap, maxFit);
     if (chunks.length <= maxFit) {
       break;
     }
-    baseCap = Math.round(baseCap * 1.28);
+    baseCap = Math.round(baseCap * 1.24);
   }
 
   // Last-resort same-color compaction only if still > maxFit
@@ -868,8 +1158,17 @@ export function generateSolvableParkingLot(
     Math.max(minFit, desiredBusCount ?? Math.floor((cols * rows * 0.58) / 2))
   );
 
-  // Try candidate chunk builders: merged (zero duds) first, then raw chronological safety net
-  const rawChunks = buildExactDrainChunks(sandCells, width, height, targetCount, maxFit, rand);
+  // Try candidate chunk builders: dock-aware merged (zero duds) first, then progressive safety fallbacks
+  const rawChunks = buildExactDrainChunks(
+    sandCells,
+    width,
+    height,
+    targetCount,
+    maxFit,
+    rand,
+    maxDockSlots,
+    Infinity
+  );
   if (rawChunks.length === 0) return [];
   let chunks = rawChunks;
   const busCount = chunks.length;
@@ -1013,57 +1312,65 @@ export function generateSolvableParkingLot(
     );
   }
 
-  // Safety retry: strict unmerged bottom-up drain chunks + exact peel order (guarantees 0-booster solve even on 3-slot kaleidoscopes)
-  const safeChunks = buildExactDrainChunks(
-    sandCells,
-    width,
-    height,
-    targetCount,
-    maxFit,
-    createRng(seed ^ 0x9e37),
-    0
-  );
-  if (safeChunks.length > 0 && safeChunks.length <= maxFit) {
-    const safeLayout = generateAcyclicLayout(safeChunks.length, cols, rows, createRng(seed ^ 0x51a7));
-    if (safeLayout) {
-      const safeOrdered = new Array<LayoutSlot>(safeChunks.length);
-      let ws = 0;
-      while (ws < safeChunks.length) {
-        const wv = safeLayout[ws]!.wave;
-        let we = ws + 1;
-        while (we < safeChunks.length && safeLayout[we]!.wave === wv) we++;
-        const cIds = Array.from({ length: we - ws }, (_, k) => ws + k).sort(
-          (a, b) => safeChunks[b]!.capacity - safeChunks[a]!.capacity
-        );
-        const wSlots = safeLayout.slice(ws, we).sort((a, b) => b.length - a.length);
-        for (let k = 0; k < wSlots.length; k++) safeOrdered[cIds[k]!] = wSlots[k]!;
-        ws = we;
-      }
-      const safeBuses: Bus[] = safeOrdered.map((slot, i) => ({
-        id: `bus_${i + 1}`,
-        x: slot.x,
-        y: slot.y,
-        length: slot.length,
-        dir: slot.dir,
-        color: safeChunks[i]!.color,
-        capacity: safeChunks[i]!.capacity,
-        kind: slot.length === 3 ? 'bus' : 'car',
-      }));
-      classifyLength2Kinds(safeBuses);
-      keepLength3BandsHealthy(safeBuses);
-      if (
-        verifyLevelSolvable(
-          sandCells,
-          width,
-          height,
-          safeBuses,
-          cols,
-          rows,
-          maxDockSlots,
-          maxVerifyStates
-        ).solvable
-      ) {
-        return applyMysteryFlags(safeBuses, cols, rows, mysteryCount, rand, targetedMystery);
+  // Safety retry: unmerged dock-aligned build (rawChunks already uses absorbTinyChunksSafe)
+  for (const fallbackWindow of [0]) {
+    const safeChunks = buildExactDrainChunks(
+      sandCells,
+      width,
+      height,
+      targetCount,
+      maxFit,
+      createRng(seed ^ 0x9e37 ^ fallbackWindow),
+      maxDockSlots,
+      fallbackWindow
+    );
+    if (safeChunks.length > 0 && safeChunks.length <= maxFit) {
+      const safeLayout = generateAcyclicLayout(
+        safeChunks.length,
+        cols,
+        rows,
+        createRng(seed ^ 0x51a7 ^ fallbackWindow)
+      );
+      if (safeLayout) {
+        const safeOrdered = new Array<LayoutSlot>(safeChunks.length);
+        let ws = 0;
+        while (ws < safeChunks.length) {
+          const wv = safeLayout[ws]!.wave;
+          let we = ws + 1;
+          while (we < safeChunks.length && safeLayout[we]!.wave === wv) we++;
+          const cIds = Array.from({ length: we - ws }, (_, k) => ws + k).sort(
+            (a, b) => safeChunks[b]!.capacity - safeChunks[a]!.capacity
+          );
+          const wSlots = safeLayout.slice(ws, we).sort((a, b) => b.length - a.length);
+          for (let k = 0; k < wSlots.length; k++) safeOrdered[cIds[k]!] = wSlots[k]!;
+          ws = we;
+        }
+        const safeBuses: Bus[] = safeOrdered.map((slot, i) => ({
+          id: `bus_${i + 1}`,
+          x: slot.x,
+          y: slot.y,
+          length: slot.length,
+          dir: slot.dir,
+          color: safeChunks[i]!.color,
+          capacity: safeChunks[i]!.capacity,
+          kind: slot.length === 3 ? 'bus' : 'car',
+        }));
+        classifyLength2Kinds(safeBuses);
+        keepLength3BandsHealthy(safeBuses);
+        if (
+          verifyLevelSolvable(
+            sandCells,
+            width,
+            height,
+            safeBuses,
+            cols,
+            rows,
+            maxDockSlots,
+            maxVerifyStates
+          ).solvable
+        ) {
+          return applyMysteryFlags(safeBuses, cols, rows, mysteryCount, rand, targetedMystery);
+        }
       }
     }
   }

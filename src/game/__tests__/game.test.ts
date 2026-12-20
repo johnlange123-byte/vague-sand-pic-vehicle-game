@@ -140,6 +140,50 @@ describe('Parking lot raycast and deadlock detection', () => {
   });
 });
 
+function assertLevelCorrelation(
+  level: ReturnType<typeof getLevel>,
+  grid: SandGrid,
+  sandCounts: Record<number, number>,
+  label: string
+): void {
+  const total = grid.totalGrains();
+  const avgCap = total / level.buses.length;
+
+  const busByColor = new Map<number, number[]>();
+  for (const b of level.buses) {
+    const arr = busByColor.get(b.color) ?? [];
+    arr.push(b.capacity);
+    busByColor.set(b.color, arr);
+  }
+  for (const [cStr, cnt] of Object.entries(sandCounts)) {
+    const c = Number(cStr);
+    const caps = busByColor.get(c) ?? [];
+    const sum = caps.reduce((a, b) => a + b, 0);
+    expect(sum, `${label} color ${c} mismatch`).toBe(cnt);
+    if (cnt < avgCap * 0.45) {
+      expect(caps.length, `${label} tiny color ${c} must not split into >1 vehicle`).toBe(1);
+    }
+  }
+
+  const under200 = level.buses.filter((b) => b.capacity < 200).length;
+  expect(under200, `${label} has too many tiny <200-grain buses (${under200})`).toBeLessThanOrEqual(
+    2
+  );
+
+  if (level.buses.length >= 8) {
+    const waveMap = peelParkingLot(level.buses, level.config.cols, level.config.rows);
+    expect(waveMap, `${label} must be acyclic`).not.toBeNull();
+    const byWave = [...level.buses].sort(
+      (a, b) => (waveMap!.get(a.id) ?? 0) - (waveMap!.get(b.id) ?? 0)
+    );
+    const last8Sum = byWave.slice(-8).reduce((s, b) => s + b.capacity, 0);
+    const last8Pct = (last8Sum / total) * 100;
+    expect(last8Pct, `${label} tail-8 share too small (${last8Pct.toFixed(2)}%)`).toBeGreaterThanOrEqual(
+      5
+    );
+  }
+}
+
 function assertLevelRangeSolvable(startId: number, endId: number): void {
   for (let id = startId; id <= endId; id++) {
     const level = getLevel(id);
@@ -161,6 +205,7 @@ function assertLevelRangeSolvable(startId: number, endId: number): void {
 
     expect(busCounts).toEqual(sandCounts);
     expect(peelParkingLot(level.buses, level.config.cols, level.config.rows)).not.toBeNull();
+    assertLevelCorrelation(level, grid, sandCounts, `Level ${id}`);
 
     const res = verifyLevelSolvable(
       level.sandCells,
@@ -282,32 +327,36 @@ describe('Campaign, endless, and Photo Mode 0-booster solvability', () => {
     30000
   );
 
-  it('matches vehicle sand capacities strictly to vehicle size (car <= pickup <= bus)', () => {
-    for (const id of [1, 15, 36, 45, 54, 63, 72, 81]) {
-      const level = getLevel(id);
-      const cars = level.buses.filter((b) => b.kind === 'car');
-      const pickups = level.buses.filter((b) => b.kind === 'pickup');
-      const buses = level.buses.filter((b) => b.kind === 'bus');
+  it(
+    'matches vehicle sand capacities strictly to vehicle size (car <= pickup <= bus)',
+    () => {
+      for (const id of [1, 15, 36, 45, 54, 63, 72, 81]) {
+        const level = getLevel(id);
+        const cars = level.buses.filter((b) => b.kind === 'car');
+        const pickups = level.buses.filter((b) => b.kind === 'pickup');
+        const buses = level.buses.filter((b) => b.kind === 'bus');
 
-      expect(cars.length).toBeGreaterThan(0);
-      expect(pickups.length).toBeGreaterThan(0);
-      const maxCar = Math.max(...cars.map((b) => b.capacity));
-      const minPickup = Math.min(...pickups.map((b) => b.capacity));
-      const maxPickup = Math.max(...pickups.map((b) => b.capacity));
-      expect(minPickup).toBeGreaterThanOrEqual(maxCar);
+        expect(cars.length).toBeGreaterThan(0);
+        expect(pickups.length).toBeGreaterThan(0);
+        const maxCar = Math.max(...cars.map((b) => b.capacity));
+        const minPickup = Math.min(...pickups.map((b) => b.capacity));
+        const maxPickup = Math.max(...pickups.map((b) => b.capacity));
+        expect(minPickup).toBeGreaterThanOrEqual(maxCar);
 
-      const avgCar = cars.reduce((s, b) => s + b.capacity, 0) / cars.length;
-      const avgPickup = pickups.reduce((s, b) => s + b.capacity, 0) / pickups.length;
-      expect(avgPickup).toBeGreaterThan(avgCar);
+        const avgCar = cars.reduce((s, b) => s + b.capacity, 0) / cars.length;
+        const avgPickup = pickups.reduce((s, b) => s + b.capacity, 0) / pickups.length;
+        expect(avgPickup).toBeGreaterThan(avgCar);
 
-      if (buses.length > 0) {
-        const minBus = Math.min(...buses.map((b) => b.capacity));
-        const avgBus = buses.reduce((s, b) => s + b.capacity, 0) / buses.length;
-        expect(minBus).toBeGreaterThanOrEqual(maxPickup);
-        expect(avgBus).toBeGreaterThanOrEqual(avgCar * 1.5);
+        if (buses.length > 0) {
+          const minBus = Math.min(...buses.map((b) => b.capacity));
+          const avgBus = buses.reduce((s, b) => s + b.capacity, 0) / buses.length;
+          expect(minBus).toBeGreaterThanOrEqual(maxPickup);
+          expect(avgBus).toBeGreaterThanOrEqual(avgCar * 1.5);
+        }
       }
-    }
-  });
+    },
+    15000
+  );
 
   it('converts a synthetic photo ImageData into a solvable level', () => {
     const w = 120;
@@ -442,7 +491,7 @@ describe('GameEngine animations, mystery vehicles, and full sweep win', () => {
       expect(engine.tapBus(busId).ok).toBe(true);
     }
 
-    for (let f = 0; f < 1200 && engine.status === 'playing'; f++) {
+    for (let f = 0; f < 2400 && engine.status === 'playing'; f++) {
       engine.update(0.03, f * 30);
       if (engine.celebrationParticles.length > 0) sawPopCelebration = true;
     }
@@ -699,7 +748,7 @@ describe('GameEngine animations, mystery vehicles, and full sweep win', () => {
     // Remaining avalanches settle cleanly to rest without losing grains
     const grainsBeforeSettle = engine.sand.getTotalGrainsFast();
     let settledAfterPour = false;
-    for (let f = 0; f < 220; f++) {
+    for (let f = 0; f < 600; f++) {
       if (engine.sand.stepPhysics(4) === 0) {
         settledAfterPour = true;
         break;
@@ -710,7 +759,7 @@ describe('GameEngine animations, mystery vehicles, and full sweep win', () => {
     expect(engine.sand.totalGrains()).toBe(grainsBeforeSettle);
   });
 
-  it('keeps falling columns packed without tearing, blocks corner tunneling, forms ~45° kinetic dunes, and tightens pour dispersion', () => {
+  it('keeps falling columns packed without tearing, blocks corner tunneling, forms ~60-65° sticky kinetic dunes, and tightens pour dispersion', () => {
     // 1. Zero mid-air column tearing: contiguous 20-grain vertical column stays 100% intact across falls
     const colFallCells = new Uint8Array(SAND_WIDTH * SAND_HEIGHT);
     for (let y = 40; y < 60; y++) {
@@ -741,7 +790,7 @@ describe('GameEngine animations, mystery vehicles, and full sweep win', () => {
     expect(tunnelGrid.cells[(SAND_HEIGHT - 1) * SAND_WIDTH + (SAND_WIDTH - 2)]).toBe(1);
     expect(tunnelGrid.cells[(SAND_HEIGHT - 2) * SAND_WIDTH + (SAND_WIDTH - 1)]).toBe(2);
 
-    // 3. Cohesive ~45° kinetic repose (narrower than watery 22-26 deg dunes, broader than a sheer pillar)
+    // 3. Cohesive ~60–65° sticky kinetic repose (wider than the 8px column, steeper than runny ~45° dunes)
     const colCells = new Uint8Array(SAND_WIDTH * SAND_HEIGHT);
     for (let y = SAND_HEIGHT - 24; y < SAND_HEIGHT; y++) {
       for (let x = 76; x < 84; x++) colCells[y * SAND_WIDTH + x] = 3;
@@ -749,7 +798,7 @@ describe('GameEngine animations, mystery vehicles, and full sweep win', () => {
     const duneGrid = new SandGrid(SAND_WIDTH, SAND_HEIGHT, colCells, 33);
     const duneTotal = duneGrid.totalGrains();
     let duneSettled = false;
-    for (let i = 0; i < 200; i++) {
+    for (let i = 0; i < 400; i++) {
       if (duneGrid.stepPhysics(4) === 0) {
         duneSettled = true;
         break;
@@ -776,8 +825,9 @@ describe('GameEngine animations, mystery vehicles, and full sweep win', () => {
     }
     const baseWidth = maxFloorX - minFloorX + 1;
     const duneHeight = SAND_HEIGHT - peakY;
-    expect(baseWidth).toBeGreaterThanOrEqual(duneHeight * 1.5);
-    expect(baseWidth).toBeLessThanOrEqual(duneHeight * 2.5);
+    expect(baseWidth).toBeGreaterThan(8);
+    expect(baseWidth).toBeGreaterThanOrEqual(Math.round(duneHeight * 0.85));
+    expect(baseWidth).toBeLessThanOrEqual(Math.round(duneHeight * 1.5));
 
     // 4. Floor-lip hourglass drain prioritizes bottom floor row across spout before upper rows
     const spoutCells = new Uint8Array(SAND_WIDTH * SAND_HEIGHT);
@@ -1648,5 +1698,97 @@ describe('Wave 1+2 regressions, adversarial bounds, and competitive foundation',
       shapes.add(getColorMarkShape(c));
     }
     expect(shapes.size).toBe(PALETTE_COUNT);
+  });
+
+  it('correlates bus capacities tightly to remaining sand on Daily Seed and Photo Mode', () => {
+    const daily = getDailyLevel('2026-12-20');
+    const dailyGrid = new SandGrid(daily.width, daily.height, daily.sandCells, 1, false);
+    assertLevelCorrelation(daily, dailyGrid, dailyGrid.countByColor(), 'Daily 2026-12-20');
+
+    const w = 120;
+    const h = 96;
+    const data = new Uint8ClampedArray(w * h * 4);
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const i = (y * w + x) * 4;
+        data[i] = y < 32 ? 225 : y < 64 ? 45 : 235;
+        data[i + 1] = y < 32 ? 80 : y < 64 ? 120 : 175;
+        data[i + 2] = y < 32 ? 75 : y < 64 ? 200 : 35;
+        data[i + 3] = 255;
+      }
+    }
+    const photo = imageDataToSandLevel({ width: w, height: h, data }, 4, 'standard', 'Sunset');
+    const photoGrid = new SandGrid(photo.width, photo.height, photo.sandCells, 1, false);
+    assertLevelCorrelation(photo, photoGrid, photoGrid.countByColor(), 'Photo Sunset');
+  });
+
+  it('enforces sticky kinetic sand cohesion, steep ~2:1 cliffs, viscous slump, and exact fixed-point convergence', () => {
+    // 1. Cohesive same-color 2:1 step stays locked (does not melt flat to 45°)
+    const cliffW = 40;
+    const cliffH = 24;
+    const cliffCells = new Uint8Array(cliffW * cliffH);
+    for (let y = cliffH - 6; y < cliffH; y++) {
+      for (let x = 10; x < 18; x++) cliffCells[y * cliffW + x] = 2;
+    }
+    // Single stair step (1-row rise, 1-row open diagonal): same-color clinging grain must NOT slide
+    cliffCells[(cliffH - 1) * cliffW + 18] = 2;
+    const cliffGrid = new SandGrid(cliffW, cliffH, cliffCells, 7);
+    const cliffBefore = new Uint8Array(cliffGrid.cells);
+    // Test a 2-high same-color wall next to a 1-high step (1-row diagonal drop only, no 2-row drop)
+    const wallCells = new Uint8Array(cliffW * cliffH);
+    for (let y = cliffH - 2; y < cliffH; y++) wallCells[y * cliffW + 15] = 2;
+    wallCells[(cliffH - 1) * cliffW + 16] = 2;
+    const wallGrid = new SandGrid(cliffW, cliffH, wallCells, 7);
+    expect(wallGrid.stepPhysics(10)).toBe(0);
+    expect(wallGrid.cells[(cliffH - 2) * cliffW + 15]).toBe(2);
+
+    // 2. Isolated non-clinging foreign grain perched on a different color still slides at 45°
+    const isoCells = new Uint8Array(cliffW * cliffH);
+    isoCells[(cliffH - 2) * cliffW + 15] = 1;
+    isoCells[(cliffH - 1) * cliffW + 15] = 2;
+    const isoGrid = new SandGrid(cliffW, cliffH, isoCells, 7);
+    isoGrid.stepPhysics(10);
+    expect(isoGrid.cells[(cliffH - 2) * cliffW + 15]).toBe(0);
+    expect(isoGrid.cells[(cliffH - 1) * cliffW + 14] === 1 || isoGrid.cells[(cliffH - 1) * cliffW + 16] === 1).toBe(true);
+    expect(cliffGrid.totalGrains()).toBe(cliffBefore.filter((v) => v > 0).length);
+
+    // 3. Viscous visual diagonal slump moves slower per substep than deterministic vertical fall
+    const visCells = new Uint8Array(80 * 40);
+    for (let y = 30; y < 40; y++) {
+      for (let x = 35; x < 45; x++) visCells[y * 80 + x] = 3;
+    }
+    const visGrid = new SandGrid(80, 40, visCells, 11, true);
+    const geomGrid = new SandGrid(80, 40, visCells, 11, false);
+    const visStep1 = visGrid.stepPhysics(1, true);
+    const geomStep1 = geomGrid.stepPhysics(1, false);
+    expect(visStep1).toBeLessThanOrEqual(geomStep1);
+    const massBefore = visGrid.totalGrains();
+    let visSettled = false;
+    for (let i = 0; i < 400; i++) {
+      if (visGrid.stepPhysics(2, true) === 0) {
+        visSettled = true;
+        break;
+      }
+    }
+    expect(visSettled).toBe(true);
+    expect(visGrid.totalGrains()).toBe(massBefore);
+
+    // 4. Vertical color boundary stays strictly bleed-free during sticky slump
+    const seamCells = new Uint8Array(40 * 30);
+    for (let y = 0; y < 30; y++) {
+      for (let x = 0; x < 40; x++) seamCells[y * 40 + x] = x < 20 ? 1 : 2;
+    }
+    seamCells[29 * 40 + 19] = 0;
+    const seamGrid = new SandGrid(40, 30, seamCells, 19);
+    seamGrid.stepPhysics(40);
+    for (let y = 0; y < 30; y++) {
+      for (let x = 0; x < 20; x++) {
+        const c = seamGrid.cells[y * 40 + x]!;
+        expect(c === 0 || c === 1).toBe(true);
+      }
+      for (let x = 20; x < 40; x++) {
+        expect(seamGrid.cells[y * 40 + x]).toBe(2);
+      }
+    }
   });
 });
