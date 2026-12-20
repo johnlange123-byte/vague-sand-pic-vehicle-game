@@ -121,6 +121,7 @@ app.innerHTML = `
 
     <main class="stage-wrap" id="stage-wrap">
       <canvas class="stage-canvas" id="stage-canvas"></canvas>
+      <input type="checkbox" switch class="ios-lot-haptic-overlay" id="ios-lot-haptic" aria-hidden="true" tabindex="-1" hidden />
       <div class="lift-banner" id="lift-banner" hidden>Tap any vehicle to lift onto the road</div>
     </main>
 
@@ -399,11 +400,17 @@ app.innerHTML = `
                 <span class="setting-label">iOS tap haptics</span>
                 <span class="setting-tag">Experimental</span>
               </div>
-              <span class="setting-desc">Safari 18+ switch feedback on iPhone where Vibration API is unavailable</span>
+              <span class="setting-desc">Tap feedback on iPhone Safari (taps only; Safari blocks background vibration)</span>
             </div>
-            <button type="button" class="switch-btn" id="sw-ios-haptics" role="switch" aria-checked="true" aria-label="Toggle experimental iOS tap haptics">
-              <span class="switch-thumb"></span>
-            </button>
+            <div class="setting-controls-inline">
+              <label class="haptic-test-btn" id="lbl-test-ios-haptic">
+                <input type="checkbox" switch class="haptic-test-input" id="btn-test-ios-haptic" aria-label="Test tap haptic" />
+                <span>Test</span>
+              </label>
+              <button type="button" class="switch-btn" id="sw-ios-haptics" role="switch" aria-checked="true" aria-label="Toggle experimental iOS tap haptics">
+                <span class="switch-thumb"></span>
+              </button>
+            </div>
           </div>
 
           <div class="setting-row">
@@ -674,6 +681,9 @@ const modalSettings = el('modal-settings');
 const btnCloseSettings = el<HTMLButtonElement>('btn-close-settings');
 const swHaptics = el<HTMLButtonElement>('sw-haptics');
 const swIosHaptics = el<HTMLButtonElement>('sw-ios-haptics');
+const btnTestIosHaptic = el<HTMLInputElement>('btn-test-ios-haptic');
+const iosLotHaptic = el<HTMLInputElement>('ios-lot-haptic');
+const iosButtonOverlays: HTMLInputElement[] = [];
 const swReducedMotion = el<HTMLButtonElement>('sw-reduced-motion');
 const swColorblind = el<HTMLButtonElement>('sw-colorblind');
 const swIronman = el<HTMLButtonElement>('sw-ironman');
@@ -863,6 +873,50 @@ function syncStageMetrics(): void {
   const gutterCells = layout.gutter / Math.max(1, layout.cellSize);
   engine.setStageMetrics(roadCellNorm, exitPads, gutterCells);
   canvasDirty = true;
+  syncIosLotOverlay(layout);
+}
+
+function syncIosLotOverlay(layoutArg?: ReturnType<typeof renderer.getLayout>): void {
+  const layout = layoutArg ?? renderer.getLayout();
+  const active =
+    haptics.isIosSwitchFallbackActive() &&
+    haptics.isLikelyIosTouch() &&
+    !menuOpen &&
+    !anyModalOpen() &&
+    layout !== null;
+  iosLotHaptic.hidden = !active;
+  if (active && layout) {
+    const top = Math.max(0, Math.floor(Math.min(layout.roadPillRect.y - 6, layout.lotFrame.y)));
+    const height = Math.max(48, Math.ceil(cssH - top));
+    iosLotHaptic.style.top = `${top}px`;
+    iosLotHaptic.style.height = `${height}px`;
+  }
+  const showBtnOverlays = haptics.isIosSwitchFallbackActive() && haptics.isLikelyIosTouch();
+  for (const ov of iosButtonOverlays) {
+    ov.hidden = !showBtnOverlays;
+  }
+}
+
+function attachIosButtonSwitchOverlay(btn: HTMLButtonElement): void {
+  if (!haptics.isLikelyIosTouch()) return;
+  btn.classList.add('has-ios-haptic');
+  const ov = document.createElement('input');
+  ov.type = 'checkbox';
+  ov.setAttribute('switch', '');
+  ov.setAttribute('aria-hidden', 'true');
+  ov.tabIndex = -1;
+  ov.className = 'ios-btn-haptic-overlay';
+  ov.hidden = !haptics.isIosSwitchFallbackActive();
+  ov.addEventListener('pointerdown', () => {
+    haptics.markDirectIosTouchHandled();
+  });
+  ov.addEventListener('click', (e) => {
+    e.stopPropagation();
+    haptics.markDirectIosTouchHandled();
+    btn.click();
+  });
+  btn.appendChild(ov);
+  iosButtonOverlays.push(ov);
 }
 
 function resizeCanvas(): void {
@@ -977,6 +1031,7 @@ function openMenuScreen(): void {
   modalWin.hidden = true;
   modalGridlock.hidden = true;
   syncMenuScreen();
+  syncIosLotOverlay();
 }
 
 function closeMenuAndPlay(): void {
@@ -986,6 +1041,7 @@ function closeMenuAndPlay(): void {
   lastTs = performance.now();
   canvasDirty = true;
   syncHud();
+  syncIosLotOverlay();
 }
 
 function cancelPendingWinSubmission(): void {
@@ -1038,6 +1094,7 @@ function syncSettingsUi(): void {
   haptics.setIosExperimentalEnabled(save.iosHapticsEnabled);
   engine.reducedMotion = save.reducedMotion;
   canvasDirty = true;
+  syncIosLotOverlay();
 }
 
 function setWinRankStrip(
@@ -1753,12 +1810,12 @@ function anyModalOpen(): boolean {
   );
 }
 
-// Canvas input handling
-canvas.addEventListener('pointerdown', (e) => {
+// Canvas input handling (shared by direct canvas taps & iOS transparent switch overlay)
+function handleStageTap(clientX: number, clientY: number): void {
   if (menuOpen || anyModalOpen()) return;
   const rect = canvas.getBoundingClientRect();
-  const x = e.clientX - rect.left;
-  const y = e.clientY - rect.top;
+  const x = clientX - rect.left;
+  const y = clientY - rect.top;
 
   if (renderer.hitTestExtraSlotPill(x, y)) {
     if (engine.useExtraSlot()) {
@@ -1783,6 +1840,19 @@ canvas.addEventListener('pointerdown', (e) => {
     showToast('Path blocked by another vehicle');
   }
   syncHud();
+}
+
+canvas.addEventListener('pointerdown', (e) => {
+  handleStageTap(e.clientX, e.clientY);
+});
+
+canvas.addEventListener('click', () => {
+  haptics.flushPendingIosClickTap();
+});
+
+iosLotHaptic.addEventListener('pointerdown', (e) => {
+  haptics.markDirectIosTouchHandled();
+  handleStageTap(e.clientX, e.clientY);
 });
 
 // Escape closes utility modals
@@ -2008,6 +2078,18 @@ swIosHaptics.addEventListener('click', () => {
   syncSettingsUi();
   if (save.hapticsEnabled && save.iosHapticsEnabled) haptics.tapDispatch();
 });
+
+btnTestIosHaptic.addEventListener('change', () => {
+  haptics.markDirectIosTouchHandled();
+  if (haptics.isSupported() || !haptics.isLikelyIosTouch()) {
+    haptics.tapDispatch();
+  }
+  showToast('Tap haptic sent');
+});
+
+for (const btn of [btnMenuPlay, btnMenuDaily, btnUndo, btnLift, btnSlot, btnShuffle]) {
+  attachIosButtonSwitchOverlay(btn);
+}
 
 swReducedMotion.addEventListener('click', () => {
   save.reducedMotion = !save.reducedMotion;

@@ -439,11 +439,14 @@ function isChunkOrderSolvable(
   width: number,
   height: number,
   chunks: readonly DrainChunk[],
-  dockSlots: number
+  dockSlots: number,
+  alreadySettled = false
 ): boolean {
   if (dockSlots <= 0) return false;
   const sim = new SandGrid(width, height, sandCells, 101, false);
-  sim.settleVerticalThenSlide(2);
+  if (!alreadySettled) {
+    sim.settleVerticalThenSlide(2);
+  }
   const rem = buildColorRemaining(sim);
   const docked: DockSimBus[] = [];
 
@@ -530,12 +533,13 @@ function absorbTinyChunksSafe(
   strictFloor: number,
   initialByColor: Record<number, number>,
   maxDockSlots: number,
-  softMaxCap: number
+  softMaxCap: number,
+  alreadySettled = false
 ): DrainChunk[] {
   const allMerged = absorbTinyChunks(chunks, strictFloor, initialByColor, Infinity, softMaxCap);
   if (
     allMerged.length === chunks.length ||
-    isChunkOrderSolvable(sandCells, width, height, allMerged, maxDockSlots)
+    isChunkOrderSolvable(sandCells, width, height, allMerged, maxDockSlots, alreadySettled)
   ) {
     return allMerged;
   }
@@ -571,7 +575,7 @@ function absorbTinyChunksSafe(
         const trial = out.map((c) => ({ ...c }));
         trial[cand.dst]!.capacity += trial[src]!.capacity;
         trial.splice(src, 1);
-        if (isChunkOrderSolvable(sandCells, width, height, trial, maxDockSlots)) {
+        if (isChunkOrderSolvable(sandCells, width, height, trial, maxDockSlots, alreadySettled)) {
           out = trial;
           mergedAny = true;
           break;
@@ -581,6 +585,65 @@ function absorbTinyChunksSafe(
     }
 
     if (!mergedAny) break;
+  }
+
+  return out;
+}
+
+/**
+ * Solvability-checked forward capacity rebalancing: shifts grains from up to the closest 3
+ * preceding same-color donors into any remaining tiny tail chunk (< min(strictFloor, initialByColor[c]))
+ * so tail duds disappear with exact color totals and zero extra dock slots.
+ */
+function rebalanceTinyTailChunksSafe(
+  sandCells: Uint8Array,
+  width: number,
+  height: number,
+  chunks: DrainChunk[],
+  strictFloor: number,
+  initialByColor: Record<number, number>,
+  maxDockSlots: number,
+  alreadySettled = false
+): DrainChunk[] {
+  const out = chunks.map((c) => ({ ...c }));
+
+  for (let i = out.length - 1; i >= 0; i--) {
+    const cur = out[i]!;
+    const colorFloor = Math.min(strictFloor, initialByColor[cur.color] ?? strictFloor);
+    if (cur.capacity >= colorFloor) continue;
+
+    const targetFloor = cur.capacity < 200 ? Math.min(colorFloor, 220) : colorFloor;
+    const donorMin = cur.capacity < 200 ? Math.round(colorFloor * 0.72) : colorFloor;
+    let donorsChecked = 0;
+
+    for (let j = i - 1; j >= 0 && donorsChecked < 3; j--) {
+      const donor = out[j]!;
+      if (donor.color !== cur.color || donor.capacity <= donorMin + 40) continue;
+      donorsChecked++;
+
+      const fullNeed = Math.min(colorFloor - cur.capacity, donor.capacity - donorMin);
+      if (fullNeed <= 0) continue;
+
+      const altDelta =
+        cur.capacity < 200
+          ? Math.min(fullNeed, Math.max(220 - cur.capacity, Math.floor(fullNeed * 0.5)))
+          : Math.floor(fullNeed * 0.5);
+      const deltas = altDelta > 0 && altDelta !== fullNeed ? [fullNeed, altDelta] : [fullNeed];
+
+      for (const delta of deltas) {
+        if (delta <= 0) continue;
+        const trial = out.map((c) => ({ ...c }));
+        trial[j]!.capacity -= delta;
+        trial[i]!.capacity += delta;
+        if (isChunkOrderSolvable(sandCells, width, height, trial, maxDockSlots, alreadySettled)) {
+          out[j]!.capacity -= delta;
+          out[i]!.capacity += delta;
+          break;
+        }
+      }
+
+      if (cur.capacity >= targetFloor) break;
+    }
   }
 
   return out;
@@ -647,11 +710,11 @@ function buildExactDrainChunks(
   if (totalGrains === 0) return [];
 
   const initialByColor = probe.countByColor();
-  const avgCap = totalGrains / Math.max(4, targetCount);
-  const minChunkCap = Math.max(120, Math.round(avgCap * 0.48));
-  const strictFloor = Math.max(100, Math.round(avgCap * 0.45));
-  const maxChunkCap = Math.max(minChunkCap * 2, Math.round(avgCap * 2.15));
-  let baseCap = Math.max(minChunkCap, Math.round(totalGrains / Math.max(4, targetCount * 1.1)));
+  const unitCap = totalGrains / Math.max(4, targetCount * 1.45);
+  const minChunkCap = Math.max(120, Math.round(unitCap * 0.76));
+  const strictFloor = Math.max(100, Math.round(unitCap * 0.70));
+  const maxChunkCap = Math.max(minChunkCap * 2, Math.round(unitCap * 2.65));
+  let baseCap = Math.max(minChunkCap, Math.round(unitCap));
   let chunks: DrainChunk[] = [];
 
   for (let retry = 0; retry < 4; retry++) {
@@ -786,15 +849,15 @@ function buildExactDrainChunks(
       const remColor = remByColor[bestColor] ?? 0;
       const tier = rand();
       const mult =
-        tier < 0.24
-          ? 1.55 + rand() * 0.3
-          : tier < 0.58
-            ? 1.05 + rand() * 0.22
-            : 0.65 + rand() * 0.2;
+        tier < 0.22
+          ? 2.22 + rand() * 0.24
+          : tier < 0.56
+            ? 1.48 + rand() * 0.16
+            : 0.92 + rand() * 0.16;
       const colorFloor = Math.min(minChunkCap, initialByColor[bestColor] ?? minChunkCap);
       const desired = Math.max(colorFloor, Math.min(maxChunkCap, Math.round(baseCap * mult)));
       let targetTake = desired;
-      if (remColor <= Math.max(maxChunkCap, Math.round(desired * 1.35))) {
+      if (remColor <= maxChunkCap) {
         targetTake = remColor;
       } else if (remColor - desired < colorFloor) {
         targetTake = Math.max(colorFloor, Math.floor(remColor / 2));
@@ -827,14 +890,15 @@ function buildExactDrainChunks(
     const softMaxCap = Math.round(maxChunkCap * 1.15);
     if (mergeWindow === Infinity) {
       chunks = absorbTinyChunksSafe(
-        sandCells,
+        probe.cells,
         width,
         height,
         chunks,
         strictFloor,
         initialByColor,
         maxDockSlots,
-        softMaxCap
+        softMaxCap,
+        true
       );
     } else if (mergeWindow > 0) {
       chunks = absorbTinyChunks(chunks, strictFloor, initialByColor, mergeWindow, softMaxCap);
@@ -844,6 +908,23 @@ function buildExactDrainChunks(
       break;
     }
     baseCap = Math.round(baseCap * 1.24);
+  }
+
+  // Run forward tail rebalancing once on the accepted chunk list (avoids repeating across retries)
+  if (
+    mergeWindow === Infinity &&
+    chunks.some((c) => c.capacity < Math.min(strictFloor, initialByColor[c.color] ?? strictFloor))
+  ) {
+    chunks = rebalanceTinyTailChunksSafe(
+      probe.cells,
+      width,
+      height,
+      chunks,
+      strictFloor,
+      initialByColor,
+      maxDockSlots,
+      true
+    );
   }
 
   // Last-resort same-color compaction only if still > maxFit
@@ -884,10 +965,16 @@ function generateAcyclicLayout(
   count: number,
   cols: number,
   rows: number,
-  rand: () => number
+  rand: () => number,
+  targetLongRatio?: number
 ): LayoutSlot[] | null {
   const dirs: Dir[] = ['N', 'S', 'E', 'W'];
-  const longProb = count > 45 ? 0.22 : 0.30;
+  const longProb =
+    targetLongRatio !== undefined
+      ? Math.max(0.18, Math.min(0.42, targetLongRatio))
+      : count > 45
+        ? 0.22
+        : 0.30;
 
   for (let attempt = 0; attempt < 60; attempt++) {
     const grid = new Uint8Array(cols * rows);
@@ -1182,10 +1269,16 @@ export function generateSolvableParkingLot(
   );
 
   let bestValidFallback: Bus[] | null = null;
+  let bestFallbackHasLen3 = false;
   const maxAttempts = scrambleSwaps > 0 || minSlotsNeeded > 1 ? 4 : 3;
+  const totalGrainsForUnit = sandCells.reduce((s, v) => s + (v > 0 ? 1 : 0), 0);
+  const unitCapEst = totalGrainsForUnit / Math.max(4, targetCount * 1.45);
+  const desiredLen3Count = chunks.filter((c) => c.capacity >= unitCapEst * 1.95).length;
+  const expectsLen3 = desiredLen3Count > 0;
+  const targetLongRatio = Math.min(0.40, Math.max(0.24, desiredLen3Count / Math.max(1, busCount) + 0.08));
 
   for (let attempt = 0; attempt < maxAttempts; attempt++) {
-    const layout = generateAcyclicLayout(busCount, cols, rows, rand);
+    const layout = generateAcyclicLayout(busCount, cols, rows, rand, targetLongRatio);
     if (!layout) continue;
 
     // Intra-wave pairing: assign each wave's largest chunks to that wave's 3-cell slots
@@ -1258,7 +1351,8 @@ export function generateSolvableParkingLot(
 
       classifyLength2Kinds(buses);
       const lostAllLen3 = keepLength3BandsHealthy(buses);
-      if (attempt < 2 && lostAllLen3 && swapsToTry > 0) {
+      const hasLen3 = buses.some((b) => b.length === 3);
+      if (attempt < maxAttempts - 2 && lostAllLen3 && swapsToTry > 0) {
         continue;
       }
 
@@ -1276,8 +1370,9 @@ export function generateSolvableParkingLot(
       );
       if (!res.solvable) continue;
 
-      if (!bestValidFallback) {
+      if (!bestValidFallback || (hasLen3 && !bestFallbackHasLen3)) {
         bestValidFallback = buses;
+        bestFallbackHasLen3 = hasLen3;
       }
 
       // Reject trivial fewer-slot O(N) greedy wins when minSlotsNeeded > 1
@@ -1295,6 +1390,11 @@ export function generateSolvableParkingLot(
         if (easier.solvable) {
           continue;
         }
+      }
+
+      // Prefer keeping real length-3 buses when bus-tier chunks exist on early attempts
+      if (expectsLen3 && !hasLen3 && attempt < 2) {
+        continue;
       }
 
       return applyMysteryFlags(buses, cols, rows, mysteryCount, rand, targetedMystery);

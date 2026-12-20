@@ -56,8 +56,9 @@ export function getBusNoseCell(bus: Pick<Bus, 'x' | 'y' | 'length' | 'dir'>): { 
 }
 
 /**
- * Assigns `'car'` vs `'pickup'` strictly across length-2 vehicles by sorted capacity percentile
- * so `max(car) <= min(pickup)` holds at any grid resolution (zero hardcoded grain caps).
+ * Assigns `'car'` vs `'pickup'` across length-2 vehicles using gap-aware split detection
+ * around the 56% mark so `max(car) < min(pickup)` snaps cleanly onto quantized tier boundaries
+ * at any grid resolution (falls back to percentile only if all capacities match).
  */
 export function classifyLength2Kinds(buses: Bus[]): void {
   const len2 = buses
@@ -65,14 +66,43 @@ export function classifyLength2Kinds(buses: Bus[]): void {
     .filter((item) => item.len === 2)
     .sort((a, b) => a.cap - b.cap);
 
-  if (len2.length === 0) return;
-  const carCount = Math.ceil(len2.length * 0.58);
-  const cutoff = len2[Math.max(0, Math.min(len2.length - 1, carCount - 1))]!.cap;
-  const maxCarCap = len2.length > 1 ? Math.min(cutoff, len2[len2.length - 1]!.cap - 1) : cutoff;
+  const n = len2.length;
+  if (n === 0) return;
+  if (n === 1) {
+    buses[len2[0]!.idx]!.kind = 'car';
+    return;
+  }
 
+  let bestK = -1;
+  let bestScore = -Infinity;
+  const minK = Math.max(1, Math.floor(n * 0.35));
+  const maxK = Math.min(n - 1, Math.ceil(n * 0.78));
+
+  for (let k = minK; k <= maxK; k++) {
+    const prevCap = len2[k - 1]!.cap;
+    const curCap = len2[k]!.cap;
+    if (curCap <= prevCap) continue;
+    const relGap = (curCap - prevCap) / Math.max(1, prevCap);
+    const score = relGap - Math.abs(k / n - 0.56) * 0.12;
+    if (score > bestScore) {
+      bestScore = score;
+      bestK = k;
+    }
+  }
+
+  if (bestK > 0) {
+    const pickupFloor = len2[bestK]!.cap;
+    for (const item of len2) {
+      buses[item.idx]!.kind = item.cap >= pickupFloor ? 'pickup' : 'car';
+    }
+    return;
+  }
+
+  const carCount = Math.ceil(n * 0.58);
+  const cutoff = len2[Math.max(0, Math.min(n - 1, carCount - 1))]!.cap;
+  const maxCarCap = Math.min(cutoff, len2[n - 1]!.cap - 1);
   for (const item of len2) {
-    const b = buses[item.idx]!;
-    b.kind = item.cap > maxCarCap ? 'pickup' : 'car';
+    buses[item.idx]!.kind = item.cap > maxCarCap ? 'pickup' : 'car';
   }
 }
 

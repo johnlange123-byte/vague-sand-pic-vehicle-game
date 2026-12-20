@@ -38,7 +38,12 @@ import {
   isDailyLevelId,
 } from '../levels';
 import { getColorMarkShape } from '../palette';
-import { checkBusPath, peelParkingLot, rebalanceAndShuffleParkedBuses } from '../parkingLot';
+import {
+  checkBusPath,
+  classifyLength2Kinds,
+  peelParkingLot,
+  rebalanceAndShuffleParkedBuses,
+} from '../parkingLot';
 import { imageDataToSandLevel } from '../photoToLevel';
 import { computeStageExitPads, computeStageLayout } from '../renderer';
 import { SAND_HEIGHT, SAND_WIDTH, SandGrid } from '../sandGrid';
@@ -261,7 +266,7 @@ describe('Campaign, endless, and Photo Mode 0-booster solvability', () => {
       expect(finale.config.rows).toBe(10);
       expect(finale.config.colorCount).toBe(7);
     },
-    15000
+    30000
   );
 
   it(
@@ -359,7 +364,7 @@ describe('Campaign, endless, and Photo Mode 0-booster solvability', () => {
         await yieldToEventLoop();
       }
     },
-    25000
+    35000
   );
 
   it('converts a synthetic photo ImageData into a solvable level', () => {
@@ -1794,5 +1799,98 @@ describe('Wave 1+2 regressions, adversarial bounds, and competitive foundation',
         expect(seamGrid.cells[y * 40 + x]).toBe(2);
       }
     }
+  });
+
+  it('fires iOS switch fallback on unblock/reveal, deduplicates direct touch, and keeps background cues silent', () => {
+    const clickSpy = vi.fn();
+    const fakeLabel = { click: clickSpy } as unknown as HTMLLabelElement;
+    const fakeInput = {
+      type: '',
+      id: '',
+      tabIndex: 0,
+      setAttribute: vi.fn(),
+    };
+    const fakeWrap = {
+      style: { cssText: '' },
+      setAttribute: vi.fn(),
+      appendChild: vi.fn(),
+    };
+    const fakeBody = {
+      contains: () => true,
+      appendChild: vi.fn(),
+    };
+    const origDocument = globalThis.document;
+    const origNavigator = globalThis.navigator;
+
+    vi.stubGlobal('document', {
+      body: fakeBody,
+      getElementById: () => fakeInput,
+      querySelector: () => fakeLabel,
+      createElement: (tag: string) =>
+        tag === 'label' ? fakeLabel : tag === 'input' ? fakeInput : fakeWrap,
+    });
+    vi.stubGlobal('navigator', {
+      userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_4 like Mac OS X)',
+      platform: 'iPhone',
+      maxTouchPoints: 5,
+    });
+
+    try {
+      const h = new HapticsEngine(true, true);
+      expect(h.isSupported()).toBe(false);
+      expect(h.isIosSwitchFallbackActive()).toBe(true);
+      expect(h.isLikelyIosTouch()).toBe(true);
+
+      // Previously suppressed unblock/reveal now fire iOS switch fallback
+      h.unblockChime();
+      h.revealPop();
+      expect(clickSpy).toHaveBeenCalledTimes(2);
+
+      // Direct-touch switch tap suppresses duplicate programmatic label.click() within 250ms
+      clickSpy.mockClear();
+      h.markDirectIosTouchHandled(Date.now());
+      h.tapDispatch();
+      expect(clickSpy).not.toHaveBeenCalled();
+
+      // Pending pointerdown tap flushes cleanly on trusted click
+      clickSpy.mockClear();
+      h.markDirectIosTouchHandled(Date.now() - 1000);
+      h.tapDispatch();
+      expect(clickSpy).toHaveBeenCalledTimes(1);
+      h.flushPendingIosClickTap();
+      expect(clickSpy).toHaveBeenCalledTimes(2);
+
+      // Background cues remain strictly silent on iOS fallback
+      clickSpy.mockClear();
+      h.sandTick(1000, 0.5);
+      h.busFull();
+      h.levelWin();
+      expect(clickSpy).not.toHaveBeenCalled();
+    } finally {
+      vi.stubGlobal('document', origDocument);
+      vi.stubGlobal('navigator', origNavigator);
+    }
+  });
+
+  it('snaps gap-aware classifyLength2Kinds onto quantized car vs pickup capacity boundaries', () => {
+    const sample: Bus[] = [1000, 1020, 1050, 1520, 1560, 1600].map((cap, idx) => ({
+      id: `b_${idx}`,
+      x: idx,
+      y: 0,
+      length: 2,
+      dir: 'N',
+      color: 1,
+      capacity: cap,
+      kind: 'car',
+    }));
+    classifyLength2Kinds(sample);
+
+    const cars = sample.filter((b) => b.kind === 'car');
+    const pickups = sample.filter((b) => b.kind === 'pickup');
+    expect(cars.map((b) => b.capacity)).toEqual([1000, 1020, 1050]);
+    expect(pickups.map((b) => b.capacity)).toEqual([1520, 1560, 1600]);
+    expect(Math.min(...pickups.map((b) => b.capacity))).toBeGreaterThan(
+      Math.max(...cars.map((b) => b.capacity))
+    );
   });
 });

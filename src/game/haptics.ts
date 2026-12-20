@@ -32,6 +32,8 @@ export class HapticsEngine {
   private enabled: boolean;
   private iosExperimentalEnabled: boolean;
   private lastSandTickMs = 0;
+  private lastDirectTouchMs = -1;
+  private pendingClickTap = false;
   private iosSwitchLabel: HTMLLabelElement | null = null;
   private pendingEvent: HapticEvent | null = null;
 
@@ -66,10 +68,34 @@ export class HapticsEngine {
   resetTick(): void {
     this.lastSandTickMs = 0;
     this.pendingEvent = null;
+    this.pendingClickTap = false;
   }
 
   isSupported(): boolean {
     return typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function';
+  }
+
+  isIosSwitchFallbackActive(): boolean {
+    return this.enabled && this.iosExperimentalEnabled && !this.isSupported();
+  }
+
+  isLikelyIosTouch(): boolean {
+    if (typeof navigator === 'undefined') return false;
+    return (
+      /iP(hone|ad|od)/i.test(navigator.userAgent || '') ||
+      (navigator.platform === 'MacIntel' && (navigator.maxTouchPoints ?? 0) > 1)
+    );
+  }
+
+  markDirectIosTouchHandled(nowMs = Date.now()): void {
+    this.lastDirectTouchMs = nowMs;
+    this.pendingClickTap = false;
+  }
+
+  flushPendingIosClickTap(): void {
+    if (!this.pendingClickTap) return;
+    this.pendingClickTap = false;
+    this.triggerIosTap(true);
   }
 
   private ensureIosSwitchTrigger(): HTMLLabelElement | null {
@@ -91,8 +117,9 @@ export class HapticsEngine {
 
     const wrap = document.createElement('div');
     wrap.setAttribute('aria-hidden', 'true');
+    // Keep switch inside viewport bounds so WebKit preserves native control tree
     wrap.style.cssText =
-      'position:fixed;width:1px;height:1px;overflow:hidden;opacity:0;pointer-events:none;left:-9999px;top:0;';
+      'position:fixed;top:0;left:0;width:44px;height:28px;opacity:0;pointer-events:none;z-index:-1;margin:0;padding:0;';
 
     const input = document.createElement('input');
     input.type = 'checkbox';
@@ -112,8 +139,15 @@ export class HapticsEngine {
     return label;
   }
 
-  private triggerIosTap(): void {
-    if (!this.enabled || !this.iosExperimentalEnabled || this.isSupported()) return;
+  private triggerIosTap(fromClick = false): void {
+    if (!this.isIosSwitchFallbackActive()) return;
+    const now = Date.now();
+    if (!fromClick && this.lastDirectTouchMs >= 0 && now - this.lastDirectTouchMs < 250) {
+      return;
+    }
+    if (!fromClick) {
+      this.pendingClickTap = true;
+    }
     try {
       const label = this.ensureIosSwitchTrigger();
       label?.click();
@@ -190,11 +224,11 @@ export class HapticsEngine {
   }
 
   unblockChime(): void {
-    this.vibrate(8, false);
+    this.vibrate(8, true);
   }
 
   revealPop(): void {
-    this.vibrate([10, 18, 12], false);
+    this.vibrate([10, 18, 12], true);
   }
 
   blockedBump(): void {
