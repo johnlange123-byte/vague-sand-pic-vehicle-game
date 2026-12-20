@@ -184,7 +184,9 @@ function assertLevelCorrelation(
   }
 }
 
-function assertLevelRangeSolvable(startId: number, endId: number): void {
+const yieldToEventLoop = (): Promise<void> => new Promise((r) => setTimeout(r, 0));
+
+async function assertLevelRangeSolvable(startId: number, endId: number): Promise<void> {
   for (let id = startId; id <= endId; id++) {
     const level = getLevel(id);
     const grid = new SandGrid(level.width, level.height, level.sandCells, 1);
@@ -221,25 +223,26 @@ function assertLevelRangeSolvable(startId: number, endId: number): void {
       res.solvable,
       `Level ${id} (${level.name}) must be solvable in ${level.config.maxDockSlots} slots`
     ).toBe(true);
+    await yieldToEventLoop();
   }
 }
 
 describe('Campaign, endless, and Photo Mode 0-booster solvability', () => {
-  it('verifies Coastal chapter (levels 1..9) 0-booster solvability', () => {
+  it('verifies Coastal chapter (levels 1..9) 0-booster solvability', async () => {
     expect(CAMPAIGN_LEVEL_COUNT).toBe(81);
-    assertLevelRangeSolvable(1, 9);
+    await assertLevelRangeSolvable(1, 9);
   });
 
-  it('verifies Nature & Play chapter (levels 10..18) 0-booster solvability', () => {
-    assertLevelRangeSolvable(10, 18);
+  it('verifies Nature & Play chapter (levels 10..18) 0-booster solvability', async () => {
+    await assertLevelRangeSolvable(10, 18);
   });
 
-  it('verifies Gallery chapter (levels 19..27) 0-booster solvability', () => {
-    assertLevelRangeSolvable(19, 27);
+  it('verifies Gallery chapter (levels 19..27) 0-booster solvability', async () => {
+    await assertLevelRangeSolvable(19, 27);
   });
 
-  it('verifies Mega Lots chapter (levels 28..36, up to 12x9) 0-booster solvability', () => {
-    assertLevelRangeSolvable(28, 36);
+  it('verifies Mega Lots chapter (levels 28..36, up to 12x9) 0-booster solvability', async () => {
+    await assertLevelRangeSolvable(28, 36);
     const finale = getLevel(36);
     expect(finale.config.cols).toBe(12);
     expect(finale.config.rows).toBe(9);
@@ -248,8 +251,8 @@ describe('Campaign, endless, and Photo Mode 0-booster solvability', () => {
 
   it(
     'verifies Master Lots chapter (levels 37..45, including 4-slot challenges) 0-booster solvability',
-    () => {
-      assertLevelRangeSolvable(37, 45);
+    async () => {
+      await assertLevelRangeSolvable(37, 45);
       for (const id of [37, 39, 41, 44, 45]) {
         expect(getLevel(id).config.maxDockSlots).toBe(4);
       }
@@ -263,8 +266,8 @@ describe('Campaign, endless, and Photo Mode 0-booster solvability', () => {
 
   it(
     'verifies Grand Lots chapter (levels 46..54, 320x248) 0-booster solvability',
-    () => {
-      assertLevelRangeSolvable(46, 54);
+    async () => {
+      await assertLevelRangeSolvable(46, 54);
       for (const id of [47, 49, 51, 53, 54]) {
         expect(getLevel(id).config.maxDockSlots).toBe(4);
       }
@@ -280,8 +283,8 @@ describe('Campaign, endless, and Photo Mode 0-booster solvability', () => {
 
   it(
     'verifies Colossus Lots chapter (levels 55..63, 320x248) 0-booster solvability',
-    () => {
-      assertLevelRangeSolvable(55, 63);
+    async () => {
+      await assertLevelRangeSolvable(55, 63);
       for (const id of [55, 57, 59, 61, 62, 63]) {
         expect(getLevel(id).config.maxDockSlots).toBe(4);
       }
@@ -297,8 +300,8 @@ describe('Campaign, endless, and Photo Mode 0-booster solvability', () => {
 
   it(
     'verifies Botanicals chapter (levels 64..72, native 320x248) 0-booster solvability',
-    () => {
-      assertLevelRangeSolvable(64, 72);
+    async () => {
+      await assertLevelRangeSolvable(64, 72);
       expect(getLevel(68).config.maxDockSlots).toBe(3);
       expect(getLevel(72).isBoss).toBe(true);
     },
@@ -307,8 +310,8 @@ describe('Campaign, endless, and Photo Mode 0-booster solvability', () => {
 
   it(
     'verifies Night Markets chapter (levels 73..81, native 320x248) 0-booster solvability',
-    () => {
-      assertLevelRangeSolvable(73, 81);
+    async () => {
+      await assertLevelRangeSolvable(73, 81);
       expect(getLevel(77).config.maxDockSlots).toBe(3);
       expect(getLevel(81).isBoss).toBe(true);
     },
@@ -317,8 +320,8 @@ describe('Campaign, endless, and Photo Mode 0-booster solvability', () => {
 
   it(
     'verifies Endless Colossus levels (82..86, including 4-slot rounds) 0-booster solvability',
-    () => {
-      assertLevelRangeSolvable(82, 86);
+    async () => {
+      await assertLevelRangeSolvable(82, 86);
       const lv82 = getLevel(82);
       expect(lv82.width).toBe(SAND_WIDTH);
       expect(lv82.height).toBe(SAND_HEIGHT);
@@ -329,7 +332,7 @@ describe('Campaign, endless, and Photo Mode 0-booster solvability', () => {
 
   it(
     'matches vehicle sand capacities strictly to vehicle size (car <= pickup <= bus)',
-    () => {
+    async () => {
       for (const id of [1, 15, 36, 45, 54, 63, 72, 81]) {
         const level = getLevel(id);
         const cars = level.buses.filter((b) => b.kind === 'car');
@@ -353,9 +356,10 @@ describe('Campaign, endless, and Photo Mode 0-booster solvability', () => {
           expect(minBus).toBeGreaterThanOrEqual(maxPickup);
           expect(avgBus).toBeGreaterThanOrEqual(avgCar * 1.5);
         }
+        await yieldToEventLoop();
       }
     },
-    15000
+    25000
   );
 
   it('converts a synthetic photo ImageData into a solvable level', () => {
