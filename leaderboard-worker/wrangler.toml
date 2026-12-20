@@ -1,0 +1,23 @@
+# Experimental Wave 3 Global Leaderboard Worker (Cloudflare Workers + D1)
+# 14-day kill rule: delete Worker + D1 if unused <3x in 14 days.
+#
+# Local setup ONLY — do not commit real database_id or secrets.
+# Replace REPLACE_WITH_D1_DATABASE_ID after running:
+#   npx wrangler d1 create vspvg-leaderboard
+
+name = "vspvg-leaderboard"
+main = "src/index.ts"
+compatibility_date = "2026-01-01"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "vspvg-leaderboard"
+database_id = "REPLACE_WITH_D1_DATABASE_ID"
+
+[vars]
+# Optional comma-separated extra origins (e.g. Tailscale HTTPS PWA URL)
+EXTRA_ALLOWED_ORIGINS = ""
+# Mirrors CAMPAIGN_LEVEL_COUNT in src/game/levels.ts
+MAX_CAMPAIGN_LEVEL = "81"
+# Optional salt override; prefer setting as a Wrangler secret:
+#   npx wrangler secret put RATE_LIMIT_SALT

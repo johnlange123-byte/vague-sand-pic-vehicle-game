@@ -58,7 +58,7 @@ self.addEventListener('fetch', (event) => {
           if (res && res.status === 200) {
             const clone = res.clone();
             caches.open(CACHE_NAME).then((cache) => {
-              cache.put(req, clone).then(() => trimAssetCache(cache));
+              cache.put(req, clone);
             });
           }
           return res;
@@ -96,7 +96,9 @@ self.addEventListener('fetch', (event) => {
       return fetch(req).then((res) => {
         if (res && res.status === 200) {
           const clone = res.clone();
-          caches.open(CACHE_NAME).then((cache) => cache.put(req, clone));
+          caches.open(CACHE_NAME).then((cache) => {
+            cache.put(req, clone).then(() => trimAssetCache(cache));
+          });
         }
         return res;
       });

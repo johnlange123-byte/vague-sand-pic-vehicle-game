@@ -17,19 +17,19 @@ DIST_DIR = Path(__file__).resolve().parent / "dist"
 DIST_ROOT = DIST_DIR.resolve(strict=False)
 HEALTH_PAYLOAD = json.dumps({"ok": True, "service": "vspvg"}).encode("utf-8")
 
-CSP_POLICY = "; ".join([
-    "default-src 'self'",
-    "script-src 'self'",
-    "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
-    "font-src 'self' https://fonts.gstatic.com",
-    "img-src 'self' data: blob:",
-    "connect-src 'self' https:",
-    "worker-src 'self'",
-    "manifest-src 'self'",
-    "base-uri 'self'",
-    "object-src 'none'",
-    "frame-ancestors 'none'",
-])
+CSP_POLICY = (
+    "default-src 'self'; "
+    "script-src 'self'; "
+    "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
+    "font-src 'self' https://fonts.gstatic.com; "
+    "img-src 'self' data: blob:; "
+    "connect-src 'self' https:; "
+    "worker-src 'self'; "
+    "manifest-src 'self'; "
+    "base-uri 'self'; "
+    "object-src 'none'; "
+    "frame-ancestors 'none'"
+)
 
 mimetypes.add_type("application/manifest+json", ".webmanifest")
 mimetypes.add_type("image/svg+xml", ".svg")
@@ -79,7 +79,6 @@ class StaticPwaHandler(SimpleHTTPRequestHandler):
 
     def list_directory(self, path):  # type: ignore[override]
         self.send_error(403, "Directory listing disabled")
-        return None
 
     def end_headers(self) -> None:
         clean_path = self._clean_path()

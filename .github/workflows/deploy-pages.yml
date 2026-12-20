@@ -41,6 +41,7 @@ jobs:
       - name: Build
         env:
           VITE_FEEDBACK_WEBHOOK_URL: ${{ vars.VITE_FEEDBACK_WEBHOOK_URL }}
+          VITE_LEADERBOARD_URL: ${{ vars.VITE_LEADERBOARD_URL }}
         run: npx vite build
 
       - name: Configure Pages

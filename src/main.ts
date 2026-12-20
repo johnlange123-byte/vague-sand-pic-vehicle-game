@@ -37,18 +37,33 @@ import {
   submitFeedback,
 } from './ui/feedback';
 import {
+  buildBoardKey,
+  fetchLeaderboard,
+  getPlayerPublicId,
+  isLeaderboardConfigured,
+  type LeaderboardFetchResult,
+  type LeaderboardRow,
+  submitRunScore,
+  type SubmitScoreResult,
+  updateLeaderboardName,
+  validateDisplayNameClient,
+} from './ui/leaderboard';
+import {
   clearRunState,
   decodeSaveCode,
   detectInAppBrowser,
   encodeSaveCode,
   hasSaveChanged,
+  hydratePlayerTokenFromIdb,
   hydrateRunFromIdb,
   hydrateSaveFromIdb,
+  isBetterDailyEntry,
   isLocalStorageAvailable,
   loadRunState,
   loadSaveData,
   medalRank,
   mergeSaveData,
+  peekDisplayName,
   requestPersistentStorage,
   resetSaveData,
   saveRunState,
@@ -247,6 +262,10 @@ app.innerHTML = `
           <span id="win-delta-left"></span>
           <span id="win-delta-right"></span>
         </div>
+        <div class="win-rank-strip" id="win-rank-strip" hidden>
+          <span id="win-rank-left"></span>
+          <span id="win-rank-right"></span>
+        </div>
         <div class="btn-row">
           <button type="button" class="btn-primary" id="btn-next-level">Next level</button>
           <button type="button" class="btn-secondary" id="btn-copy-challenge">Copy challenge</button>
@@ -296,9 +315,10 @@ app.innerHTML = `
             ${ICONS.close}
           </button>
         </div>
-        <div class="segmented is-two" id="scores-tab-seg">
+        <div class="segmented" id="scores-tab-seg">
           <button type="button" class="seg-btn is-active" data-tab="personal">Personal</button>
           <button type="button" class="seg-btn" data-tab="daily">Daily</button>
+          <button type="button" class="seg-btn" data-tab="global">Global</button>
         </div>
         <p class="modal-subtitle" id="scores-subtitle" hidden></p>
         <div class="modal-tab-pane" id="scores-personal-view">
@@ -336,7 +356,20 @@ app.innerHTML = `
           <div class="scores-list" id="daily-scores-list"></div>
           <button type="button" class="btn-primary" id="btn-scores-play-daily">Play today's daily</button>
         </div>
-        <div class="scores-future-note">Global leaderboard rankings are planned for a future update. Scores stay local on this device for now.</div>
+        <div class="modal-tab-pane" id="scores-global-view" hidden>
+          <div class="lb-scope-bar">
+            <div class="segmented is-two" id="lb-scope-seg">
+              <button type="button" class="seg-btn is-active" data-scope="stage">This stage</button>
+              <button type="button" class="seg-btn" data-scope="daily">Daily</button>
+            </div>
+            <button type="button" class="lb-im-toggle" id="btn-lb-ironman" aria-pressed="false" title="Toggle Ironman rankings">IM</button>
+          </div>
+          <div class="lb-board-meta">
+            <span id="lb-board-title">Campaign #1</span>
+            <span id="lb-board-count"></span>
+          </div>
+          <div id="lb-content"></div>
+        </div>
       </div>
     </div>
 
@@ -405,6 +438,27 @@ app.innerHTML = `
               <span class="switch-thumb"></span>
             </button>
           </div>
+        </div>
+
+        <div class="save-transfer-card">
+          <div class="save-transfer-head">
+            <span class="setting-label">Leaderboard handle</span>
+            <span class="setting-desc">Shown on global boards (2–16 chars, no login needed)</span>
+          </div>
+          <div class="save-code-row">
+            <input
+              type="text"
+              class="save-code-input"
+              id="input-lb-handle"
+              maxlength="16"
+              placeholder="Sand-XXXX"
+              aria-label="Leaderboard handle"
+              autocomplete="off"
+              spellcheck="false"
+            />
+            <button type="button" class="btn-primary save-code-load-btn" id="btn-save-handle">Save</button>
+          </div>
+          <div class="handle-feedback" id="handle-feedback"></div>
         </div>
 
         <div class="save-transfer-card">
@@ -573,6 +627,9 @@ const winBlocked = el('win-blocked');
 const winDeltaRow = el('win-delta-row');
 const winDeltaLeft = el('win-delta-left');
 const winDeltaRight = el('win-delta-right');
+const winRankStrip = el('win-rank-strip');
+const winRankLeft = el('win-rank-left');
+const winRankRight = el('win-rank-right');
 const btnNextLevel = el<HTMLButtonElement>('btn-next-level');
 const btnCopyChallenge = el<HTMLButtonElement>('btn-copy-challenge');
 const btnReplayWin = el<HTMLButtonElement>('btn-replay-win');
@@ -597,6 +654,11 @@ const btnCloseScores = el<HTMLButtonElement>('btn-close-scores');
 const scoresSubtitle = el('scores-subtitle');
 const scoresPersonalView = el('scores-personal-view');
 const scoresDailyView = el('scores-daily-view');
+const scoresGlobalView = el('scores-global-view');
+const btnLbIronman = el<HTMLButtonElement>('btn-lb-ironman');
+const lbBoardTitle = el('lb-board-title');
+const lbBoardCount = el('lb-board-count');
+const lbContent = el('lb-content');
 const scoreCampaign = el('score-campaign');
 const scorePerfect = el('score-perfect');
 const scoreTotalPts = el('score-total-pts');
@@ -615,6 +677,9 @@ const swIosHaptics = el<HTMLButtonElement>('sw-ios-haptics');
 const swReducedMotion = el<HTMLButtonElement>('sw-reduced-motion');
 const swColorblind = el<HTMLButtonElement>('sw-colorblind');
 const swIronman = el<HTMLButtonElement>('sw-ironman');
+const inputLbHandle = el<HTMLInputElement>('input-lb-handle');
+const btnSaveHandle = el<HTMLButtonElement>('btn-save-handle');
+const handleFeedback = el('handle-feedback');
 const btnResetRequest = el<HTMLButtonElement>('btn-reset-request');
 const resetConfirmRow = el('reset-confirm-row');
 const btnResetCancel = el<HTMLButtonElement>('btn-reset-cancel');
@@ -647,7 +712,12 @@ const btnPlayPhoto = el<HTMLButtonElement>('btn-play-photo');
 let menuOpen = true;
 let hasStartedRun = false;
 let canvasDirty = true;
-let scoresTab: 'personal' | 'daily' = 'personal';
+let scoresTab: 'personal' | 'daily' | 'global' = 'personal';
+let lbScope: 'stage' | 'daily' = 'stage';
+let lbIronman = false;
+let lbFetchSeq = 0;
+let winSubmitSeq = 0;
+let handlePreviewSeq = 0;
 let lastWinDeltaText = '';
 let lastWinSummaryText = '';
 
@@ -918,8 +988,20 @@ function closeMenuAndPlay(): void {
   syncHud();
 }
 
-function returnToMenuReset(): void {
+function cancelPendingWinSubmission(): void {
+  winSubmitSeq++;
+  setWinRankStrip('hidden', '');
+}
+
+function resetRunUiState(): void {
   winRecordedForRun = false;
+  cancelPendingWinSubmission();
+  lastWinDeltaText = '';
+  lastWinSummaryText = '';
+}
+
+function returnToMenuReset(): void {
+  resetRunUiState();
   hasStartedRun = false;
   clearRunState();
   const targetId = save.highestUnlocked;
@@ -938,16 +1020,207 @@ function syncSettingsUi(): void {
   swColorblind.setAttribute('aria-checked', String(Boolean(save.colorblindMarks)));
   swIronman.setAttribute('aria-checked', String(Boolean(save.ironmanMode)));
 
+  if (document.activeElement !== inputLbHandle) {
+    const customName = save.playerDisplayName?.trim() ?? '';
+    inputLbHandle.value = customName;
+    const seq = ++handlePreviewSeq;
+    if (!customName) {
+      void peekDisplayName(save).then((preview) => {
+        if (seq !== handlePreviewSeq) return;
+        if (document.activeElement === inputLbHandle) return;
+        if (save.playerDisplayName?.trim()) return;
+        inputLbHandle.value = preview;
+      });
+    }
+  }
+
   haptics.setEnabled(save.hapticsEnabled);
   haptics.setIosExperimentalEnabled(save.iosHapticsEnabled);
   engine.reducedMotion = save.reducedMotion;
   canvasDirty = true;
 }
 
+function setWinRankStrip(
+  mode: 'hidden' | 'neutral' | 'ranked' | 'offline',
+  left: string,
+  right = ''
+): void {
+  if (mode === 'hidden') {
+    winRankStrip.hidden = true;
+    return;
+  }
+  winRankStrip.hidden = false;
+  winRankStrip.className =
+    mode === 'ranked'
+      ? 'win-rank-strip is-ranked'
+      : mode === 'offline'
+        ? 'win-rank-strip is-offline'
+        : 'win-rank-strip';
+  winRankLeft.textContent = left;
+  winRankRight.textContent = right;
+}
+
+function formatMedalShort(medal: string): string {
+  if (medal === 'gold') return 'G';
+  if (medal === 'silver') return 'S';
+  return 'B';
+}
+
+function formatRivalDelta(res: SubmitScoreResult): string {
+  if (res.rank === 1) return 'Leading';
+  const self = res.personalBest;
+  const rival = res.rival;
+  if (!self || !rival) return '';
+  if (rival.medalTier > self.medalTier) {
+    return `${formatMedalLabel(rival.medal)} needed for #${rival.rank}`;
+  }
+  if (rival.score > self.score) {
+    return `+${rival.score - self.score} pts to #${rival.rank}`;
+  }
+  if (rival.roadWraps < self.roadWraps) {
+    return `-${self.roadWraps - rival.roadWraps}w to #${rival.rank}`;
+  }
+  if (rival.blockedTaps < self.blockedTaps) {
+    return `-${self.blockedTaps - rival.blockedTaps} blocked to #${rival.rank}`;
+  }
+  const secDiff = Math.max(1, Math.round((self.durationMs - rival.durationMs) / 1000));
+  return `-${secDiff}s to #${rival.rank}`;
+}
+
+function resolveGlobalBoardTarget(): { boardKey: string | null; label: string } {
+  const imSuffix = lbIronman ? ' · IM' : '';
+  if (lbScope === 'daily') {
+    const today = formatUtcDateKey();
+    return {
+      boardKey: `daily:${today}${lbIronman ? ':ironman' : ''}`,
+      label: `Daily ${today}${imSuffix}`,
+    };
+  }
+  const key = buildBoardKey(engine.level, lbIronman);
+  if (!key) {
+    return {
+      boardKey: null,
+      label: `${engine.level.isCustom ? 'Custom photo' : `Endless #${engine.level.id}`}${imSuffix}`,
+    };
+  }
+  const baseLabel = engine.level.dailyDate
+    ? `Daily ${engine.level.dailyDate}`
+    : `Campaign #${engine.level.id}`;
+  return { boardKey: key, label: `${baseLabel}${imSuffix}` };
+}
+
+function renderLbMessage(message: string, showRetry = false): void {
+  lbContent.textContent = '';
+  const box = document.createElement('div');
+  box.className = 'scores-future-note';
+  const msg = document.createElement('span');
+  msg.textContent = message;
+  box.appendChild(msg);
+  if (showRetry) {
+    const retryBtn = document.createElement('button');
+    retryBtn.type = 'button';
+    retryBtn.className = 'btn-secondary lb-retry-btn';
+    retryBtn.textContent = 'Retry';
+    retryBtn.addEventListener('click', () => {
+      void refreshGlobalLeaderboard();
+    });
+    box.appendChild(retryBtn);
+  }
+  lbContent.appendChild(box);
+}
+
+function createLbRowEl(row: LeaderboardRow, isSelf: boolean, isPinned: boolean): HTMLElement {
+  const elRow = document.createElement('div');
+  elRow.className = `lb-row${isSelf ? ' is-self' : ''}${isPinned ? ' is-pinned' : ''}`;
+
+  const left = document.createElement('span');
+  left.className = 'lb-row-left';
+  const rankEl = document.createElement('span');
+  rankEl.className = 'lb-rank';
+  rankEl.textContent = `#${row.rank}`;
+  const nameEl = document.createElement('span');
+  nameEl.className = 'lb-name';
+  nameEl.textContent = isPinned ? `${row.displayName} (You)` : row.displayName;
+  left.append(rankEl, nameEl);
+
+  const metricsEl = document.createElement('span');
+  metricsEl.className = 'lb-metrics';
+  const secs = Math.max(1, Math.round(row.durationMs / 1000));
+  metricsEl.textContent = `${formatMedalShort(row.medal)} · ${row.score} · ${row.roadWraps}w · ${secs}s`;
+
+  elRow.append(left, metricsEl);
+  return elRow;
+}
+
+function renderLbData(res: LeaderboardFetchResult, selfPlayerId: string | null): void {
+  lbContent.textContent = '';
+  lbBoardCount.textContent =
+    res.totalPlayers === 1 ? '1 player' : `${res.totalPlayers} players`;
+
+  if (res.top.length === 0) {
+    renderLbMessage('No scores posted yet — be the first!');
+    return;
+  }
+
+  const list = document.createElement('div');
+  list.className = 'lb-list';
+  let selfInTop = false;
+  for (const row of res.top) {
+    const isSelf = Boolean(
+      (selfPlayerId && row.playerId === selfPlayerId) ||
+        (res.self && row.playerId === res.self.playerId)
+    );
+    if (isSelf) selfInTop = true;
+    list.appendChild(createLbRowEl(row, isSelf, false));
+  }
+  if (res.self && !selfInTop) {
+    list.appendChild(createLbRowEl(res.self, true, true));
+  }
+  lbContent.appendChild(list);
+}
+
+async function refreshGlobalLeaderboard(): Promise<void> {
+  const seq = ++lbFetchSeq;
+  const target = resolveGlobalBoardTarget();
+  lbBoardTitle.textContent = target.label;
+  lbBoardCount.textContent = '';
+
+  if (!target.boardKey) {
+    renderLbMessage('Global rankings cover Campaign #1–81 and Daily puzzles only.');
+    return;
+  }
+  if (!isLeaderboardConfigured()) {
+    renderLbMessage("Global leaderboard isn't connected yet. Scores stay local on this device.");
+    return;
+  }
+
+  renderLbMessage('Loading rankings...');
+  const [selfId, res] = await Promise.all([
+    getPlayerPublicId(false),
+    fetchLeaderboard(target.boardKey, 25),
+  ]);
+  if (seq !== lbFetchSeq) return;
+
+  if (!res.ok) {
+    if (res.errorKind === 'unconfigured') {
+      renderLbMessage("Global leaderboard isn't connected yet. Scores stay local on this device.");
+    } else if (res.errorKind === 'rate_limited') {
+      renderLbMessage('Too many requests right now. Try again shortly.', true);
+    } else {
+      renderLbMessage("Couldn't reach leaderboard. Retry?", true);
+    }
+    return;
+  }
+  renderLbData(res, selfId);
+}
+
 function renderScoresModal(): void {
   const personalActive = scoresTab === 'personal';
+  const dailyActive = scoresTab === 'daily';
+  const globalActive = scoresTab === 'global';
   scoresPersonalView.hidden = !personalActive;
-  scoresDailyView.hidden = personalActive;
+  scoresDailyView.hidden = !dailyActive;
+  scoresGlobalView.hidden = !globalActive;
 
   const clearedCampaign = save.completedLevels.filter(
     (id) => id >= 1 && id <= CAMPAIGN_LEVEL_COUNT
@@ -978,9 +1251,12 @@ function renderScoresModal(): void {
       scoresSubtitle.hidden = true;
     }
     renderPersonalScoresList();
-  } else {
+  } else if (dailyActive) {
     scoresSubtitle.hidden = true;
     renderDailyScoresList();
+  } else {
+    scoresSubtitle.hidden = true;
+    void refreshGlobalLeaderboard();
   }
 }
 
@@ -1129,12 +1405,15 @@ function recordWinIfNeeded(): void {
     const dateKey = engine.level.dailyDate;
     const prevMap = save.dailyBestByDate ?? {};
     const prev = prevMap[dateKey];
-    const isNewBest =
-      !prev ||
-      medalRank(metrics.medal) > medalRank(prev.medal) ||
-      (medalRank(metrics.medal) === medalRank(prev.medal) &&
-        (metrics.score > prev.score ||
-          (metrics.score === prev.score && metrics.roadWraps < prev.wraps)));
+    const nextEntry: DailyBestEntry = {
+      score: metrics.score,
+      medal: metrics.medal,
+      wraps: metrics.roadWraps,
+      blockedTaps: metrics.blockedTaps,
+      timeSec: clearSec,
+      ironman: metrics.ironman,
+    };
+    const isNewBest = !prev || isBetterDailyEntry(nextEntry, prev);
 
     lastWinDeltaText = prev
       ? metrics.score >= prev.score
@@ -1143,14 +1422,6 @@ function recordWinIfNeeded(): void {
       : 'First clear today';
 
     if (isNewBest) {
-      const nextEntry: DailyBestEntry = {
-        score: metrics.score,
-        medal: metrics.medal,
-        wraps: metrics.roadWraps,
-        blockedTaps: metrics.blockedTaps,
-        timeSec: clearSec,
-        ironman: metrics.ironman,
-      };
       save.dailyBestByDate = { ...prevMap, [dateKey]: nextEntry };
     }
 
@@ -1236,6 +1507,40 @@ function recordWinIfNeeded(): void {
   lastWinSummaryText = buildChallengeSummary();
   clearRunState();
   notifyStorageWrite(writeSaveData(save));
+
+  // Background Wave 3 global leaderboard submit (never blocks local save or Win modal controls)
+  const submitSeq = ++winSubmitSeq;
+  const boardKey = buildBoardKey(engine.level, metrics.ironman);
+  if (!boardKey) {
+    setWinRankStrip('offline', 'Global board', 'Local only');
+  } else if (!isLeaderboardConfigured()) {
+    setWinRankStrip('offline', 'Global board', 'Saved locally');
+  } else {
+    setWinRankStrip('neutral', 'Posting score...');
+    void submitRunScore({
+      boardKey,
+      displayName: save.playerDisplayName?.trim() || undefined,
+      extraSlots: metrics.assists.extraSlots,
+      lifts: metrics.assists.lifts,
+      shuffles: metrics.assists.shuffles,
+      undos: metrics.assists.undos,
+      blockedTaps: metrics.blockedTaps,
+      roadWraps: metrics.roadWraps,
+      durationMs: Math.round(metrics.durationMs),
+    }).then((res) => {
+      if (submitSeq !== winSubmitSeq) return;
+      if (!res.ok) {
+        setWinRankStrip('offline', 'Offline — saved locally', res.errorKind === 'rate_limited' ? 'Rate limited' : '');
+        return;
+      }
+      if (res.rank !== null && res.totalPlayers > 0) {
+        const prefix = res.improved ? `#${res.rank} of ${res.totalPlayers}` : `Best kept (#${res.rank} of ${res.totalPlayers})`;
+        setWinRankStrip('ranked', prefix, formatRivalDelta(res));
+      } else {
+        setWinRankStrip('offline', 'Saved locally');
+      }
+    });
+  }
 }
 
 function persistActiveRun(): void {
@@ -1347,9 +1652,7 @@ function syncHud(): void {
 }
 
 function loadAndStartLevel(def: LevelDef): void {
-  winRecordedForRun = false;
-  lastWinDeltaText = '';
-  lastWinSummaryText = '';
+  resetRunUiState();
   hasStartedRun = true;
   menuOpen = false;
   screenMenu.hidden = true;
@@ -1529,13 +1832,26 @@ btnScoresPlayDaily.addEventListener('click', () => {
 });
 
 wireSegmentedGroup('scores-tab-seg', 'tab', (val) => {
-  scoresTab = val === 'daily' ? 'daily' : 'personal';
+  scoresTab = val === 'daily' ? 'daily' : val === 'global' ? 'global' : 'personal';
   renderScoresModal();
+});
+
+wireSegmentedGroup('lb-scope-seg', 'scope', (val) => {
+  lbScope = val === 'daily' ? 'daily' : 'stage';
+  void refreshGlobalLeaderboard();
+});
+
+btnLbIronman.addEventListener('click', () => {
+  lbIronman = !lbIronman;
+  btnLbIronman.setAttribute('aria-pressed', String(lbIronman));
+  void refreshGlobalLeaderboard();
 });
 
 btnMenuSettings.addEventListener('click', () => {
   resetConfirmRow.hidden = true;
   btnResetRequest.hidden = false;
+  handleFeedback.textContent = '';
+  handleFeedback.className = 'handle-feedback';
   syncSettingsUi();
   modalSettings.hidden = false;
 });
@@ -1725,6 +2041,47 @@ swIronman.addEventListener('click', () => {
   syncHud();
 });
 
+btnSaveHandle.addEventListener('click', async () => {
+  const checked = validateDisplayNameClient(inputLbHandle.value);
+  if (!checked.ok) {
+    handleFeedback.textContent = checked.error;
+    handleFeedback.className = 'handle-feedback is-error';
+    return;
+  }
+  save.playerDisplayName = checked.displayName;
+  inputLbHandle.value = checked.displayName;
+  notifyStorageWrite(writeSaveData(save));
+
+  if (!isLeaderboardConfigured()) {
+    handleFeedback.textContent = 'Handle saved locally (global board not connected).';
+    handleFeedback.className = 'handle-feedback is-ok';
+    return;
+  }
+
+  btnSaveHandle.disabled = true;
+  handleFeedback.textContent = 'Updating...';
+  handleFeedback.className = 'handle-feedback';
+  const res = await updateLeaderboardName(checked.displayName);
+  btnSaveHandle.disabled = false;
+
+  if (res.ok) {
+    const count = res.updatedRows ?? 0;
+    handleFeedback.textContent =
+      count > 0 ? `Updated handle on ${count} score${count === 1 ? '' : 's'}.` : 'Handle saved.';
+    handleFeedback.className = 'handle-feedback is-ok';
+    haptics.tapDispatch();
+  } else if (res.errorKind === 'invalid') {
+    handleFeedback.textContent = res.error ?? 'Handle not allowed.';
+    handleFeedback.className = 'handle-feedback is-error';
+  } else if (res.errorKind === 'rate_limited') {
+    handleFeedback.textContent = 'Saved locally — try syncing again shortly.';
+    handleFeedback.className = 'handle-feedback is-error';
+  } else {
+    handleFeedback.textContent = 'Saved locally — offline right now.';
+    handleFeedback.className = 'handle-feedback';
+  }
+});
+
 btnCopySaveCode.addEventListener('click', async () => {
   const code = encodeSaveCode(save);
   if (await copyText(code)) {
@@ -1754,8 +2111,9 @@ btnLoadSaveCode.addEventListener('click', () => {
   inputSaveCode.value = '';
   btnLoadSaveCode.disabled = true;
   syncSettingsUi();
+  cancelPendingWinSubmission();
   if (!isRunInProgress() && engine.moves === 0 && engine.getClearedPercent() === 0 && !engine.level.isCustom) {
-    winRecordedForRun = false;
+    resetRunUiState();
     hasStartedRun = false;
     engine.loadLevel(getLevel(save.currentLevelId ?? save.highestUnlocked), {
       ironman: Boolean(save.ironmanMode),
@@ -1780,7 +2138,7 @@ btnResetCancel.addEventListener('click', () => {
 
 btnResetConfirm.addEventListener('click', () => {
   save = resetSaveData();
-  winRecordedForRun = false;
+  resetRunUiState();
   hasStartedRun = false;
   syncSettingsUi();
   engine.loadLevel(getLevel(1), { ironman: Boolean(save.ironmanMode) });
@@ -1792,9 +2150,7 @@ btnResetConfirm.addEventListener('click', () => {
 });
 
 btnRestart.addEventListener('click', () => {
-  winRecordedForRun = false;
-  lastWinDeltaText = '';
-  lastWinSummaryText = '';
+  resetRunUiState();
   clearRunState();
   engine.loadLevel(engine.level, { ironman: Boolean(save.ironmanMode) });
   syncStageMetrics();
@@ -1844,9 +2200,7 @@ btnCopyChallenge.addEventListener('click', async () => {
   showToast(ok ? 'Challenge summary copied' : 'Copy unavailable on this browser');
 });
 btnReplayWin.addEventListener('click', () => {
-  winRecordedForRun = false;
-  lastWinDeltaText = '';
-  lastWinSummaryText = '';
+  resetRunUiState();
   clearRunState();
   engine.loadLevel(engine.level, { ironman: Boolean(save.ironmanMode) });
   syncStageMetrics();
@@ -1869,7 +2223,7 @@ btnLockSlot.addEventListener('click', () => {
   }
 });
 btnLockRestart.addEventListener('click', () => {
-  winRecordedForRun = false;
+  resetRunUiState();
   clearRunState();
   engine.loadLevel(engine.level, { ironman: Boolean(save.ironmanMode) });
   syncStageMetrics();
@@ -2023,16 +2377,25 @@ syncSettingsUi();
 syncHud();
 syncMenuScreen();
 void (async () => {
-  const [idbSave, idbRun] = await Promise.all([hydrateSaveFromIdb(), hydrateRunFromIdb()]);
+  const [idbSave, idbRun, idbToken] = await Promise.all([
+    hydrateSaveFromIdb(),
+    hydrateRunFromIdb(),
+    hydratePlayerTokenFromIdb(),
+  ]);
   let changed = false;
+  let syncedSettings = false;
   if (idbSave) {
     const merged = mergeSaveData(save, idbSave);
     if (hasSaveChanged(save, merged)) {
       save = merged;
       writeSaveData(save);
       syncSettingsUi();
+      syncedSettings = true;
       changed = true;
     }
+  }
+  if (idbToken && !syncedSettings) {
+    syncSettingsUi();
   }
   if (!hasStartedRun && engine.moves === 0 && engine.getClearedPercent() === 0 && idbRun) {
     engine.loadLevel(getLevel(idbRun.levelId), { ironman: Boolean(save.ironmanMode) });

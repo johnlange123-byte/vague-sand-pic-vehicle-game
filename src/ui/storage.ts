@@ -20,6 +20,9 @@ import { clearFeedbackHistory } from './feedback';
 export const STORAGE_KEY = 'vspvg-save-v1';
 export const LEGACY_STORAGE_KEY = 'sandy-bus-save-v1';
 export const RUN_STORAGE_KEY = 'vspvg-run-v1';
+export const PLAYER_TOKEN_STORAGE_KEY = 'vspvg-player-token-v1';
+const PLAYER_TOKEN_RE = /^[A-Za-z0-9\-_]{20,128}$/;
+const HANDLE_ALPHABET = '0123456789ABCDEFGHJKLMNPQRSTUVWXYZ';
 
 const IDB_DB_NAME = 'vspvg-store-v1';
 const IDB_STORE_NAME = 'kv';
@@ -174,7 +177,7 @@ function sanitizeDisplayName(val: unknown): string | undefined {
   return trimmed.length > 0 ? trimmed : undefined;
 }
 
-function isBetterDailyEntry(candidate: DailyBestEntry, current: DailyBestEntry): boolean {
+export function isBetterDailyEntry(candidate: DailyBestEntry, current: DailyBestEntry): boolean {
   const rankDiff = medalRank(candidate.medal) - medalRank(current.medal);
   if (rankDiff !== 0) return rankDiff > 0;
   if (candidate.score !== current.score) return candidate.score > current.score;
@@ -931,11 +934,128 @@ export function clearRunState(): void {
   }
 }
 
-export function resetSaveData(options: { clearFeedback?: boolean } = {}): SaveData {
+export function clearPlayerToken(): void {
+  void idbDelete(PLAYER_TOKEN_STORAGE_KEY);
+  try {
+    localStorage.removeItem(PLAYER_TOKEN_STORAGE_KEY);
+  } catch {
+    // Ignore storage removal errors
+  }
+}
+
+function generateRandomTokenHex(): string {
+  const bytes = new Uint8Array(16);
+  if (typeof crypto !== 'undefined' && crypto.getRandomValues) {
+    crypto.getRandomValues(bytes);
+  } else {
+    throw new Error('Secure randomness unavailable');
+  }
+  let hex = '';
+  for (let i = 0; i < bytes.length; i++) {
+    hex += bytes[i]!.toString(16).padStart(2, '0');
+  }
+  return hex;
+}
+
+/**
+ * Reads the anonymous 128-bit leaderboard player token from `localStorage`.
+ * Strictly isolated from `SaveData` and `SAND1-` backup codes so sharing
+ * progress never leaks leaderboard identity.
+ */
+export function getPlayerToken(): string | null {
+  try {
+    const raw = localStorage.getItem(PLAYER_TOKEN_STORAGE_KEY);
+    return raw && PLAYER_TOKEN_RE.test(raw) ? raw : null;
+  } catch {
+    return null;
+  }
+}
+
+export function getOrCreatePlayerToken(): string {
+  const existing = getPlayerToken();
+  if (existing) return existing;
+  const fresh = generateRandomTokenHex();
+  void idbSet(PLAYER_TOKEN_STORAGE_KEY, fresh);
+  try {
+    localStorage.setItem(PLAYER_TOKEN_STORAGE_KEY, fresh);
+  } catch {
+    // Keep session token usable via IDB mirror if localStorage is full/blocked
+  }
+  return fresh;
+}
+
+export async function hydratePlayerTokenFromIdb(): Promise<string | null> {
+  const raw = await idbGet(PLAYER_TOKEN_STORAGE_KEY);
+  if (!raw || !PLAYER_TOKEN_RE.test(raw)) return null;
+  const current = getPlayerToken();
+  if (current) return current;
+  try {
+    localStorage.setItem(PLAYER_TOKEN_STORAGE_KEY, raw);
+  } catch {
+    // Ignore quota failure
+  }
+  return raw;
+}
+
+export async function sha256Hex(input: string): Promise<string | null> {
+  try {
+    if (typeof crypto === 'undefined' || !crypto.subtle?.digest) return null;
+    const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(input));
+    const arr = new Uint8Array(digest);
+    let hex = '';
+    for (let i = 0; i < arr.length; i++) {
+      hex += arr[i]!.toString(16).padStart(2, '0');
+    }
+    return hex;
+  } catch {
+    return null;
+  }
+}
+
+export function defaultDisplayNameFromHash(hex: string): string {
+  let suffix = '';
+  for (let i = 0; i < 4; i++) {
+    const byte = parseInt(hex.slice(i * 2, i * 2 + 2), 16) || 0;
+    suffix += HANDLE_ALPHABET[byte % HANDLE_ALPHABET.length]!;
+  }
+  return `Sand-${suffix}`;
+}
+
+export async function peekDisplayName(
+  save?: Pick<SaveData, 'playerDisplayName'>
+): Promise<string> {
+  const current = save?.playerDisplayName?.trim();
+  if (current) return current;
+  const token = getPlayerToken();
+  if (!token) return '';
+  const hash = await sha256Hex(token);
+  return hash ? defaultDisplayNameFromHash(hash) : '';
+}
+
+export async function getOrCreateDisplayName(
+  save?: Pick<SaveData, 'playerDisplayName'>
+): Promise<string> {
+  const current = save?.playerDisplayName?.trim();
+  if (current) return current;
+  const token = getOrCreatePlayerToken();
+  const hash = await sha256Hex(token);
+  return hash ? defaultDisplayNameFromHash(hash) : '';
+}
+
+export function resetSaveData(
+  options: { clearFeedback?: boolean; resetIdentity?: boolean } = {}
+): SaveData {
+  const prior = !options.resetIdentity ? loadSaveData() : null;
   const fresh = createDefaultSaveData();
+  if (prior?.playerDisplayName) {
+    fresh.playerDisplayName = prior.playerDisplayName;
+  }
   clearRunState();
   if (options.clearFeedback) {
     clearFeedbackHistory();
+  }
+  if (options.resetIdentity) {
+    clearPlayerToken();
   }
   writeSaveData(fresh);
   return fresh;
