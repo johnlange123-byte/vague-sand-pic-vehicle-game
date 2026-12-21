@@ -669,6 +669,11 @@ button {
   cursor: default;
 }
 
+.booster-btn:disabled .ios-btn-haptic-overlay,
+.has-ios-haptic:disabled .ios-btn-haptic-overlay {
+  pointer-events: none;
+}
+
 .booster-btn.is-active {
   background: var(--accent);
   border-color: var(--accent-hover);
@@ -1215,6 +1220,15 @@ button {
   transform: scale(0.97);
 }
 
+.haptic-test-btn.is-disabled {
+  opacity: 0.42;
+  cursor: default;
+}
+
+.haptic-test-btn.is-disabled:active {
+  transform: none;
+}
+
 .haptic-test-input {
   position: absolute;
   inset: 0;
@@ -1228,6 +1242,11 @@ button {
   cursor: pointer;
   touch-action: manipulation;
   -webkit-tap-highlight-color: transparent;
+}
+
+.haptic-test-input:disabled {
+  pointer-events: none;
+  cursor: default;
 }
 
 .switch-btn {

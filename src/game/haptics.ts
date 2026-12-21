@@ -92,10 +92,21 @@ export class HapticsEngine {
     this.pendingClickTap = false;
   }
 
+  clearPendingIosClickTap(): void {
+    this.pendingClickTap = false;
+  }
+
+  canTestTapHaptic(): boolean {
+    if (!this.enabled) return false;
+    if (this.isSupported()) return true;
+    if (this.isLikelyIosTouch()) return this.iosExperimentalEnabled;
+    return true;
+  }
+
   flushPendingIosClickTap(): void {
     if (!this.pendingClickTap) return;
     this.pendingClickTap = false;
-    this.triggerIosTap(true);
+    this.triggerIosTap(false);
   }
 
   private ensureIosSwitchTrigger(): HTMLLabelElement | null {
@@ -139,13 +150,13 @@ export class HapticsEngine {
     return label;
   }
 
-  private triggerIosTap(fromClick = false): void {
+  private triggerIosTap(deferToClick = true): void {
     if (!this.isIosSwitchFallbackActive()) return;
     const now = Date.now();
-    if (!fromClick && this.lastDirectTouchMs >= 0 && now - this.lastDirectTouchMs < 250) {
+    if (this.lastDirectTouchMs >= 0 && now - this.lastDirectTouchMs < 250) {
       return;
     }
-    if (!fromClick) {
+    if (deferToClick) {
       this.pendingClickTap = true;
     }
     try {
@@ -156,7 +167,11 @@ export class HapticsEngine {
     }
   }
 
-  private vibrate(pattern: number | number[], allowIosGestureFallback = false): void {
+  private vibrate(
+    pattern: number | number[],
+    allowIosGestureFallback = false,
+    deferIosToClick = true
+  ): void {
     if (!this.enabled) return;
     if (this.isSupported()) {
       try {
@@ -167,7 +182,7 @@ export class HapticsEngine {
       return;
     }
     if (allowIosGestureFallback) {
-      this.triggerIosTap();
+      this.triggerIosTap(deferIosToClick);
     }
   }
 
@@ -220,7 +235,15 @@ export class HapticsEngine {
   }
 
   tapDispatch(): void {
-    this.vibrate(12, true);
+    this.vibrate(12, true, true);
+  }
+
+  /**
+   * Immediate tap haptic for DOM click handlers outside the canvas so no
+   * deferred pendingClickTap leaks onto a later empty canvas tap.
+   */
+  tapClick(): void {
+    this.vibrate(12, true, false);
   }
 
   unblockChime(): void {

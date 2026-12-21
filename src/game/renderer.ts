@@ -254,6 +254,122 @@ export function getRoadHeightForCell(cellSize: number): number {
   return Math.max(48, ROAD_CURB_H * 2 + laneH * 2);
 }
 
+export interface ParkedVehicleOverlayBounds {
+  wsTop: number;
+  wsH: number;
+  wsBot: number;
+  roofTop: number;
+  roofBot: number;
+  acPods: Array<{ top: number; bottom: number; height: number }>;
+  arrowY: number;
+  arrowScale: number;
+  arrowTop: number;
+  arrowBot: number;
+  markY: number;
+  markR: number;
+  markTop: number;
+  markBot: number;
+}
+
+const ARROW_HALF_UNIT = 5.5;
+
+export function computeParkedVehicleOverlayBounds({
+  kind,
+  vw,
+  vh,
+  colorblindMarks,
+}: {
+  kind: 'car' | 'pickup' | 'bus';
+  vw: number;
+  vh: number;
+  colorblindMarks: boolean;
+}): ParkedVehicleOverlayBounds {
+  const y = -vh * 0.5;
+  const isCar = kind === 'car';
+  const isPickup = kind === 'pickup';
+  const isBus = kind === 'bus';
+
+  const wsTop = isCar
+    ? y + Math.max(4, vh * 0.17)
+    : isPickup
+      ? y + Math.max(3.5, vh * 0.14)
+      : y + 3.2;
+  const wsH = isCar
+    ? Math.max(4.0, vh * 0.135)
+    : isPickup
+      ? Math.max(4.0, vh * 0.125)
+      : Math.max(4.6, vh * 0.088);
+  const wsBot = wsTop + wsH;
+
+  const roofTop = isBus ? wsTop + wsH + 2 : wsBot;
+  const roofBot = isBus ? roofTop + (vh - (wsTop - y + wsH + 9)) : y + vh - 3.8;
+
+  const markR = vh < 24 ? 2.0 : Math.max(2.3, Math.min(3.4, vw * 0.19));
+  const markY = isBus ? y + vh * 0.58 : y + vh - markR - 1.9;
+  const markTop = markY - markR;
+  const markBot = markY + markR;
+
+  let arrowScale = Math.max(0.52, Math.min(1.05, vw / 24));
+  let arrowY = colorblindMarks
+    ? isPickup
+      ? y + vh * 0.62
+      : isCar
+        ? y + vh * 0.49
+        : y + vh * 0.42
+    : isPickup
+      ? y + vh * 0.70
+      : isCar
+        ? y + vh * 0.52
+        : y + vh * 0.49;
+
+  const minTop = wsBot + 1.0;
+  const maxBot = colorblindMarks ? markTop - 0.8 : y + vh - 2.4;
+  const avail = maxBot - minTop;
+  if (2 * ARROW_HALF_UNIT * arrowScale > avail) {
+    arrowScale = Math.max(0.32, avail / 11.4);
+  }
+  const halfH = ARROW_HALF_UNIT * arrowScale;
+  arrowY = Math.max(minTop + halfH, Math.min(maxBot - halfH, arrowY));
+
+  const arrowHalfH = ARROW_HALF_UNIT * arrowScale;
+  const arrowTop = arrowY - arrowHalfH;
+  const arrowBot = arrowY + arrowHalfH;
+
+  const acPods: Array<{ top: number; bottom: number; height: number }> = [];
+  if (isBus && vw >= 16 && vh >= 52) {
+    const hatchH = Math.max(5.0, vh * 0.12);
+    const frontPodTop = Math.max(roofTop + 1.4, y + vh * 0.21);
+    const rearPodTop = Math.min(roofBot - hatchH - 1.4, y + vh * 0.68);
+    const frontClear = frontPodTop >= roofTop + 0.8 && frontPodTop + hatchH <= arrowTop - 0.6;
+    const rearClear =
+      rearPodTop + hatchH <= roofBot - 0.8 &&
+      rearPodTop >= (colorblindMarks ? markBot + 0.6 : arrowBot + 0.6);
+    if (frontClear && rearClear) {
+      acPods.push(
+        { top: frontPodTop, bottom: frontPodTop + hatchH, height: hatchH },
+        { top: rearPodTop, bottom: rearPodTop + hatchH, height: hatchH }
+      );
+    }
+  }
+
+  return {
+    wsTop,
+    wsH,
+    wsBot,
+    roofTop,
+    roofBot,
+    acPods,
+    arrowY,
+    arrowScale,
+    arrowTop,
+    arrowBot,
+    markY,
+    markR,
+    markTop,
+    markBot,
+  };
+}
+
 export function computeStageExitPads(
   layout: StageLayout,
   cols: number,
@@ -1394,6 +1510,12 @@ export class GameRenderer {
     const onRoad = fillRatio !== undefined;
     const isCream = bus.color === 7;
     const lampFill = isCream ? '#F2EBDA' : '#FBF7EC';
+    const overlayBounds = computeParkedVehicleOverlayBounds({
+      kind: bus.kind,
+      vw,
+      vh,
+      colorblindMarks,
+    });
 
     ctx.save();
     ctx.translate(cx, cy);
@@ -1738,9 +1860,10 @@ export class GameRenderer {
           ctx.stroke();
 
           const hatchW = Math.max(6, vw * 0.54);
-          const hatchH = Math.max(5.0, vh * 0.12);
           const hx = -hatchW * 0.5;
-          for (const hy of [y + vh * 0.21, y + vh * 0.68]) {
+          for (const pod of overlayBounds.acPods) {
+            const hy = pod.top;
+            const hatchH = pod.height;
             ctx.fillStyle = isCream ? 'rgba(31, 28, 24, 0.12)' : 'rgba(252, 251, 248, 0.22)';
             ctx.strokeStyle = isCream ? 'rgba(31, 28, 24, 0.22)' : 'rgba(31, 28, 24, 0.18)';
             ctx.lineWidth = 0.85;
@@ -1764,18 +1887,7 @@ export class GameRenderer {
 
       // Direction arrow on parked vehicles (centered cleanly in open roof/bed without overlapping windshields or marks)
       if (!onRoad && tarpAlpha < 0.85) {
-        const arrowScale = Math.max(0.52, Math.min(1.05, vw / 24));
-        const arrowY = colorblindMarks
-          ? isPickup
-            ? y + vh * 0.62
-            : isCar
-              ? y + vh * 0.49
-              : y + vh * 0.42
-          : isPickup
-            ? y + vh * 0.70
-            : isCar
-              ? y + vh * 0.52
-              : y + vh * 0.49;
+        const { arrowScale, arrowY, markR, markY } = overlayBounds;
         const arrowAlpha = (unblocked ? 1 : 0.72) * (1 - tarpAlpha * 0.7);
         const arrowColor = isPickup ? '#FCFBF8' : def.inkHex;
         if (isPickup) {
@@ -1798,9 +1910,6 @@ export class GameRenderer {
         );
 
         if (colorblindMarks) {
-          const markR =
-            vh < 24 ? 2.0 : Math.max(2.3, Math.min(3.4, vw * 0.19));
-          const markY = isBus ? y + vh * 0.58 : y + vh - markR - 1.9;
           const isLightBody = bus.color === 3 || isCream;
           this.drawColorMark(
             ctx,

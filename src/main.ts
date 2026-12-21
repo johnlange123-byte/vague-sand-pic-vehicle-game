@@ -182,7 +182,7 @@ app.innerHTML = `
       </div>
 
       <div class="menu-actions">
-        <button type="button" class="menu-primary-btn" id="btn-menu-play">Start level 1</button>
+        <button type="button" class="menu-primary-btn" id="btn-menu-play"><span id="menu-play-label">Start level 1</span></button>
         <button type="button" class="menu-daily-btn" id="btn-menu-daily">
           <span class="menu-daily-left">
             ${ICONS.calendar}
@@ -609,6 +609,7 @@ const menuStageName = el('menu-stage-name');
 const menuStageBadge = el('menu-stage-badge');
 const menuPreviewCanvas = el<HTMLCanvasElement>('menu-preview-canvas');
 const btnMenuPlay = el<HTMLButtonElement>('btn-menu-play');
+const menuPlayLabel = el<HTMLSpanElement>('menu-play-label');
 const btnMenuDaily = el<HTMLButtonElement>('btn-menu-daily');
 const menuDailyLabel = el('menu-daily-label');
 const menuDailyMeta = el('menu-daily-meta');
@@ -681,9 +682,10 @@ const modalSettings = el('modal-settings');
 const btnCloseSettings = el<HTMLButtonElement>('btn-close-settings');
 const swHaptics = el<HTMLButtonElement>('sw-haptics');
 const swIosHaptics = el<HTMLButtonElement>('sw-ios-haptics');
+const lblTestIosHaptic = el<HTMLLabelElement>('lbl-test-ios-haptic');
 const btnTestIosHaptic = el<HTMLInputElement>('btn-test-ios-haptic');
 const iosLotHaptic = el<HTMLInputElement>('ios-lot-haptic');
-const iosButtonOverlays: HTMLInputElement[] = [];
+const iosButtonOverlays: Array<{ btn: HTMLButtonElement; ov: HTMLInputElement }> = [];
 const swReducedMotion = el<HTMLButtonElement>('sw-reduced-motion');
 const swColorblind = el<HTMLButtonElement>('sw-colorblind');
 const swIronman = el<HTMLButtonElement>('sw-ironman');
@@ -892,9 +894,21 @@ function syncIosLotOverlay(layoutArg?: ReturnType<typeof renderer.getLayout>): v
     iosLotHaptic.style.height = `${height}px`;
   }
   const showBtnOverlays = haptics.isIosSwitchFallbackActive() && haptics.isLikelyIosTouch();
-  for (const ov of iosButtonOverlays) {
-    ov.hidden = !showBtnOverlays;
+  for (const { btn, ov } of iosButtonOverlays) {
+    const disabled = btn.disabled;
+    ov.disabled = disabled;
+    ov.hidden = !showBtnOverlays || disabled;
   }
+}
+
+function openModal(modal: HTMLElement): void {
+  modal.hidden = false;
+  syncIosLotOverlay();
+}
+
+function closeModal(modal: HTMLElement): void {
+  modal.hidden = true;
+  syncIosLotOverlay();
 }
 
 function attachIosButtonSwitchOverlay(btn: HTMLButtonElement): void {
@@ -906,17 +920,27 @@ function attachIosButtonSwitchOverlay(btn: HTMLButtonElement): void {
   ov.setAttribute('aria-hidden', 'true');
   ov.tabIndex = -1;
   ov.className = 'ios-btn-haptic-overlay';
-  ov.hidden = !haptics.isIosSwitchFallbackActive();
-  ov.addEventListener('pointerdown', () => {
+  ov.disabled = btn.disabled;
+  ov.hidden = !haptics.isIosSwitchFallbackActive() || btn.disabled;
+  ov.addEventListener('pointerdown', (e) => {
+    if (btn.disabled) {
+      e.preventDefault();
+      e.stopPropagation();
+      return;
+    }
     haptics.markDirectIosTouchHandled();
   });
   ov.addEventListener('click', (e) => {
     e.stopPropagation();
+    if (btn.disabled) {
+      e.preventDefault();
+      return;
+    }
     haptics.markDirectIosTouchHandled();
     btn.click();
   });
   btn.appendChild(ov);
-  iosButtonOverlays.push(ov);
+  iosButtonOverlays.push({ btn, ov });
 }
 
 function resizeCanvas(): void {
@@ -993,7 +1017,7 @@ function syncMenuScreen(): void {
   if (inProgress) {
     menuStageBadge.textContent = `Paused · ${pct}%`;
     menuStageBadge.classList.add('is-paused');
-    btnMenuPlay.textContent = engine.level.dailyDate
+    menuPlayLabel.textContent = engine.level.dailyDate
       ? 'Resume daily'
       : engine.level.isCustom
         ? 'Resume custom stage'
@@ -1006,7 +1030,7 @@ function syncMenuScreen(): void {
         : save.completedLevels.includes(engine.level.id));
     menuStageBadge.textContent = isCleared ? 'Cleared' : 'Ready';
     menuStageBadge.classList.remove('is-paused');
-    btnMenuPlay.textContent = engine.level.dailyDate
+    menuPlayLabel.textContent = engine.level.dailyDate
       ? 'Play daily'
       : save.highestUnlocked > 1 && engine.level.id === save.highestUnlocked
         ? `Continue level ${engine.level.id}`
@@ -1092,6 +1116,9 @@ function syncSettingsUi(): void {
 
   haptics.setEnabled(save.hapticsEnabled);
   haptics.setIosExperimentalEnabled(save.iosHapticsEnabled);
+  const testEnabled = haptics.canTestTapHaptic();
+  btnTestIosHaptic.disabled = !testEnabled;
+  lblTestIosHaptic.classList.toggle('is-disabled', !testEnabled);
   engine.reducedMotion = save.reducedMotion;
   canvasDirty = true;
   syncIosLotOverlay();
@@ -1390,7 +1417,6 @@ function renderPersonalScoresList(): void {
     row.append(left, right);
     row.addEventListener('click', () => {
       loadAndStartLevel(getLevel(id));
-      modalScores.hidden = true;
     });
     scoresList.appendChild(row);
   }
@@ -1442,7 +1468,6 @@ function renderDailyScoresList(): void {
     row.append(left, right);
     row.addEventListener('click', () => {
       loadAndStartLevel(getDailyLevel(dateKey));
-      modalScores.hidden = true;
     });
     dailyScoresList.appendChild(row);
   }
@@ -1706,6 +1731,7 @@ function syncHud(): void {
     modalWin.hidden = true;
     modalGridlock.hidden = true;
   }
+  syncIosLotOverlay();
 }
 
 function loadAndStartLevel(def: LevelDef): void {
@@ -1713,6 +1739,11 @@ function loadAndStartLevel(def: LevelDef): void {
   hasStartedRun = true;
   menuOpen = false;
   screenMenu.hidden = true;
+  modalWin.hidden = true;
+  modalGridlock.hidden = true;
+  modalLevels.hidden = true;
+  modalPhoto.hidden = true;
+  modalScores.hidden = true;
   clearRunState();
   if (!def.isCustom && !def.dailyDate) {
     save.currentLevelId = def.id;
@@ -1785,7 +1816,6 @@ function renderLevelGrid(): void {
       btn.append(top, nameSpan);
       btn.addEventListener('click', () => {
         loadAndStartLevel(getLevel(m.id));
-        modalLevels.hidden = true;
       });
       grid.appendChild(btn);
     }
@@ -1843,6 +1873,7 @@ function handleStageTap(clientX: number, clientY: number): void {
 }
 
 canvas.addEventListener('pointerdown', (e) => {
+  haptics.clearPendingIosClickTap();
   handleStageTap(e.clientX, e.clientY);
 });
 
@@ -1858,46 +1889,44 @@ iosLotHaptic.addEventListener('pointerdown', (e) => {
 // Escape closes utility modals
 window.addEventListener('keydown', (e) => {
   if (e.key !== 'Escape') return;
-  if (!modalFeedback.hidden) modalFeedback.hidden = true;
-  else if (!modalPhoto.hidden) modalPhoto.hidden = true;
-  else if (!modalSettings.hidden) modalSettings.hidden = true;
-  else if (!modalScores.hidden) modalScores.hidden = true;
-  else if (!modalLevels.hidden) modalLevels.hidden = true;
+  if (!modalFeedback.hidden) closeModal(modalFeedback);
+  else if (!modalPhoto.hidden) closeModal(modalPhoto);
+  else if (!modalSettings.hidden) closeModal(modalSettings);
+  else if (!modalScores.hidden) closeModal(modalScores);
+  else if (!modalLevels.hidden) closeModal(modalLevels);
 });
 
 // Home Menu actions
 btnMenuPlay.addEventListener('click', () => {
-  haptics.tapDispatch();
+  haptics.tapClick();
   closeMenuAndPlay();
 });
 
 btnMenuDaily.addEventListener('click', () => {
-  haptics.tapDispatch();
+  haptics.tapClick();
   loadAndStartLevel(getDailyLevel());
 });
 
 btnMenuLevels.addEventListener('click', () => {
   renderLevelGrid();
-  modalLevels.hidden = false;
+  openModal(modalLevels);
 });
 
 btnEndlessNext.addEventListener('click', () => {
   const endlessStart = Math.max(CAMPAIGN_LEVEL_COUNT + 1, save.highestUnlocked);
   loadAndStartLevel(getLevel(endlessStart));
-  modalLevels.hidden = true;
 });
 
 btnMenuPhoto.addEventListener('click', () => {
-  modalPhoto.hidden = false;
+  openModal(modalPhoto);
 });
 
 btnMenuScores.addEventListener('click', () => {
   renderScoresModal();
-  modalScores.hidden = false;
+  openModal(modalScores);
 });
 
 btnScoresPlayDaily.addEventListener('click', () => {
-  modalScores.hidden = true;
   loadAndStartLevel(getDailyLevel());
 });
 
@@ -1923,7 +1952,7 @@ btnMenuSettings.addEventListener('click', () => {
   handleFeedback.textContent = '';
   handleFeedback.className = 'handle-feedback';
   syncSettingsUi();
-  modalSettings.hidden = false;
+  openModal(modalSettings);
 });
 
 let feedbackCategory: FeedbackCategory = 'idea';
@@ -1966,19 +1995,19 @@ function openFeedbackModal(): void {
   feedbackContextChip.textContent = `${stageText} · ${fbCtx.clearedPercent}% · ${fbCtx.viewport}`;
   renderFeedbackHistory();
   syncFeedbackForm();
-  modalFeedback.hidden = false;
+  openModal(modalFeedback);
 }
 
 btnMenuFeedback.addEventListener('click', openFeedbackModal);
 btnSettingsFeedback.addEventListener('click', () => {
-  modalSettings.hidden = true;
+  closeModal(modalSettings);
   openFeedbackModal();
 });
 btnCloseFeedback.addEventListener('click', () => {
-  modalFeedback.hidden = true;
+  closeModal(modalFeedback);
 });
 modalFeedback.addEventListener('click', (e) => {
-  if (e.target === modalFeedback) modalFeedback.hidden = true;
+  if (e.target === modalFeedback) closeModal(modalFeedback);
 });
 
 wireSegmentedGroup('feedback-cat-seg', 'cat', (val) => {
@@ -2000,9 +2029,9 @@ btnFeedbackSend.addEventListener('click', async () => {
     feedbackTextarea.value = '';
     syncFeedbackForm();
     renderFeedbackHistory();
-    haptics.tapDispatch();
+    haptics.tapClick();
     showToast(result.unverified ? 'Feedback queued — thank you' : 'Feedback sent — thank you');
-    modalFeedback.hidden = true;
+    closeModal(modalFeedback);
   } else {
     saveFeedbackHistory({ ...payload, deliveryStatus: 'fallback' });
     window.open(buildGitHubIssueUrl(payload), '_blank', 'noopener,noreferrer');
@@ -2029,39 +2058,39 @@ btnFeedbackGithub.addEventListener('click', () => {
 
 btnMenuExit.addEventListener('click', () => {
   returnToMenuReset();
-  haptics.tapDispatch();
+  haptics.tapClick();
   showToast('Returned to main menu');
 });
 
 // Top bar actions
 btnMenu.addEventListener('click', () => {
-  haptics.tapDispatch();
+  haptics.tapClick();
   openMenuScreen();
 });
 
 btnLevels.addEventListener('click', () => {
   renderLevelGrid();
-  modalLevels.hidden = false;
+  openModal(modalLevels);
 });
 btnCloseLevels.addEventListener('click', () => {
-  modalLevels.hidden = true;
+  closeModal(modalLevels);
 });
 modalLevels.addEventListener('click', (e) => {
-  if (e.target === modalLevels) modalLevels.hidden = true;
+  if (e.target === modalLevels) closeModal(modalLevels);
 });
 
 btnCloseScores.addEventListener('click', () => {
-  modalScores.hidden = true;
+  closeModal(modalScores);
 });
 modalScores.addEventListener('click', (e) => {
-  if (e.target === modalScores) modalScores.hidden = true;
+  if (e.target === modalScores) closeModal(modalScores);
 });
 
 btnCloseSettings.addEventListener('click', () => {
-  modalSettings.hidden = true;
+  closeModal(modalSettings);
 });
 modalSettings.addEventListener('click', (e) => {
-  if (e.target === modalSettings) modalSettings.hidden = true;
+  if (e.target === modalSettings) closeModal(modalSettings);
 });
 
 // Settings toggles & safe reset
@@ -2069,20 +2098,21 @@ swHaptics.addEventListener('click', () => {
   save.hapticsEnabled = !save.hapticsEnabled;
   writeSaveData(save);
   syncSettingsUi();
-  if (save.hapticsEnabled) haptics.tapDispatch();
+  if (save.hapticsEnabled) haptics.tapClick();
 });
 
 swIosHaptics.addEventListener('click', () => {
   save.iosHapticsEnabled = !save.iosHapticsEnabled;
   writeSaveData(save);
   syncSettingsUi();
-  if (save.hapticsEnabled && save.iosHapticsEnabled) haptics.tapDispatch();
+  if (save.hapticsEnabled && save.iosHapticsEnabled) haptics.tapClick();
 });
 
 btnTestIosHaptic.addEventListener('change', () => {
+  if (btnTestIosHaptic.disabled || !haptics.canTestTapHaptic()) return;
   haptics.markDirectIosTouchHandled();
   if (haptics.isSupported() || !haptics.isLikelyIosTouch()) {
-    haptics.tapDispatch();
+    haptics.tapClick();
   }
   showToast('Tap haptic sent');
 });
@@ -2151,7 +2181,7 @@ btnSaveHandle.addEventListener('click', async () => {
     handleFeedback.textContent =
       count > 0 ? `Updated handle on ${count} score${count === 1 ? '' : 's'}.` : 'Handle saved.';
     handleFeedback.className = 'handle-feedback is-ok';
-    haptics.tapDispatch();
+    haptics.tapClick();
   } else if (res.errorKind === 'invalid') {
     handleFeedback.textContent = res.error ?? 'Handle not allowed.';
     handleFeedback.className = 'handle-feedback is-error';
@@ -2167,7 +2197,7 @@ btnSaveHandle.addEventListener('click', async () => {
 btnCopySaveCode.addEventListener('click', async () => {
   const code = encodeSaveCode(save);
   if (await copyText(code)) {
-    haptics.tapDispatch();
+    haptics.tapClick();
     showToast('Save code copied');
     return;
   }
@@ -2204,7 +2234,7 @@ btnLoadSaveCode.addEventListener('click', () => {
   }
   syncHud();
   syncMenuScreen();
-  haptics.tapDispatch();
+  haptics.tapClick();
   showToast(`Loaded progress up to Level ${save.highestUnlocked}`);
 });
 
@@ -2226,7 +2256,7 @@ btnResetConfirm.addEventListener('click', () => {
   engine.loadLevel(getLevel(1), { ironman: Boolean(save.ironmanMode) });
   syncStageMetrics();
   syncHud();
-  modalSettings.hidden = true;
+  closeModal(modalSettings);
   openMenuScreen();
   showToast('Progress reset');
 });
@@ -2236,7 +2266,7 @@ btnRestart.addEventListener('click', () => {
   clearRunState();
   engine.loadLevel(engine.level, { ironman: Boolean(save.ironmanMode) });
   syncStageMetrics();
-  haptics.tapDispatch();
+  haptics.tapClick();
   syncHud();
 });
 
@@ -2344,10 +2374,10 @@ function rebuildPhotoPreview(): void {
 }
 
 btnClosePhoto.addEventListener('click', () => {
-  modalPhoto.hidden = true;
+  closeModal(modalPhoto);
 });
 modalPhoto.addEventListener('click', (e) => {
-  if (e.target === modalPhoto) modalPhoto.hidden = true;
+  if (e.target === modalPhoto) closeModal(modalPhoto);
 });
 btnPickPhoto.addEventListener('click', () => {
   photoFileInput.click();
@@ -2391,7 +2421,6 @@ wireSegmentedGroup('photo-diff-seg', 'diff', (val) => {
 btnPlayPhoto.addEventListener('click', () => {
   if (!generatedPhotoLevel) return;
   loadAndStartLevel(generatedPhotoLevel);
-  modalPhoto.hidden = true;
 });
 
 // Animation loop (pauses both physics and canvas rendering while opaque Home Menu or modal is open)

@@ -45,7 +45,12 @@ import {
   rebalanceAndShuffleParkedBuses,
 } from '../parkingLot';
 import { imageDataToSandLevel } from '../photoToLevel';
-import { computeStageExitPads, computeStageLayout } from '../renderer';
+import {
+  computeParkedVehicleOverlayBounds,
+  computeStageExitPads,
+  computeStageLayout,
+  getVehicleCellGutter,
+} from '../renderer';
 import { SAND_HEIGHT, SAND_WIDTH, SandGrid } from '../sandGrid';
 import { verifyLevelSolvable } from '../solver';
 import {
@@ -1892,5 +1897,121 @@ describe('Wave 1+2 regressions, adversarial bounds, and competitive foundation',
     expect(Math.min(...pickups.map((b) => b.capacity))).toBeGreaterThan(
       Math.max(...cars.map((b) => b.capacity))
     );
+  });
+
+  it('prevents non-canvas click taps from leaving a phantom pendingClickTap and gates test haptic availability', () => {
+    const clickSpy = vi.fn();
+    const fakeWrap = { style: { cssText: '' }, setAttribute: vi.fn(), appendChild: vi.fn() };
+    const fakeInput = {
+      type: '',
+      id: '',
+      tabIndex: 0,
+      setAttribute: vi.fn(),
+    };
+    const fakeLabel = { htmlFor: '', setAttribute: vi.fn(), click: clickSpy };
+    const fakeBody = { contains: () => true, appendChild: vi.fn() };
+    const origDocument = globalThis.document;
+    const origNavigator = globalThis.navigator;
+    vi.stubGlobal('document', {
+      body: fakeBody,
+      getElementById: () => fakeInput,
+      querySelector: () => fakeLabel,
+      createElement: (tag: string) =>
+        tag === 'label' ? fakeLabel : tag === 'input' ? fakeInput : fakeWrap,
+    });
+    vi.stubGlobal('navigator', {
+      userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_4 like Mac OS X)',
+      platform: 'iPhone',
+      maxTouchPoints: 5,
+    });
+
+    try {
+      const h = new HapticsEngine(true, true);
+      expect(h.canTestTapHaptic()).toBe(true);
+
+      // Non-canvas click (e.g. btnRestart) fires immediately without queuing a phantom canvas click tap
+      h.tapClick();
+      expect(clickSpy).toHaveBeenCalledTimes(1);
+      h.flushPendingIosClickTap();
+      expect(clickSpy).toHaveBeenCalledTimes(1);
+
+      // Direct-touch dedup still suppresses duplicate overlaid button click
+      clickSpy.mockClear();
+      h.markDirectIosTouchHandled(Date.now());
+      h.tapClick();
+      expect(clickSpy).not.toHaveBeenCalled();
+
+      // Pointerdown tap cleared by a fresh pointerdown does not replay on next click
+      clickSpy.mockClear();
+      h.markDirectIosTouchHandled(Date.now() - 1000);
+      h.tapDispatch();
+      expect(clickSpy).toHaveBeenCalledTimes(1);
+      h.clearPendingIosClickTap();
+      h.flushPendingIosClickTap();
+      expect(clickSpy).toHaveBeenCalledTimes(1);
+
+      // canTestTapHaptic tracks both master and experimental iOS toggles
+      h.setIosExperimentalEnabled(false);
+      expect(h.canTestTapHaptic()).toBe(false);
+      h.setIosExperimentalEnabled(true);
+      h.setEnabled(false);
+      expect(h.canTestTapHaptic()).toBe(false);
+    } finally {
+      vi.stubGlobal('document', origDocument);
+      vi.stubGlobal('navigator', origNavigator);
+    }
+  });
+
+  it('keeps parked vehicle arrows, colorblind marks, and bus AC pods non-overlapping for cellSize 12..34', () => {
+    const cellSizes = [12, 13, 14, 15, 16, 18, 20, 24, 30, 34];
+    for (const cellSize of cellSizes) {
+      const gutter = getVehicleCellGutter(cellSize);
+      const w = Math.max(10, cellSize - gutter);
+      for (const kind of ['car', 'pickup', 'bus'] as const) {
+        const length = kind === 'bus' ? 3 : 2;
+        const h = Math.max(18, cellSize * length - gutter);
+        const inset = kind === 'car' ? Math.max(1.2, Math.round(w * 0.08)) : kind === 'pickup' ? 0.5 : 0;
+        const vw = Math.max(10, w - inset * 2);
+        const vh = Math.max(18, h - inset * 2);
+        const bodyBot = vh * 0.5;
+        for (const colorblindMarks of [false, true]) {
+          const b = computeParkedVehicleOverlayBounds({ kind, vw, vh, colorblindMarks });
+          expect(
+            b.arrowTop,
+            `${kind} cellSize=${cellSize} cb=${colorblindMarks} arrowTop vs wsBot`
+          ).toBeGreaterThanOrEqual(b.wsBot + 0.6);
+
+          if (colorblindMarks) {
+            expect(
+              b.arrowBot,
+              `${kind} cellSize=${cellSize} arrowBot vs markTop`
+            ).toBeLessThanOrEqual(b.markTop - 0.3);
+            expect(
+              b.markBot,
+              `${kind} cellSize=${cellSize} markBot vs bodyBot`
+            ).toBeLessThanOrEqual(bodyBot - 0.5);
+          }
+
+          if (kind === 'bus') {
+            for (const pod of b.acPods) {
+              expect(
+                pod.top,
+                `bus cellSize=${cellSize} cb=${colorblindMarks} pod.top vs roofTop`
+              ).toBeGreaterThanOrEqual(b.roofTop + 0.8);
+              expect(
+                pod.bottom,
+                `bus cellSize=${cellSize} cb=${colorblindMarks} pod.bottom vs roofBot`
+              ).toBeLessThanOrEqual(b.roofBot - 0.8);
+              const overlapsArrow = pod.bottom > b.arrowTop && pod.top < b.arrowBot;
+              expect(overlapsArrow, `bus cellSize=${cellSize} cb=${colorblindMarks} pod overlaps arrow`).toBe(false);
+              if (colorblindMarks) {
+                const overlapsMark = pod.bottom > b.markTop && pod.top < b.markBot;
+                expect(overlapsMark, `bus cellSize=${cellSize} pod overlaps mark`).toBe(false);
+              }
+            }
+          }
+        }
+      }
+    }
   });
 });
