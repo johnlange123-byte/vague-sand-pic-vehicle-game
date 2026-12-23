@@ -8,17 +8,47 @@ import {
   encodeSandRle,
   encodeSaveCode,
   hasSaveChanged,
+  loadRunState,
   medalRank,
   mergeSaveData,
   parseSaveData,
+  RUN_STORAGE_KEY,
 } from '../../ui/storage';
 import { computeNextDailyStreak } from '../../ui/winController';
 import { GameEngine } from '../engine';
 import { HapticsEngine } from '../haptics';
-import { getLevel } from '../levels';
 import { getColorMarkShape } from '../palette';
 import { checkBusPath } from '../parkingLot';
-import { DAILY_LEVEL_ID_BASE, PALETTE_COUNT, SAVE_SCHEMA_VERSION } from '../types';
+import { SAND_HEIGHT, SAND_WIDTH } from '../sandGrid';
+import { DAILY_LEVEL_ID_BASE, type LevelDef, PALETTE_COUNT, SAVE_SCHEMA_VERSION } from '../types';
+
+function makeFast320x248Fixture(id: number, bandHeight: number): LevelDef {
+  const sandCells = new Uint8Array(SAND_WIDTH * SAND_HEIGHT);
+  for (let y = 0; y < SAND_HEIGHT; y++) {
+    const color = 1 + (Math.floor(y / bandHeight) % PALETTE_COUNT);
+    sandCells.fill(color, y * SAND_WIDTH, (y + 1) * SAND_WIDTH);
+  }
+  const colorCounts = new Array<number>(PALETTE_COUNT + 1).fill(0);
+  for (let i = 0; i < sandCells.length; i++) colorCounts[sandCells[i]!]!++;
+  const buses = [
+    { id: 'b1', x: 0, y: 0, length: 2 as const, dir: 'N' as const, color: 1, capacity: colorCounts[1]!, kind: 'car' as const },
+    { id: 'b2', x: 2, y: 0, length: 2 as const, dir: 'N' as const, color: 2, capacity: colorCounts[2]!, kind: 'car' as const },
+    { id: 'b3', x: 4, y: 0, length: 2 as const, dir: 'N' as const, color: 3, capacity: colorCounts[3]!, kind: 'car' as const },
+    { id: 'b4', x: 0, y: 2, length: 2 as const, dir: 'S' as const, color: 4, capacity: colorCounts[4]!, kind: 'car' as const },
+    { id: 'b5', x: 2, y: 2, length: 2 as const, dir: 'S' as const, color: 5, capacity: colorCounts[5]!, kind: 'car' as const },
+    { id: 'b6', x: 4, y: 2, length: 2 as const, dir: 'S' as const, color: 6, capacity: colorCounts[6]!, kind: 'car' as const },
+    { id: 'b7', x: 6, y: 0, length: 2 as const, dir: 'N' as const, color: 7, capacity: colorCounts[7]!, kind: 'car' as const },
+  ];
+  return {
+    id,
+    name: `Fixture ${id}`,
+    width: SAND_WIDTH,
+    height: SAND_HEIGHT,
+    sandCells,
+    buses,
+    config: { cols: 8, rows: 4, colorCount: PALETTE_COUNT, maxDockSlots: 5 },
+  };
+}
 
 describe('Storage, SAND1 codes, feedback, and colorblind marks', () => {
   it('migrates legacy v1 save payloads cleanly with defaults for Scores & Settings', () => {
@@ -99,14 +129,14 @@ describe('Storage, SAND1 codes, feedback, and colorblind marks', () => {
   });
 
   it('compresses 320x248 sand with RLE, exports/restores active runs, and detects board clear immediately', () => {
-    const lv1 = getLevel(1);
+    const lv1 = makeFast320x248Fixture(1, 36);
     const rle1 = encodeSandRle(lv1.sandCells);
     expect(rle1.length).toBeLessThan(100_000);
     const decoded1 = decodeSandRle(rle1, lv1.width * lv1.height);
     expect(decoded1).not.toBeNull();
     expect(Array.from(decoded1!)).toEqual(Array.from(lv1.sandCells));
 
-    const lv63 = getLevel(63);
+    const lv63 = makeFast320x248Fixture(63, 12);
     const rle63 = encodeSandRle(lv63.sandCells);
     expect(rle63.length).toBeLessThan(100_000);
 
@@ -140,7 +170,7 @@ describe('Storage, SAND1 codes, feedback, and colorblind marks', () => {
     expect(exported!.maxRoadSlots).toBe(6);
 
     // Restore into a fresh GameEngine instance
-    const resumed = new GameEngine(getLevel(1), new HapticsEngine(false));
+    const resumed = new GameEngine(makeFast320x248Fixture(1, 36), new HapticsEngine(false));
     expect(resumed.restoreRunState(exported!)).toBe(true);
     expect(Array.from(resumed.sand.cells)).toEqual(Array.from(engine.sand.cells));
     expect(resumed.parkedBuses).toEqual(engine.parkedBuses);
@@ -174,7 +204,7 @@ describe('Storage, SAND1 codes, feedback, and colorblind marks', () => {
     expect(resumed.status).toBe('playing');
     expect(resumed.isBoardCleared()).toBe(true);
     expect(resumed.undo()).toBe(false);
-  }, 15_000);
+  });
 
   it('round-trips SAND1 save codes, merges save progress monotonically, and detects in-app WebViews', () => {
     const a = parseSaveData(
@@ -354,6 +384,120 @@ describe('Storage, SAND1 codes, feedback, and colorblind marks', () => {
       })
     );
     expect(legacy.perfectLevels).toEqual([1]);
+  });
+
+  it('detects equal-length level-ID array differences in hasSaveChanged', () => {
+    const base = {
+      ...createDefaultSaveData(),
+      completedLevels: [1, 2],
+      perfectLevels: [1, 2],
+      ironmanClearedLevels: [1, 2],
+    };
+    expect(hasSaveChanged(base, { ...base, completedLevels: [1, 3] })).toBe(true);
+    expect(hasSaveChanged(base, { ...base, perfectLevels: [1, 4] })).toBe(true);
+    expect(hasSaveChanged(base, { ...base, ironmanClearedLevels: [1, 5] })).toBe(true);
+    expect(
+      hasSaveChanged(base, {
+        ...base,
+        completedLevels: [2, 1],
+        perfectLevels: [2, 1],
+        ironmanClearedLevels: [2, 1],
+      })
+    ).toBe(false);
+  });
+
+  it('validates and normalizes SavedRunState identically via engineRunState single source', () => {
+    const mem = new Map<string, string>();
+    const prevLS = (globalThis as { localStorage?: Storage }).localStorage;
+    Object.defineProperty(globalThis, 'localStorage', {
+      configurable: true,
+      value: {
+        getItem: (k: string) => mem.get(k) ?? null,
+        setItem: (k: string, v: string) => {
+          mem.set(k, v);
+        },
+        removeItem: (k: string) => {
+          mem.delete(k);
+        },
+        clear: () => mem.clear(),
+        key: (i: number) => Array.from(mem.keys())[i] ?? null,
+        get length() {
+          return mem.size;
+        },
+      },
+    });
+    try {
+      const sampleBus = {
+        id: 'b1',
+        x: 0,
+        y: 0,
+        length: 2,
+        dir: 'N',
+        color: 1,
+        capacity: 100,
+        kind: 'car',
+      };
+      // Optional FX fields omitted, progress/slots/boosters slightly out-of-range -> normalize, do NOT drop
+      mem.set(
+        RUN_STORAGE_KEY,
+        JSON.stringify({
+          levelId: 1,
+          width: 40,
+          height: 40,
+          sandRle: '1:1600',
+          parkedBuses: [],
+          exitingVehicles: [
+            { bus: sampleBus, mode: 'drive', progress: 1.5, duration: 0.4, distanceCells: 4, lastPuffProgress: 0 },
+          ],
+          roadVehicles: [
+            { id: 'b1', bus: sampleBus, roadX: 0.5, filled: 20, completed: false },
+          ],
+          boosters: { lift: -1, extraSlot: 2, shuffle: 2 },
+          maxRoadSlots: 8,
+          extraSlotsUsed: 3,
+          moves: 1,
+          elapsedSeconds: Number.NaN,
+          initialGrains: 1600,
+        })
+      );
+      const loaded = loadRunState();
+      expect(loaded).not.toBeNull();
+      expect(loaded!.exitingVehicles[0]!.progress).toBe(1);
+      expect(loaded!.roadVehicles[0]!.vacuumTimer).toBe(0);
+      expect(loaded!.roadVehicles[0]!.pourStrength).toBe(0);
+      expect(loaded!.roadVehicles[0]!.laneProgress).toBe(0);
+      expect(loaded!.boosters.lift).toBe(0);
+      expect(loaded!.extraSlotsUsed).toBe(2);
+
+      // Truly invalid structural payloads are still rejected
+      mem.set(RUN_STORAGE_KEY, JSON.stringify({ levelId: 0, width: 40, height: 40, sandRle: '1:1600' }));
+      expect(loadRunState()).toBeNull();
+      mem.set(
+        RUN_STORAGE_KEY,
+        JSON.stringify({
+          levelId: 1,
+          width: 40,
+          height: 40,
+          sandRle: '',
+          parkedBuses: [],
+          exitingVehicles: [],
+          roadVehicles: [],
+          boosters: { lift: 2, extraSlot: 2, shuffle: 2 },
+          maxRoadSlots: 5,
+          extraSlotsUsed: 0,
+          moves: 1,
+          elapsedSeconds: 1,
+          initialGrains: 1600,
+        })
+      );
+      expect(loadRunState()).toBeNull();
+    } finally {
+      if (prevLS === undefined) {
+        delete (globalThis as { localStorage?: Storage }).localStorage;
+      } else {
+        Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: prevLS });
+      }
+    }
   });
 
 });

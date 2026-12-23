@@ -1,16 +1,12 @@
-import { isValidBus } from '../game/engineRunState';
+import { validateSavedRunState } from '../game/engineRunState';
 import { CAMPAIGN_LEVEL_COUNT } from '../game/levels';
-import { MAX_SAND_CELLS, MAX_SAND_DIMENSION } from '../game/sandSnapshot';
 import {
   DAILY_LEVEL_ID_BASE,
   DATE_KEY_RE,
   SAVE_SCHEMA_VERSION,
   type DailyBestEntry,
   type DailyStreakState,
-  type ExitingVehicle,
   type MedalTier,
-  type RoadVehicle,
-  type RunAssists,
   type SaveData,
   type SavedRunState,
 } from '../game/types';
@@ -29,7 +25,6 @@ const IDB_DB_NAME = 'vspvg-store-v1';
 const IDB_STORE_NAME = 'kv';
 const SAVE_CODE_PREFIX = 'SAND1-';
 const MAX_SAVE_CODE_LENGTH = 32_768;
-const MAX_RUN_VEHICLES = 256;
 const MAX_SCORE = 100;
 
 const MEDAL_RANK: Record<MedalTier, number> = {
@@ -446,14 +441,26 @@ function recordDiffers<T>(a: Record<string, T> | undefined, b: Record<string, T>
   return false;
 }
 
+function intArraysDiffer(a: readonly number[] | undefined, b: readonly number[] | undefined): boolean {
+  const aa = a ?? [];
+  const bb = b ?? [];
+  if (aa.length !== bb.length) return true;
+  const sa = [...aa].sort((x, y) => x - y);
+  const sb = [...bb].sort((x, y) => x - y);
+  for (let i = 0; i < sa.length; i++) {
+    if (sa[i] !== sb[i]) return true;
+  }
+  return false;
+}
+
 export function hasSaveChanged(prev: SaveData, next: SaveData): boolean {
   if (
     prev.highestUnlocked !== next.highestUnlocked ||
     prev.totalLevelsCleared !== next.totalLevelsCleared ||
     prev.highestEndlessCleared !== next.highestEndlessCleared ||
-    prev.completedLevels.length !== next.completedLevels.length ||
-    prev.perfectLevels.length !== next.perfectLevels.length ||
-    (prev.ironmanClearedLevels?.length ?? 0) !== (next.ironmanClearedLevels?.length ?? 0) ||
+    intArraysDiffer(prev.completedLevels, next.completedLevels) ||
+    intArraysDiffer(prev.perfectLevels, next.perfectLevels) ||
+    intArraysDiffer(prev.ironmanClearedLevels, next.ironmanClearedLevels) ||
     (prev.puristStreak ?? 0) !== (next.puristStreak ?? 0) ||
     prev.dailyStreak?.lastDate !== next.dailyStreak?.lastDate ||
     prev.dailyStreak?.count !== next.dailyStreak?.count ||
@@ -638,166 +645,6 @@ export async function hydrateSaveFromIdb(): Promise<SaveData | null> {
   const raw = await idbGet(STORAGE_KEY);
   if (!raw) return null;
   return parseSaveData(raw);
-}
-
-function isValidExitingVehicle(val: unknown): val is ExitingVehicle {
-  if (!isPlainObject(val)) return false;
-  return (
-    isValidBus(val.bus) &&
-    (val.mode === 'drive' || val.mode === 'lift') &&
-    typeof val.progress === 'number' &&
-    Number.isFinite(val.progress) &&
-    val.progress >= 0 &&
-    val.progress <= 2 &&
-    typeof val.duration === 'number' &&
-    Number.isFinite(val.duration) &&
-    val.duration > 0 &&
-    typeof val.distanceCells === 'number' &&
-    Number.isFinite(val.distanceCells) &&
-    val.distanceCells >= 0 &&
-    typeof val.lastPuffProgress === 'number' &&
-    Number.isFinite(val.lastPuffProgress) &&
-    val.lastPuffProgress >= 0
-  );
-}
-
-function isValidRoadVehicle(val: unknown): val is RoadVehicle {
-  if (!isPlainObject(val)) return false;
-  return (
-    typeof val.id === 'string' &&
-    val.id.length > 0 &&
-    isValidBus(val.bus) &&
-    typeof val.roadX === 'number' &&
-    Number.isFinite(val.roadX) &&
-    typeof val.speed === 'number' &&
-    Number.isFinite(val.speed) &&
-    val.speed >= 0 &&
-    typeof val.filled === 'number' &&
-    Number.isFinite(val.filled) &&
-    val.filled >= 0 &&
-    typeof val.displayFilled === 'number' &&
-    Number.isFinite(val.displayFilled) &&
-    val.displayFilled >= 0 &&
-    typeof val.completed === 'boolean' &&
-    typeof val.laneProgress === 'number' &&
-    Number.isFinite(val.laneProgress) &&
-    typeof val.vacuumTimer === 'number' &&
-    Number.isFinite(val.vacuumTimer) &&
-    typeof val.pourStrength === 'number' &&
-    Number.isFinite(val.pourStrength) &&
-    typeof val.pourOffsetX === 'number' &&
-    Number.isFinite(val.pourOffsetX) &&
-    typeof val.completePopTimer === 'number' &&
-    Number.isFinite(val.completePopTimer) &&
-    typeof val.turboPuffTimer === 'number' &&
-    Number.isFinite(val.turboPuffTimer)
-  );
-}
-
-function isValidRunAssists(val: unknown): val is RunAssists {
-  if (!isPlainObject(val)) return false;
-  return (
-    typeof val.extraSlots === 'number' &&
-    Number.isInteger(val.extraSlots) &&
-    val.extraSlots >= 0 &&
-    typeof val.lifts === 'number' &&
-    Number.isInteger(val.lifts) &&
-    val.lifts >= 0 &&
-    typeof val.shuffles === 'number' &&
-    Number.isInteger(val.shuffles) &&
-    val.shuffles >= 0 &&
-    typeof val.undos === 'number' &&
-    Number.isInteger(val.undos) &&
-    val.undos >= 0
-  );
-}
-
-function validateSavedRunState(val: unknown): SavedRunState | null {
-  if (!isPlainObject(val)) return null;
-  const r = val as Partial<SavedRunState>;
-  if (
-    typeof r.levelId !== 'number' ||
-    !Number.isInteger(r.levelId) ||
-    r.levelId < 1 ||
-    typeof r.width !== 'number' ||
-    !Number.isInteger(r.width) ||
-    r.width <= 0 ||
-    r.width > MAX_SAND_DIMENSION ||
-    typeof r.height !== 'number' ||
-    !Number.isInteger(r.height) ||
-    r.height <= 0 ||
-    r.height > MAX_SAND_DIMENSION ||
-    r.width * r.height > MAX_SAND_CELLS ||
-    typeof r.sandRle !== 'string' ||
-    r.sandRle.length === 0 ||
-    !Array.isArray(r.parkedBuses) ||
-    r.parkedBuses.length > MAX_RUN_VEHICLES ||
-    !r.parkedBuses.every((b) => isValidBus(b)) ||
-    !Array.isArray(r.exitingVehicles) ||
-    r.exitingVehicles.length > MAX_RUN_VEHICLES ||
-    !r.exitingVehicles.every(isValidExitingVehicle) ||
-    !Array.isArray(r.roadVehicles) ||
-    r.roadVehicles.length > MAX_RUN_VEHICLES ||
-    !r.roadVehicles.every(isValidRoadVehicle) ||
-    !isPlainObject(r.boosters) ||
-    typeof r.maxRoadSlots !== 'number' ||
-    !Number.isInteger(r.maxRoadSlots) ||
-    r.maxRoadSlots < 3 ||
-    r.maxRoadSlots > 7 ||
-    typeof r.extraSlotsUsed !== 'number' ||
-    !Number.isInteger(r.extraSlotsUsed) ||
-    r.extraSlotsUsed < 0 ||
-    r.extraSlotsUsed > 2 ||
-    typeof r.moves !== 'number' ||
-    !Number.isInteger(r.moves) ||
-    r.moves < 0 ||
-    typeof r.elapsedSeconds !== 'number' ||
-    !Number.isFinite(r.elapsedSeconds) ||
-    r.elapsedSeconds < 0 ||
-    typeof r.initialGrains !== 'number' ||
-    !Number.isInteger(r.initialGrains) ||
-    r.initialGrains < 1 ||
-    r.initialGrains > r.width * r.height
-  ) {
-    return null;
-  }
-
-  const b = r.boosters as Record<string, unknown>;
-  if (
-    typeof b.lift !== 'number' ||
-    !Number.isInteger(b.lift) ||
-    b.lift < 0 ||
-    b.lift > 99 ||
-    typeof b.extraSlot !== 'number' ||
-    !Number.isInteger(b.extraSlot) ||
-    b.extraSlot < 0 ||
-    b.extraSlot > 99 ||
-    typeof b.shuffle !== 'number' ||
-    !Number.isInteger(b.shuffle) ||
-    b.shuffle < 0 ||
-    b.shuffle > 99
-  ) {
-    return null;
-  }
-
-  if (r.assists !== undefined && !isValidRunAssists(r.assists)) return null;
-  if (r.blockedTaps !== undefined && (!Number.isInteger(r.blockedTaps) || r.blockedTaps < 0)) {
-    return null;
-  }
-  if (r.roadFullTaps !== undefined && (!Number.isInteger(r.roadFullTaps) || r.roadFullTaps < 0)) {
-    return null;
-  }
-  if (r.roadWraps !== undefined && (!Number.isInteger(r.roadWraps) || r.roadWraps < 0)) {
-    return null;
-  }
-  if (r.combo !== undefined && (!Number.isInteger(r.combo) || r.combo < 0)) return null;
-  if (r.comboMax !== undefined && (!Number.isInteger(r.comboMax) || r.comboMax < 0)) return null;
-  if (r.runSeed !== undefined && !Number.isFinite(r.runSeed)) return null;
-  if (r.ironman !== undefined && typeof r.ironman !== 'boolean') return null;
-  if (r.dailyDate !== undefined && !DATE_KEY_RE.test(r.dailyDate)) return null;
-  if (r.boardKey !== undefined && typeof r.boardKey !== 'string') return null;
-
-  return r as SavedRunState;
 }
 
 export function saveRunState(run: SavedRunState): boolean {

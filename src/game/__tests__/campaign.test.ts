@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { getDailyLevel, getChapterMeta, getLevel, isDailyLevelId, CAMPAIGN_LEVEL_COUNT } from '../levels';
 import { checkBusPath, classifyLength2Kinds, peelParkingLot } from '../parkingLot';
 import { imageDataToSandLevel } from '../photoToLevel';
@@ -18,6 +18,40 @@ describe('Parking lot raycast and deadlock detection', () => {
       expect(checkBusPath(b, pinwheel, 5, 5).unblocked).toBe(false);
     }
     expect(peelParkingLot(pinwheel, 5, 5)).toBeNull();
+  });
+
+  it('evicts the least-recently-used entry in levelCache (not FIFO)', async () => {
+    vi.resetModules();
+    const isolatedSand = await import('../sandGrid');
+    const isolatedSolver = await import('../solver');
+    const isolatedLevels = await import('../levels');
+    const settleSpy = vi
+      .spyOn(isolatedSand.SandGrid.prototype, 'settleCompletely')
+      .mockImplementation(() => 0);
+    const genSpy = vi
+      .spyOn(isolatedSolver, 'generateSolvableParkingLot')
+      .mockImplementation(() => []);
+    try {
+      // Seed isolated cache with 24 unique IDs (900_001..900_024)
+      for (let id = 900_001; id <= 900_024; id++) {
+        isolatedLevels.getLevel(id);
+      }
+      // Touch 900_001 so it becomes most-recently-used; 900_002 is now LRU
+      isolatedLevels.getLevel(900_001);
+      // Loading 900_025 must evict 900_002 (NOT 900_001)
+      isolatedLevels.getLevel(900_025);
+
+      genSpy.mockClear();
+      isolatedLevels.getLevel(900_001);
+      expect(genSpy, 'Recently accessed level 900_001 must stay cached').toHaveBeenCalledTimes(0);
+
+      isolatedLevels.getLevel(900_002);
+      expect(genSpy, 'Least-recently-used level 900_002 must have been evicted').toHaveBeenCalledTimes(1);
+    } finally {
+      settleSpy.mockRestore();
+      genSpy.mockRestore();
+      vi.resetModules();
+    }
   });
 });
 

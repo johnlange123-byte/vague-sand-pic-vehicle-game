@@ -2314,6 +2314,14 @@ export const CAMPAIGN_LEVEL_COUNT = BLUEPRINTS.length;
 const MAX_CACHE_ENTRIES = 24;
 const levelCache = new Map<number, LevelDef>();
 
+function getCachedLevel(key: number): LevelDef | undefined {
+  const cached = levelCache.get(key);
+  if (!cached) return undefined;
+  levelCache.delete(key);
+  levelCache.set(key, cached);
+  return cloneLevelDef(cached);
+}
+
 function cacheLevel(key: number, def: LevelDef): LevelDef {
   if (levelCache.has(key)) {
     levelCache.delete(key);
@@ -2555,8 +2563,8 @@ export function getDailyLevel(dateStr?: string): LevelDef {
   const dayOffset = dateKeyToDayOffset(dateKey);
   const id = DAILY_LEVEL_ID_BASE + dayOffset;
 
-  const cached = levelCache.get(id);
-  if (cached) return cloneLevelDef(cached);
+  const cached = getCachedLevel(id);
+  if (cached) return cached;
 
   const seed = ((dayOffset + 1) * 7919 + 0x51a7) >>> 0;
   const dims = [
@@ -2629,9 +2637,9 @@ export function getLevel(levelId: number): LevelDef {
     return getDailyLevel(formatUtcDateKey(new Date(epochMs + dayOffset * 86_400_000)));
   }
 
-  const cached = levelCache.get(levelId);
+  const cached = getCachedLevel(levelId);
   if (cached) {
-    return cloneLevelDef(cached);
+    return cached;
   }
 
   const blueprint = BLUEPRINTS.find((b) => b.id === levelId);
