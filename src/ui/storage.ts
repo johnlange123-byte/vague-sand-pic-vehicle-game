@@ -195,9 +195,11 @@ function normalizeSaveObject(parsed: unknown): SaveData {
     min: 0,
     max: MAX_SCORE,
   });
+  const bestMedalByLevel = sanitizeMedalRecord(parsed.bestMedalByLevel);
   const rawPerfect = sanitizeIntArray(parsed.perfectLevels);
   for (const [idStr, sc] of Object.entries(bestScoreByLevel)) {
-    if (sc >= MAX_SCORE) rawPerfect.push(Number(idStr));
+    const medal = bestMedalByLevel[Number(idStr)];
+    if (sc >= MAX_SCORE && (!medal || medal === 'gold')) rawPerfect.push(Number(idStr));
   }
   const perfectLevels = Array.from(new Set(rawPerfect)).sort((a, b) => a - b);
   const inferredEndless = computeInferredEndless(completedLevels);
@@ -244,7 +246,7 @@ function normalizeSaveObject(parsed: unknown): SaveData {
     bestMovesByLevel: sanitizeNumberRecord(parsed.bestMovesByLevel, { min: 0, integer: true }),
     bestTimeByLevel: sanitizeNumberRecord(parsed.bestTimeByLevel, { min: 0 }),
     bestScoreByLevel,
-    bestMedalByLevel: sanitizeMedalRecord(parsed.bestMedalByLevel),
+    bestMedalByLevel,
     bestWrapsByLevel: sanitizeNumberRecord(parsed.bestWrapsByLevel, { min: 0, integer: true }),
     bestBlockedByLevel: sanitizeNumberRecord(parsed.bestBlockedByLevel, { min: 0, integer: true }),
     ironmanClearedLevels: sanitizeIntArray(parsed.ironmanClearedLevels),
@@ -455,7 +457,13 @@ export function hasSaveChanged(prev: SaveData, next: SaveData): boolean {
     (prev.puristStreak ?? 0) !== (next.puristStreak ?? 0) ||
     prev.dailyStreak?.lastDate !== next.dailyStreak?.lastDate ||
     prev.dailyStreak?.count !== next.dailyStreak?.count ||
-    prev.playerDisplayName !== next.playerDisplayName
+    prev.playerDisplayName !== next.playerDisplayName ||
+    prev.hapticsEnabled !== next.hapticsEnabled ||
+    prev.iosHapticsEnabled !== next.iosHapticsEnabled ||
+    prev.reducedMotion !== next.reducedMotion ||
+    Boolean(prev.colorblindMarks) !== Boolean(next.colorblindMarks) ||
+    Boolean(prev.ironmanMode) !== Boolean(next.ironmanMode) ||
+    prev.currentLevelId !== next.currentLevelId
   ) {
     return true;
   }

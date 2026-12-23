@@ -284,7 +284,7 @@ export function stepSandDrainAndPhysicsTick(
   for (const v of ctx.roadVehicles) {
     if (v.completed) continue;
     const remColorInGrid = ctx.sand.getColorCount(v.bus.color);
-    if (v.filled >= v.bus.capacity || (remColorInGrid === 0 && !anyPopped)) {
+    if (v.filled >= v.bus.capacity || remColorInGrid === 0) {
       ctx.markVehicleCompleted(v);
     }
   }

@@ -3,6 +3,7 @@ import { GameEngine } from './game/engine';
 import { HapticsEngine } from './game/haptics';
 import { CAMPAIGN_LEVEL_COUNT, getLevel } from './game/levels';
 import {
+  computeRoadCellNorm,
   computeStageExitPads,
   computeStageLayout,
   GameRenderer,
@@ -159,7 +160,7 @@ function syncStageMetrics(): void {
     engine.level.width,
     engine.level.height
   );
-  const roadCellNorm = layout.cellSize / Math.max(engine.level.width, layout.sandInner.w);
+  const roadCellNorm = computeRoadCellNorm(layout);
   const exitPads = computeStageExitPads(
     layout,
     engine.level.config.cols,

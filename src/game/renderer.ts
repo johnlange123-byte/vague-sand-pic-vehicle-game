@@ -8,6 +8,7 @@ import { renderSandPreview, writeMineralSandPixels } from './sandShader';
 import {
   computeIosLotOverlayBounds,
   computeParkedVehicleOverlayBounds,
+  computeRoadCellNorm,
   computeStageExitPads,
   computeStageLayout,
   getRoadHeightForCell,
@@ -25,6 +26,7 @@ export { renderSandPreview };
 export {
   computeIosLotOverlayBounds,
   computeParkedVehicleOverlayBounds,
+  computeRoadCellNorm,
   computeStageExitPads,
   computeStageLayout,
   getRoadHeightForCell,
@@ -44,6 +46,7 @@ export class GameRenderer {
   private sandCanvas2x: HTMLCanvasElement;
   private sandCtx2x: CanvasRenderingContext2D;
   private sandImgData: ImageData | null = null;
+  private sand2xValid = false;
   private asphaltPattern: CanvasPattern | null = null;
   private lastLayout: StageLayout | null = null;
   private lastLayoutKey = '';
@@ -241,6 +244,7 @@ export class GameRenderer {
       this.sandCanvas2x.width = sw * 2;
       this.sandCanvas2x.height = sh * 2;
       this.sandImgData = this.sandCtx.createImageData(sw, sh);
+      this.sand2xValid = false;
     }
 
     const useUpscale2x = sandInner.w * dpr > sw;
@@ -254,11 +258,13 @@ export class GameRenderer {
         colorblindMarks
       );
       this.sandCtx.putImageData(this.sandImgData!, 0, 0);
-      if (useUpscale2x) {
-        this.sandCtx2x.imageSmoothingEnabled = false;
-        this.sandCtx2x.drawImage(this.sandCanvas, 0, 0, sw * 2, sh * 2);
-      }
+      this.sand2xValid = false;
       engine.sand.renderDirty = false;
+    }
+    if (useUpscale2x && !this.sand2xValid) {
+      this.sandCtx2x.imageSmoothingEnabled = false;
+      this.sandCtx2x.drawImage(this.sandCanvas, 0, 0, sw * 2, sh * 2);
+      this.sand2xValid = true;
     }
 
     ctx.save();

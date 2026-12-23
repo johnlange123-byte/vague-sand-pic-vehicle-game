@@ -1,6 +1,6 @@
 import type { GameEngine } from '../game/engine';
-import { CAMPAIGN_LEVEL_COUNT, getLevel } from '../game/levels';
-import type { DailyBestEntry, LevelDef, SaveData } from '../game/types';
+import { CAMPAIGN_LEVEL_COUNT, formatUtcDateKey, getLevel } from '../game/levels';
+import type { DailyBestEntry, DailyStreakState, LevelDef, SaveData } from '../game/types';
 import {
   buildChallengeSummary,
   copyText,
@@ -11,6 +11,22 @@ import {
 import { buildBoardKey, isLeaderboardConfigured, submitRunScore } from './leaderboard';
 import { formatRivalDelta } from './scoresModal';
 import { clearRunState, isBetterDailyEntry, medalRank, writeSaveData } from './storage';
+
+export function computeNextDailyStreak(
+  prevStreak: DailyStreakState | undefined,
+  dateKey: string,
+  todayKey: string
+): DailyStreakState {
+  const base = prevStreak ?? { count: 0, lastDate: '' };
+  if (dateKey !== todayKey || (base.lastDate && dateKey <= base.lastDate)) {
+    return base;
+  }
+  const yesterday = getPreviousUtcDateKey(dateKey);
+  return {
+    count: base.lastDate === yesterday ? base.count + 1 : 1,
+    lastDate: dateKey,
+  };
+}
 
 export interface WinControllerDeps {
   engine: GameEngine;
@@ -128,13 +144,9 @@ export function createWinController(deps: WinControllerDeps) {
         save.dailyBestByDate = { ...prevMap, [dateKey]: nextEntry };
       }
 
-      const prevStreak = save.dailyStreak ?? { count: 0, lastDate: '' };
-      if (prevStreak.lastDate !== dateKey) {
-        const yesterday = getPreviousUtcDateKey(dateKey);
-        save.dailyStreak = {
-          count: prevStreak.lastDate === yesterday ? prevStreak.count + 1 : 1,
-          lastDate: dateKey,
-        };
+      const nextStreak = computeNextDailyStreak(save.dailyStreak, dateKey, formatUtcDateKey());
+      if (nextStreak.lastDate) {
+        save.dailyStreak = nextStreak;
       }
     } else if (!engine.level.isCustom) {
       const id = engine.level.id;

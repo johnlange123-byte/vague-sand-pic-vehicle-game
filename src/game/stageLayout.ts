@@ -418,6 +418,10 @@ export function getRoadVehicleCenterX(layout: StageLayout, roadX: number): numbe
   return layout.sandInner.x + roadX * layout.sandInner.w;
 }
 
+export function computeRoadCellNorm(layout: Pick<StageLayout, 'cellSize' | 'sandInner'>): number {
+  return layout.cellSize / Math.max(1, layout.sandInner.w);
+}
+
 export function getRoadVehicleCenterY(layout: StageLayout, rv: RoadVehicle): number {
   const p = rv.laneProgress;
   const smoothLane = p * p * (3 - 2 * p);

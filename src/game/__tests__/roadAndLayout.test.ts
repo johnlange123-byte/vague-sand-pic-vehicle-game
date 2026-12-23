@@ -7,10 +7,13 @@ import { checkBusPath } from '../parkingLot';
 import {
   computeIosLotOverlayBounds,
   computeParkedVehicleOverlayBounds,
+  computeRoadCellNorm,
   computeStageExitPads,
   computeStageLayout,
+  GameRenderer,
   getVehicleCellGutter,
 } from '../renderer';
+import { getRoadVehicleHopperCenterX } from '../stageLayout';
 import { SAND_HEIGHT, SAND_WIDTH } from '../sandGrid';
 import type { Bus } from '../types';
 
@@ -425,6 +428,112 @@ describe('Road spacing, exits, layout bounds, and speed-up', () => {
           layout.lotFrame.y
         );
       }
+    }
+  });
+
+  it('keeps road spacing and hopper X aligned when sandInner.w < 320', () => {
+    const layout = computeStageLayout(360, 440, 12, 9, true);
+    expect(layout.sandInner.w).toBeLessThan(320);
+
+    const lv = getLevel(1);
+    const eng = new GameEngine(lv, new HapticsEngine(false));
+    const exitPads = computeStageExitPads(layout, lv.config.cols, lv.config.rows);
+    eng.setStageMetrics(
+      computeRoadCellNorm(layout),
+      exitPads,
+      layout.gutter / Math.max(1, layout.cellSize)
+    );
+
+    const bus3: Bus = {
+      id: 'b3',
+      x: 0,
+      y: 0,
+      length: 3,
+      dir: 'N',
+      color: 1,
+      capacity: 100,
+      kind: 'bus',
+    };
+    expect(eng.getMinPairGap(bus3, bus3) * layout.sandInner.w).toBeGreaterThanOrEqual(
+      3 * layout.cellSize - layout.gutter
+    );
+    const rv = {
+      id: 'rv1',
+      bus: bus3,
+      roadX: 0.5,
+      laneProgress: 0,
+      speed: 0,
+      filled: 0,
+      displayFilled: 0,
+      completed: false,
+      pourStrength: 0,
+      pourOffsetX: 0,
+      vacuumTimer: 0,
+      completePopTimer: 0,
+      turboPuffTimer: 0,
+    };
+    const simHopperX = layout.sandInner.x + eng.getVehicleHopperCenterRoadX(rv) * layout.sandInner.w;
+    expect(Math.abs(simHopperX - getRoadVehicleHopperCenterX(layout, rv))).toBeLessThanOrEqual(
+      layout.gutter
+    );
+  });
+
+  it('repopulates sandCanvas2x when resize flips useUpscale2x false -> true while sand is idle', () => {
+    const calls: string[] = [];
+    const mkCtx = (tag: string) => {
+      const target: Record<string, unknown> = {
+        createImageData: (w: number, h: number) => ({
+          data: new Uint8ClampedArray(w * h * 4),
+          width: w,
+          height: h,
+        }),
+        putImageData: () => calls.push(`${tag}:putImageData`),
+        drawImage: (src: unknown) => {
+          const srcTag = (src as { __tag?: string } | null)?.__tag ?? 'unknown';
+          calls.push(`${tag}:drawImage(${srcTag})`);
+        },
+        createLinearGradient: () => ({ addColorStop: () => {} }),
+        createRadialGradient: () => ({ addColorStop: () => {} }),
+        createPattern: () => ({}),
+        measureText: () => ({ width: 0 }),
+        imageSmoothingEnabled: true,
+        imageSmoothingQuality: 'high',
+      };
+      return new Proxy(target, {
+        get(obj, prop) {
+          if (prop in obj) return obj[prop as string];
+          return () => {};
+        },
+      }) as unknown as CanvasRenderingContext2D;
+    };
+
+    const canvasTags = ['sandCanvas', 'sandCanvas2x'];
+    let idx = 0;
+    const origDocument = (globalThis as { document?: unknown }).document;
+    (globalThis as { document?: unknown }).document = {
+      createElement: () => {
+        const tag = canvasTags[idx++] ?? `extra${idx}`;
+        const ctx = mkCtx(tag);
+        return { __tag: tag, width: 0, height: 0, getContext: () => ctx };
+      },
+    };
+    try {
+      const renderer = new GameRenderer();
+      const eng = new GameEngine(getLevel(1), new HapticsEngine(false));
+      const mainCtx = mkCtx('main');
+
+      renderer.render(mainCtx, 320, 568, 1, eng, 0);
+      expect(calls).not.toContain('sandCanvas2x:drawImage(sandCanvas)');
+      expect(calls).toContain('main:drawImage(sandCanvas)');
+
+      calls.length = 0;
+      renderer.render(mainCtx, 390, 724, 1, eng, 16);
+      const upscaleIdx = calls.indexOf('sandCanvas2x:drawImage(sandCanvas)');
+      const blitIdx = calls.indexOf('main:drawImage(sandCanvas2x)');
+      expect(upscaleIdx).toBeGreaterThanOrEqual(0);
+      expect(blitIdx).toBeGreaterThan(upscaleIdx);
+    } finally {
+      (globalThis as { document?: unknown }).document = origDocument;
     }
   });
 

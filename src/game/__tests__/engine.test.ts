@@ -424,4 +424,42 @@ describe('GameEngine gameplay, scoring, shuffle, and Ironman', () => {
     );
   });
 
+  it('completes a depleted-color road vehicle even while another color is actively draining', () => {
+    const lv1 = getLevel(1);
+    const width = 40;
+    const height = 40;
+    const cells = new Uint8Array(width * height);
+    cells.fill(1);
+    const customLevel = {
+      ...lv1,
+      id: 999998,
+      width,
+      height,
+      sandCells: cells,
+      config: { cols: 4, rows: 4, colorCount: 2, maxDockSlots: 4 },
+      buses: [
+        { id: 'c1', x: 0, y: 0, length: 2 as const, dir: 'N' as const, color: 1, capacity: 1600, kind: 'car' as const },
+        { id: 'c2', x: 2, y: 0, length: 2 as const, dir: 'N' as const, color: 2, capacity: 10, kind: 'car' as const },
+      ],
+    };
+    const eng = new GameEngine(customLevel, new HapticsEngine(false));
+    expect(eng.tapBus('c1').ok).toBe(true);
+    expect(eng.tapBus('c2').ok).toBe(true);
+    let t = 16;
+    while (eng.roadVehicles.length < 2 && t < 3000) {
+      eng.update(1 / 60, t);
+      t += 16;
+    }
+    expect(eng.roadVehicles.length).toBe(2);
+    const v1 = eng.roadVehicles.find((v) => v.id === 'c1')!;
+    const v2 = eng.roadVehicles.find((v) => v.id === 'c2')!;
+    v1.roadX = 0.5;
+    v1.completed = false;
+    v2.roadX = 0.2;
+    v2.completed = false;
+    eng.update(1 / 60, t + 16);
+    expect(v1.filled).toBeGreaterThan(0);
+    expect(v2.completed).toBe(true);
+  });
+
 });

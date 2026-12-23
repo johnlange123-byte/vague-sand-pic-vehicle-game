@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { buildFeedbackPayload, buildGitHubIssueUrl, formatFeedbackText, submitFeedback } from '../../ui/feedback';
 import {
+  createDefaultSaveData,
   decodeSandRle,
   decodeSaveCode,
   detectInAppBrowser,
@@ -11,6 +12,7 @@ import {
   mergeSaveData,
   parseSaveData,
 } from '../../ui/storage';
+import { computeNextDailyStreak } from '../../ui/winController';
 import { GameEngine } from '../engine';
 import { HapticsEngine } from '../haptics';
 import { getLevel } from '../levels';
@@ -300,6 +302,58 @@ describe('Storage, SAND1 codes, feedback, and colorblind marks', () => {
       shapes.add(getColorMarkShape(c));
     }
     expect(shapes.size).toBe(PALETTE_COUNT);
+  });
+
+  it('does not regress dailyStreak when replaying a past Daily puzzle', () => {
+    expect(
+      computeNextDailyStreak({ count: 5, lastDate: '2026-12-23' }, '2026-12-20', '2026-12-23')
+    ).toEqual({ count: 5, lastDate: '2026-12-23' });
+    expect(
+      computeNextDailyStreak({ count: 5, lastDate: '2026-12-22' }, '2026-12-23', '2026-12-23')
+    ).toEqual({ count: 6, lastDate: '2026-12-23' });
+    expect(
+      computeNextDailyStreak({ count: 5, lastDate: '2026-12-20' }, '2026-12-23', '2026-12-23')
+    ).toEqual({ count: 1, lastDate: '2026-12-23' });
+  });
+
+  it('detects settings and currentLevelId deltas in hasSaveChanged during IDB hydration', () => {
+    const base = createDefaultSaveData();
+    const idbNewer = {
+      ...createDefaultSaveData(),
+      ironmanMode: true,
+      colorblindMarks: true,
+      hapticsEnabled: false,
+      iosHapticsEnabled: false,
+      reducedMotion: true,
+      currentLevelId: 3,
+      updatedAt: 1000,
+    };
+    const merged = mergeSaveData(base, idbNewer);
+    expect(hasSaveChanged(base, merged)).toBe(true);
+    expect(hasSaveChanged(base, { ...base, currentLevelId: 4 })).toBe(true);
+  });
+
+  it('does not promote 0-assist 100-score Silver clears into perfectLevels on load', () => {
+    const parsed = parseSaveData(
+      JSON.stringify({
+        schemaVersion: 2,
+        highestUnlocked: 2,
+        completedLevels: [1],
+        perfectLevels: [],
+        bestScoreByLevel: { 1: 100 },
+        bestMedalByLevel: { 1: 'silver' },
+      })
+    );
+    expect(parsed.perfectLevels).toEqual([]);
+
+    const legacy = parseSaveData(
+      JSON.stringify({
+        highestUnlocked: 2,
+        completedLevels: [1],
+        bestScoreByLevel: { 1: 100 },
+      })
+    );
+    expect(legacy.perfectLevels).toEqual([1]);
   });
 
 });
