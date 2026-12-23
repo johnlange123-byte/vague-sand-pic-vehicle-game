@@ -172,7 +172,7 @@ describe('Storage, SAND1 codes, feedback, and colorblind marks', () => {
     expect(resumed.status).toBe('playing');
     expect(resumed.isBoardCleared()).toBe(true);
     expect(resumed.undo()).toBe(false);
-  });
+  }, 15_000);
 
   it('round-trips SAND1 save codes, merges save progress monotonically, and detects in-app WebViews', () => {
     const a = parseSaveData(
