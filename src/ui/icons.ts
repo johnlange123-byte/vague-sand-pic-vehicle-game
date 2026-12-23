@@ -64,4 +64,5 @@ export const ICONS = {
   eye: svgWrap(
     `<path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6-10-6-10-6Z"/><circle cx="12" cy="12" r="2.5"/>`
   ),
+  fastForward: svgWrap(`<path d="m6 7 5 5-5 5"/><path d="m13 7 5 5-5 5"/>`),
 };

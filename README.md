@@ -21,7 +21,7 @@ Paywall-free, ad-free, haptic-feedback-only mobile web falling-sand and traffic 
 npm install
 npm run dev        # Start Vite dev server with --host for LAN testing
 npm run typecheck  # Strict TypeScript check
-npm test           # Run Vitest unit, parity, solvability & leaderboard suite (47 tests)
+npm test           # Run Vitest unit, parity, solvability & leaderboard suite (67 tests)
 npm run build      # Typecheck + production bundle in dist/
 ```
 

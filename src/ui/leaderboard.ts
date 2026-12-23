@@ -1,5 +1,5 @@
 import { CAMPAIGN_LEVEL_COUNT, isDailyLevelId } from '../game/levels';
-import type { LevelDef } from '../game/types';
+import { DATE_KEY_RE, type LevelDef } from '../game/types';
 import { getOrCreatePlayerToken, getPlayerToken, sha256Hex } from './storage';
 
 export type LeaderboardErrorKind =
@@ -77,7 +77,6 @@ export interface UpdateNameResult {
 const REQUEST_TIMEOUT_MS = 8_000;
 const DISPLAY_NAME_CHARS_RE = /^[\x20-\x7E]{2,16}$/;
 const FORBIDDEN_NAME_CHARS_RE = /[<>&"'`\\]/;
-const DATE_KEY_RE = /^\d{4}-\d{2}-\d{2}$/;
 const SHA256_HEX_RE = /^[0-9a-f]{64}$/;
 
 export function getLeaderboardUrl(): string {

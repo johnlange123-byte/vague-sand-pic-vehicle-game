@@ -32,7 +32,7 @@ export class HapticsEngine {
   private enabled: boolean;
   private iosExperimentalEnabled: boolean;
   private lastSandTickMs = 0;
-  private lastDirectTouchMs = -1;
+  private directTouchSuppressDepth = 0;
   private pendingClickTap = false;
   private iosSwitchLabel: HTMLLabelElement | null = null;
   private pendingEvent: HapticEvent | null = null;
@@ -87,9 +87,19 @@ export class HapticsEngine {
     );
   }
 
-  markDirectIosTouchHandled(nowMs = Date.now()): void {
-    this.lastDirectTouchMs = nowMs;
+  /**
+   * Suppresses duplicate programmatic iOS switch clicks strictly within an active
+   * direct-touch overlay callback so subsequent non-overlaid controls stay tactile.
+   */
+  withDirectIosTouchSuppressed(fn: () => void): void {
     this.pendingClickTap = false;
+    this.directTouchSuppressDepth += 1;
+    try {
+      fn();
+    } finally {
+      this.directTouchSuppressDepth = Math.max(0, this.directTouchSuppressDepth - 1);
+      this.pendingClickTap = false;
+    }
   }
 
   clearPendingIosClickTap(): void {
@@ -99,8 +109,7 @@ export class HapticsEngine {
   canTestTapHaptic(): boolean {
     if (!this.enabled) return false;
     if (this.isSupported()) return true;
-    if (this.isLikelyIosTouch()) return this.iosExperimentalEnabled;
-    return true;
+    return this.iosExperimentalEnabled;
   }
 
   flushPendingIosClickTap(): void {
@@ -152,8 +161,7 @@ export class HapticsEngine {
 
   private triggerIosTap(deferToClick = true): void {
     if (!this.isIosSwitchFallbackActive()) return;
-    const now = Date.now();
-    if (this.lastDirectTouchMs >= 0 && now - this.lastDirectTouchMs < 250) {
+    if (this.directTouchSuppressDepth > 0) {
       return;
     }
     if (deferToClick) {

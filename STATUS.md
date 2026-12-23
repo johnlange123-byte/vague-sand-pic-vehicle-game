@@ -1,9 +1,9 @@
 # Vague Sand Pic Vehicle Game — Project Status
 
-**Last updated:** 2026-12-19  
+**Last updated:** 2026-12-22  
 **Repository:** `johnlange123-byte/vague-sand-pic-vehicle-game`  
 **Public PWA:** `https://johnlange123-byte.github.io/vague-sand-pic-vehicle-game/`  
-**Current Checkpoint:** Wave 1 + Wave 2 + Wave 3 (local) complete — 81 campaign stages across 9 chapters, Daily Seed, Ironman mode, Medals & `SCORE_PENALTIES`, full-engine fixed `120Hz` parity, strata-preserving void-collapse sand, Colorblind Marks, `schemaVersion: 2` persistence, and **Experimental Wave 3 Global Leaderboard** (`leaderboard-worker/` Cloudflare Workers + D1 + `src/ui/leaderboard.ts`, isolated `playerToken`, Scores `[Personal | Daily | Global]`, Win rival strip, Settings handle card — **built & tested locally, not yet deployed**); root `tsc` PASS, worker `tsc` PASS, `47/47` Vitest PASS, `vite build` PASS (`JS 228.10 kB` / `gz 68.95 kB`, `CSS 27.63 kB` / `gz 4.61 kB`, `HTML 1.23 kB` / `gz 0.57 kB`).
+**Current Checkpoint:** Physics tuning (Variant C), speed-up (`2.5×` hold / `2.5×` auto / `3.5×` stacked), Phases 1–3 god-file modular split (`sandGrid.ts`, `renderer.ts`, `engine.ts`, `styles.css`, `main.ts`, and `game.test.ts` all strictly `< 500` lines each), and fresh-eyes Batch A cleanup complete (`setIronman` reload bug fixed, `encodeSandRle`/`decodeSandRle` moved to `sandSnapshot.ts` eliminating `game -> ui` imports, single-source `isValidBus`, Worker/client parity test, dead alias cleanup, Photo Mode `img.onerror` guard); root & worker `tsc` PASS, `67/67` Vitest PASS across 8 test files, `vite build` PASS (`490ms`, `JS 244.91 kB` / `gz 75.97 kB`, `CSS 29.97 kB` / `gz 4.91 kB`, `HTML 1.23 kB` / `gz 0.57 kB`), and live `390×844` smoke check PASS (`0` console errors).
 
 ## Current Inventory
 - **Sand Engine, Kinematics & Haptics (`sandGrid.ts`, `exitKinematics.ts`, `engine.ts`, `haptics.ts`):**
@@ -42,4 +42,5 @@
 - **iOS Vibration API:** Safari on iOS does not expose `navigator.vibrate`; optional experimental iOS 18+ switch-input tap fallback remains available in Settings.
 
 ## Where We Left Off
-- Wave 1–3 local implementation and `code-verifier` gates (`47/47` tests, root + worker `tsc`, `build`, invariant grep) are green; next step is `390×844` Wave 3 UI screenshot verification and optional `wrangler deploy` when ready to go live.
+- Phases 1–3 modular refactor and fresh-eyes Batch A cleanup complete (all split files `< 500` lines; `src/main.ts` `474`, `src/ui/*` `101–424`, `src/game/__tests__/*` `186–449`), root & worker `tsc --noEmit` PASS, `0` `src/game -> src/ui` imports, `67/67` Vitest PASS across 8 test files, `vite build` PASS (`490ms`, `CSS 29.97 kB`, `JS 244.91 kB`), and live `390×844` smoke check PASS (`0` console errors, Home Menu, Levels, Scores tabs, Settings, Level 1 gameplay + `#btn-speed-up` hold). Ready to commit.
+- Remaining optional follow-ups: Wave 3 `wrangler deploy` (if enabling live Global leaderboard before 14-day kill rule), Wave 3 live Win rank strip screenshot, and pre-existing `haptics.ts` edit left untouched.

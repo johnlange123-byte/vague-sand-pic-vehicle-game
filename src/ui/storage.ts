@@ -1,21 +1,22 @@
+import { isValidBus } from '../game/engineRunState';
 import { CAMPAIGN_LEVEL_COUNT } from '../game/levels';
+import { MAX_SAND_CELLS, MAX_SAND_DIMENSION } from '../game/sandSnapshot';
 import {
   DAILY_LEVEL_ID_BASE,
-  PALETTE_COUNT,
+  DATE_KEY_RE,
   SAVE_SCHEMA_VERSION,
-  type Bus,
   type DailyBestEntry,
   type DailyStreakState,
-  type Dir,
   type ExitingVehicle,
   type MedalTier,
   type RoadVehicle,
   type RunAssists,
   type SaveData,
   type SavedRunState,
-  type VehicleKind,
 } from '../game/types';
 import { clearFeedbackHistory } from './feedback';
+
+export { decodeSandRle, encodeSandRle } from '../game/sandSnapshot';
 
 export const STORAGE_KEY = 'vspvg-save-v1';
 export const LEGACY_STORAGE_KEY = 'sandy-bus-save-v1';
@@ -28,11 +29,8 @@ const IDB_DB_NAME = 'vspvg-store-v1';
 const IDB_STORE_NAME = 'kv';
 const SAVE_CODE_PREFIX = 'SAND1-';
 const MAX_SAVE_CODE_LENGTH = 32_768;
-const MAX_SAND_DIMENSION = 512;
-const MAX_SAND_CELLS = MAX_SAND_DIMENSION * MAX_SAND_DIMENSION;
 const MAX_RUN_VEHICLES = 256;
 const MAX_SCORE = 100;
-const DATE_KEY_RE = /^\d{4}-\d{2}-\d{2}$/;
 
 const MEDAL_RANK: Record<MedalTier, number> = {
   none: 0,
@@ -472,69 +470,6 @@ export function hasSaveChanged(prev: SaveData, next: SaveData): boolean {
   );
 }
 
-export function encodeSandRle(cells: Uint8Array): string {
-  if (cells.length === 0) return '';
-  const parts: string[] = [];
-  let cur = cells[0]!;
-  let count = 1;
-  for (let i = 1; i < cells.length; i++) {
-    const v = cells[i]!;
-    if (v === cur) {
-      count++;
-    } else {
-      parts.push(count > 1 ? `${cur}:${count}` : `${cur}`);
-      cur = v;
-      count = 1;
-    }
-  }
-  parts.push(count > 1 ? `${cur}:${count}` : `${cur}`);
-  return parts.join(',');
-}
-
-export function decodeSandRle(rle: string, expectedLen: number): Uint8Array | null {
-  if (
-    typeof rle !== 'string' ||
-    !Number.isInteger(expectedLen) ||
-    expectedLen <= 0 ||
-    expectedLen > MAX_SAND_CELLS
-  ) {
-    return null;
-  }
-  if (rle.length === 0) return null;
-
-  const out = new Uint8Array(expectedLen);
-  const tokens = rle.split(',');
-  let offset = 0;
-
-  for (const tok of tokens) {
-    if (!tok) return null;
-    const colon = tok.indexOf(':');
-    let valStr: string;
-    let count = 1;
-    if (colon >= 0) {
-      if (tok.indexOf(':', colon + 1) >= 0) return null;
-      valStr = tok.slice(0, colon);
-      const countStr = tok.slice(colon + 1);
-      if (!/^\d+$/.test(countStr)) return null;
-      count = Number(countStr);
-    } else {
-      valStr = tok;
-    }
-
-    if (!/^\d+$/.test(valStr) || !Number.isInteger(count) || count <= 0) return null;
-    const val = Number(valStr);
-    if (val < 0 || val > PALETTE_COUNT) return null;
-    if (offset + count > expectedLen) return null;
-
-    if (val !== 0) {
-      out.fill(val, offset, offset + count);
-    }
-    offset += count;
-  }
-
-  return offset === expectedLen ? out : null;
-}
-
 let cachedDbPromise: Promise<IDBDatabase | null> | null = null;
 let idbOpChain: Promise<void> = Promise.resolve();
 
@@ -697,39 +632,6 @@ export async function hydrateSaveFromIdb(): Promise<SaveData | null> {
   return parseSaveData(raw);
 }
 
-function isValidDir(val: unknown): val is Dir {
-  return val === 'N' || val === 'S' || val === 'E' || val === 'W';
-}
-
-function isValidVehicleKind(val: unknown): val is VehicleKind {
-  return val === 'car' || val === 'pickup' || val === 'bus';
-}
-
-function isValidBus(val: unknown): val is Bus {
-  if (!isPlainObject(val)) return false;
-  return (
-    typeof val.id === 'string' &&
-    val.id.length > 0 &&
-    typeof val.x === 'number' &&
-    Number.isInteger(val.x) &&
-    val.x >= 0 &&
-    typeof val.y === 'number' &&
-    Number.isInteger(val.y) &&
-    val.y >= 0 &&
-    (val.length === 2 || val.length === 3) &&
-    isValidDir(val.dir) &&
-    typeof val.color === 'number' &&
-    Number.isInteger(val.color) &&
-    val.color >= 1 &&
-    val.color <= PALETTE_COUNT &&
-    typeof val.capacity === 'number' &&
-    Number.isInteger(val.capacity) &&
-    val.capacity >= 1 &&
-    isValidVehicleKind(val.kind) &&
-    (val.hidden === undefined || typeof val.hidden === 'boolean')
-  );
-}
-
 function isValidExitingVehicle(val: unknown): val is ExitingVehicle {
   if (!isPlainObject(val)) return false;
   return (
@@ -822,7 +724,7 @@ function validateSavedRunState(val: unknown): SavedRunState | null {
     r.sandRle.length === 0 ||
     !Array.isArray(r.parkedBuses) ||
     r.parkedBuses.length > MAX_RUN_VEHICLES ||
-    !r.parkedBuses.every(isValidBus) ||
+    !r.parkedBuses.every((b) => isValidBus(b)) ||
     !Array.isArray(r.exitingVehicles) ||
     r.exitingVehicles.length > MAX_RUN_VEHICLES ||
     !r.exitingVehicles.every(isValidExitingVehicle) ||

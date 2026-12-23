@@ -1,3 +1,4 @@
+import { cloneLevelDef } from './engineScoring';
 import { createRng } from './parkingLot';
 import { SAND_HEIGHT, SAND_WIDTH, SandGrid } from './sandGrid';
 import {
@@ -2313,15 +2314,6 @@ export const CAMPAIGN_LEVEL_COUNT = BLUEPRINTS.length;
 const MAX_CACHE_ENTRIES = 24;
 const levelCache = new Map<number, LevelDef>();
 
-function cloneLevel(def: LevelDef): LevelDef {
-  return {
-    ...def,
-    sandCells: new Uint8Array(def.sandCells),
-    buses: def.buses.map((b) => ({ ...b })),
-    config: { ...def.config },
-  };
-}
-
 function cacheLevel(key: number, def: LevelDef): LevelDef {
   if (levelCache.has(key)) {
     levelCache.delete(key);
@@ -2330,7 +2322,7 @@ function cacheLevel(key: number, def: LevelDef): LevelDef {
     if (oldestKey !== undefined) levelCache.delete(oldestKey);
   }
   levelCache.set(key, def);
-  return cloneLevel(def);
+  return cloneLevelDef(def);
 }
 
 function getChapterDifficultyOptions(bp: CampaignBlueprint): LotGenerationOptions {
@@ -2564,7 +2556,7 @@ export function getDailyLevel(dateStr?: string): LevelDef {
   const id = DAILY_LEVEL_ID_BASE + dayOffset;
 
   const cached = levelCache.get(id);
-  if (cached) return cloneLevel(cached);
+  if (cached) return cloneLevelDef(cached);
 
   const seed = ((dayOffset + 1) * 7919 + 0x51a7) >>> 0;
   const dims = [
@@ -2639,7 +2631,7 @@ export function getLevel(levelId: number): LevelDef {
 
   const cached = levelCache.get(levelId);
   if (cached) {
-    return cloneLevel(cached);
+    return cloneLevelDef(cached);
   }
 
   const blueprint = BLUEPRINTS.find((b) => b.id === levelId);

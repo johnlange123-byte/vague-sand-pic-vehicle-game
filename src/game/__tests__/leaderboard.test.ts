@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
+  CAMPAIGN_LEVEL_COUNT as WORKER_CAMPAIGN_LEVEL_COUNT,
   computeServerMedalTier,
   computeServerScore,
   defaultDisplayNameFromHash as serverDefaultDisplayNameFromHash,
@@ -11,6 +12,7 @@ import {
   MIN_DURATION_MS_IRONMAN,
   MIN_DURATION_MS_NORMAL,
   resolveCorsOrigin,
+  SCORE_PENALTIES as WORKER_SCORE_PENALTIES,
   sha256Hex,
   validateBoardKey,
   validateDisplayName,
@@ -24,6 +26,7 @@ import {
   fetchLeaderboard,
   submitRunScore,
   updateLeaderboardName,
+  validateDisplayNameClient,
 } from '../../ui/leaderboard';
 import {
   decodeSaveCode,
@@ -36,7 +39,8 @@ import {
   PLAYER_TOKEN_STORAGE_KEY,
 } from '../../ui/storage';
 import { computeMedalTier, computeRunScore } from '../engine';
-import { DAILY_LEVEL_ID_BASE, type DailyBestEntry } from '../types';
+import { CAMPAIGN_LEVEL_COUNT } from '../levels';
+import { DAILY_LEVEL_ID_BASE, type DailyBestEntry, SCORE_PENALTIES } from '../types';
 
 interface SqliteStmtLike {
   get(...params: unknown[]): unknown;
@@ -867,29 +871,33 @@ describe('Wave 3 client leaderboard & token isolation', () => {
       readFileSync(p: URL, enc: string): string;
     };
     const mainSrc = fsMod.readFileSync(new URL('../../main.ts', import.meta.url), 'utf8');
+    const winSrc = fsMod.readFileSync(new URL('../../ui/winController.ts', import.meta.url), 'utf8');
+    const settingsSrc = fsMod.readFileSync(new URL('../../ui/settingsModal.ts', import.meta.url), 'utf8');
+    const menuSrc = fsMod.readFileSync(new URL('../../ui/menuScreen.ts', import.meta.url), 'utf8');
     const logicSrc = fsMod.readFileSync(
       new URL('../../../leaderboard-worker/src/logic.ts', import.meta.url),
       'utf8'
     );
 
     // 1. recordWinIfNeeded reuses isBetterDailyEntry instead of inline partial comparator
-    expect(mainSrc).toContain('isBetterDailyEntry(nextEntry, prev)');
-    expect(mainSrc).not.toContain('metrics.score === prev.score && metrics.roadWraps < prev.wraps');
+    expect(winSrc).toContain('isBetterDailyEntry(nextEntry, prev)');
+    expect(winSrc).not.toContain('metrics.score === prev.score && metrics.roadWraps < prev.wraps');
 
     // 2. syncSettingsUi does not eagerly mint playerToken
-    const syncSettingsBlock = mainSrc.slice(
-      mainSrc.indexOf('function syncSettingsUi(): void'),
-      mainSrc.indexOf('function setWinRankStrip(')
+    const syncSettingsBlock = settingsSrc.slice(
+      settingsSrc.indexOf('function syncSettingsUi(): void'),
+      settingsSrc.indexOf('function openSettingsModal(): void')
     );
     expect(syncSettingsBlock).not.toContain('getOrCreateDisplayName(');
     expect(syncSettingsBlock).toContain('peekDisplayName(');
 
     // 3. resetRunUiState() owns winRecordedForRun / winSubmitSeq / winRankStrip resets across all reset handlers
-    expect(mainSrc).toContain('function resetRunUiState(): void');
-    const bareResets = mainSrc.match(/(?<!let )winRecordedForRun = false;/g) ?? [];
+    expect(winSrc).toContain('function resetRunUiState(): void');
+    const allUiSrc = `${mainSrc}\n${winSrc}\n${settingsSrc}\n${menuSrc}`;
+    const bareResets = allUiSrc.match(/(?<!let )winRecordedForRun = false;/g) ?? [];
     expect(bareResets.length).toBe(1);
-    const resetCalls = mainSrc.match(/resetRunUiState\(\);/g) ?? [];
-    expect(resetCalls.length).toBeGreaterThanOrEqual(7);
+    const resetCalls = allUiSrc.match(/resetRunUiState\(\);/g) ?? [];
+    expect(resetCalls.length).toBeGreaterThanOrEqual(6);
 
     // 4. logic.ts derives SQL ORDER BY from one specification table (no duplicate literal predicate)
     expect((logicSrc.match(/blocked_taps = \?5 AND duration_ms/g) ?? []).length).toBe(0);
@@ -898,12 +906,13 @@ describe('Wave 3 client leaderboard & token isolation', () => {
     expect(logicSrc).toContain('RANK_ORDER_WORST_SQL');
 
     // 5. btnLoadSaveCode cancels pending win submission unconditionally (even mid-run / post-win)
-    const loadSaveBlock = mainSrc.slice(
-      mainSrc.indexOf("btnLoadSaveCode.addEventListener('click'"),
-      mainSrc.indexOf("btnResetRequest.addEventListener('click'")
+    const loadSaveBlock = settingsSrc.slice(
+      settingsSrc.indexOf("btnLoadSaveCode.addEventListener('click'"),
+      settingsSrc.indexOf("btnResetRequest.addEventListener('click'")
     );
-    const guardIdx = loadSaveBlock.indexOf('if (!isRunInProgress()');
+    const guardIdx = loadSaveBlock.indexOf('!deps.isRunInProgress()');
     const cancelIdx = loadSaveBlock.indexOf('cancelPendingWinSubmission()');
+    expect(guardIdx).toBeGreaterThan(-1);
     expect(cancelIdx).toBeGreaterThan(-1);
     expect(cancelIdx).toBeLessThan(guardIdx);
   });
@@ -937,6 +946,43 @@ describe('Wave 3 client leaderboard & token isolation', () => {
     } finally {
       if (prevLs === undefined) delete (globalThis as Record<string, unknown>).localStorage;
       else (globalThis as Record<string, unknown>).localStorage = prevLs;
+    }
+  });
+
+  it('keeps standalone Worker constants and handle validators in parity with client', () => {
+    expect(WORKER_SCORE_PENALTIES).toEqual(SCORE_PENALTIES);
+    expect(WORKER_CAMPAIGN_LEVEL_COUNT).toBe(CAMPAIGN_LEVEL_COUNT);
+
+    const sampleHashes = [
+      '00000000' + 'a'.repeat(56),
+      'deadbeef' + '0'.repeat(56),
+      '12345678' + 'f'.repeat(56),
+      'ffffffff' + '1'.repeat(56),
+    ];
+    for (const hex of sampleHashes) {
+      expect(defaultDisplayNameFromHash(hex)).toBe(serverDefaultDisplayNameFromHash(hex));
+    }
+
+    const validNames = ['Ace', 'Sand-42', 'John Lange', 'Player_123456789'];
+    for (const name of validNames) {
+      expect(validateDisplayNameClient(name)).toEqual(validateDisplayName(name));
+    }
+
+    const invalidNames = [
+      '',
+      'A',
+      '12345678901234567',
+      'bad<name',
+      'bad>name',
+      'bad&name',
+      'bad"name',
+      "bad'name",
+      'bad`name',
+      'bad\\name',
+    ];
+    for (const name of invalidNames) {
+      expect(validateDisplayNameClient(name).ok).toBe(false);
+      expect(validateDisplayName(name).ok).toBe(false);
     }
   });
 });

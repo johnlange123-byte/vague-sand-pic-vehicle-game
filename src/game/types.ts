@@ -16,6 +16,8 @@ export const SCORE_PENALTIES = {
 
 export const DAILY_LEVEL_ID_BASE = 1_000_000;
 
+export const DATE_KEY_RE = /^\d{4}-\d{2}-\d{2}$/;
+
 export type MedalTier = 'none' | 'bronze' | 'silver' | 'gold';
 
 export type BoardKey = string;
