@@ -28,14 +28,23 @@ export function drawParkingLot(
   const { lotFrame, lotGridOrigin, cellSize, gutter } = layout;
   const { cols, rows } = engine.level.config;
 
+  // Subtle grounded contact shadow beneath the parking lot slab
+  roundRectPath(ctx, lotFrame.x, lotFrame.y + 1.5, lotFrame.w, lotFrame.h, 16);
+  ctx.fillStyle = 'rgba(31, 28, 24, 0.06)';
+  ctx.fill();
+
   roundRectPath(ctx, lotFrame.x, lotFrame.y, lotFrame.w, lotFrame.h, 16);
   ctx.fillStyle = '#DDD6C8';
   ctx.fill();
-  ctx.strokeStyle = engine.liftMode ? '#B34B26' : 'rgba(31, 28, 24, 0.12)';
-  ctx.lineWidth = engine.liftMode ? 1.5 : 1;
+  ctx.strokeStyle = engine.liftMode ? '#B34B26' : 'rgba(31, 28, 24, 0.14)';
+  ctx.lineWidth = engine.liftMode ? 1.6 : 1;
   ctx.stroke();
 
-  ctx.strokeStyle = 'rgba(31, 28, 24, 0.08)';
+  // Whisper sunlit top inner highlight on the concrete slab
+  ctx.fillStyle = 'rgba(255, 253, 248, 0.45)';
+  ctx.fillRect(lotFrame.x + 14, lotFrame.y + 1, lotFrame.w - 28, 1);
+
+  ctx.strokeStyle = 'rgba(31, 28, 24, 0.065)';
   ctx.lineWidth = 1;
   for (let x = 0; x <= cols; x++) {
     const px = lotGridOrigin.x + x * cellSize;
@@ -50,6 +59,18 @@ export function drawParkingLot(
     ctx.moveTo(lotGridOrigin.x, py);
     ctx.lineTo(lotGridOrigin.x + cols * cellSize, py);
     ctx.stroke();
+  }
+  // Crisp bay registration crosses at interior intersections for architectural clarity
+  if (cellSize >= 18) {
+    ctx.fillStyle = 'rgba(31, 28, 24, 0.13)';
+    for (let y = 1; y < rows; y++) {
+      const py = lotGridOrigin.y + y * cellSize;
+      for (let x = 1; x < cols; x++) {
+        const px = lotGridOrigin.x + x * cellSize;
+        ctx.fillRect(px - 2, py - 0.5, 4, 1);
+        ctx.fillRect(px - 0.5, py - 2, 1, 4);
+      }
+    }
   }
 
   // Brief warm highlight pulse on bays vacated by launching vehicles

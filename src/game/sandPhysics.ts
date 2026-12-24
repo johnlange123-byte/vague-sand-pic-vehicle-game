@@ -26,11 +26,18 @@ function swapSandCells(
   shade[b] = tmpShade;
 
   // Zero-mean quartz facet rotation on rolling grains (alive sparkle without bright diagonal streaks)
-  if (tumbleFacet && cells[b] !== 0 && state.nextRand() < 0.26) {
-    const nudge = state.nextRand() < 0.5 ? 5 : -5;
+  if (tumbleFacet && cells[b] !== 0 && state.nextRand() < 0.30) {
+    const nudge = state.nextRand() < 0.5 ? 6 : -6;
     const nextShade = shade[b]! + nudge;
     shade[b] = nextShade < -34 ? -34 : nextShade > 34 ? 34 : nextShade;
   }
+}
+
+function computeStickySlideProb(cling: number, boundaryFriction: boolean): number {
+  if (cling >= 3) return 0.64;
+  if (cling === 2) return boundaryFriction ? 0.66 : 0.80;
+  if (cling === 1) return boundaryFriction ? 0.80 : 0.92;
+  return boundaryFriction ? 0.90 : 0.98;
 }
 
 /**
@@ -151,18 +158,23 @@ export function stepSandPhysics(
         const canRight = !belowRightBlocked && !sideRightBlocked;
         if (!canLeft && !canRight) continue;
 
-        // Smooth cohesive ~42–45° repose (no 63° 2-row spire cliff-cling)
+        // Cohesive sticky kinetic-sand slump (~42–49° dynamic repose with wall/color-boundary friction)
         const sameBelow = cells[belowIdx] === c;
         const sameAbove = y > 0 && cells[idx - w] === c;
         const sameRight = x < w - 1 && cells[idx + 1] === c;
         const sameLeft = x > 0 && cells[idx - 1] === c;
         const clingLeft = (sameBelow ? 1 : 0) + (sameAbove ? 1 : 0) + (sameRight ? 1 : 0);
         const clingRight = (sameBelow ? 1 : 0) + (sameAbove ? 1 : 0) + (sameLeft ? 1 : 0);
+        const touchesWall = x === 0 || x === w - 1;
+        const touchesForeign =
+          (x > 0 && cells[idx - 1] !== 0 && !sameLeft) ||
+          (x < w - 1 && cells[idx + 1] !== 0 && !sameRight);
+        const boundaryFriction = touchesWall || touchesForeign;
         const below2EmptyOffset = belowOffset + w;
 
         if (canLeft && canRight) {
           const clingBoth = (sameBelow ? 1 : 0) + (sameAbove ? 1 : 0);
-          const slideProb = clingBoth >= 2 ? 0.94 : clingBoth === 1 ? 0.98 : 1.0;
+          const slideProb = computeStickySlideProb(clingBoth, boundaryFriction);
           let goLeft: boolean;
           if (trackVisual) {
             const leftMatch =
@@ -190,7 +202,7 @@ export function stepSandPhysics(
             deferredTo = targetIdx;
           }
         } else if (canLeft) {
-          const slideProb = clingLeft >= 2 ? 0.94 : clingLeft === 1 ? 0.98 : 1.0;
+          const slideProb = computeStickySlideProb(clingLeft, boundaryFriction);
           const targetIdx = belowIdx - 1;
           if (!trackVisual || state.nextRand() < slideProb) {
             swapSandCells(state, idx, targetIdx, trackVisual);
@@ -200,7 +212,7 @@ export function stepSandPhysics(
             deferredTo = targetIdx;
           }
         } else if (canRight) {
-          const slideProb = clingRight >= 2 ? 0.94 : clingRight === 1 ? 0.98 : 1.0;
+          const slideProb = computeStickySlideProb(clingRight, boundaryFriction);
           const targetIdx = belowIdx + 1;
           if (!trackVisual || state.nextRand() < slideProb) {
             swapSandCells(state, idx, targetIdx, trackVisual);

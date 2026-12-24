@@ -36,12 +36,15 @@ export function writeMineralSandPixels(
           x < 4 ? -(4 - x) * 1.5 : x >= sw - 4 ? -(4 - (sw - 1 - x)) * 1.5 : 0;
         let castShadow = 0;
         if ((x > 0 && cells[i - 1] !== 0) || (y > 0 && cells[i - sw] !== 0)) {
-          castShadow = -13;
+          castShadow = -16;
         } else if (
           (x > 1 && cells[i - 2] !== 0) ||
+          (y > 1 && cells[i - sw2] !== 0) ||
           (x > 0 && y > 0 && cells[i - sw - 1] !== 0)
         ) {
-          castShadow = -6;
+          castShadow = -9;
+        } else if (y > 2 && cells[i - sw3] !== 0) {
+          castShadow = -4;
         }
         const bgDelta = Math.round(h * 0.55 + topAo + sideAo + castShadow);
         const br = 207 + bgDelta;
@@ -60,7 +63,7 @@ export function writeMineralSandPixels(
         if (y > 2 && cells[i - sw] === 0 && cells[i - sw2] === 0 && cells[i - sw3] === 0) {
           const airUL = x > 1 && cells[i - sw - 1] === 0 && cells[i - sw2 - 1] === 0;
           const airUR = x < sw - 2 && cells[i - sw + 1] === 0 && cells[i - sw2 + 1] === 0;
-          crest = airUL && !airUR ? 17 : !airUL && airUR ? -5 : 11;
+          crest = airUL && !airUR ? 20 : !airUL && airUR ? -6 : 13;
         } else if (
           y > 3 &&
           cells[i - sw] !== 0 &&
@@ -70,7 +73,7 @@ export function writeMineralSandPixels(
         ) {
           const airUL = x > 1 && cells[i - sw2 - 1] === 0;
           const airUR = x < sw - 2 && cells[i - sw2 + 1] === 0;
-          crest = !airUL && airUR ? -2 : 6;
+          crest = !airUL && airUR ? -3 : 7;
         } else if (
           y > 4 &&
           cells[i - sw] !== 0 &&
@@ -80,6 +83,20 @@ export function writeMineralSandPixels(
           cells[i - sw5] === 0
         ) {
           crest = 2;
+        }
+
+        // Exposed drain-cavity overhang & trench-wall bevel shading (air-to-sand borders only — zero internal color bleed)
+        let drainDepth = 0;
+        if (y < sh - 1 && cells[i + sw] === 0) {
+          drainDepth -= 11;
+        } else if (y < sh - 2 && cells[i + sw2] === 0) {
+          drainDepth -= 5;
+        }
+        if (x > 0 && cells[i - 1] === 0) {
+          drainDepth += 5;
+        }
+        if (x < sw - 1 && cells[i + 1] === 0) {
+          drainDepth -= 6;
         }
 
         // Subtle deterministic grain texture shift per hue when Colorblind Marks is enabled
@@ -115,7 +132,7 @@ export function writeMineralSandPixels(
         const edgeAo =
           botAo +
           (x < 3 ? -(3 - x) * 2 : x >= sw - 3 ? -(3 - (sw - 1 - x)) * 2 : 0);
-        const delta = s + crest + edgeAo + cbShift;
+        const delta = s + crest + drainDepth + edgeAo + cbShift;
 
         let r: number;
         let g: number;

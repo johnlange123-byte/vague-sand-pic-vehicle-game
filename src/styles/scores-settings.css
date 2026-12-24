@@ -11,7 +11,7 @@
   width: 100%;
   border: 1px solid var(--hairline);
   background: var(--bg-shell);
-  border-radius: var(--radius-card);
+  border-radius: 10px;
   padding: 10px 12px;
   display: flex;
   align-items: center;
@@ -19,11 +19,17 @@
   gap: 10px;
   cursor: pointer;
   text-align: left;
-  transition: border-color 140ms ease;
+  box-shadow: var(--shadow-key);
+  transition: border-color var(--dur-fast) var(--ease-ui), background-color var(--dur-fast) var(--ease-ui), transform var(--dur-fast) var(--ease-ui);
 }
 
 .score-row:hover {
   border-color: var(--hairline-strong);
+  background: var(--bg-card);
+}
+
+.score-row:active {
+  transform: translateY(1px) scale(0.99);
 }
 
 .score-row-left {
@@ -208,12 +214,13 @@
   border-radius: 13px;
   border: 1px solid var(--hairline-strong);
   background: var(--bg-tray);
+  box-shadow: inset 0 1px 2px rgba(31, 28, 24, 0.12);
   padding: 2px;
   display: inline-flex;
   align-items: center;
   cursor: pointer;
   flex-shrink: 0;
-  transition: background-color 140ms ease, border-color 140ms ease;
+  transition: background-color var(--dur-fast) var(--ease-ui), border-color var(--dur-fast) var(--ease-ui);
 }
 
 .switch-thumb {
@@ -221,9 +228,9 @@
   height: 20px;
   border-radius: 10px;
   background: var(--bg-card);
-  box-shadow: 0 1px 2px rgba(31, 28, 24, 0.22);
+  box-shadow: 0 1px 2px rgba(31, 28, 24, 0.24), inset 0 1px 0 rgba(255, 255, 255, 0.8);
   transform: translateX(0);
-  transition: transform 140ms ease;
+  transition: transform var(--dur-med) var(--ease-ui);
 }
 
 .switch-btn[aria-checked='true'] {

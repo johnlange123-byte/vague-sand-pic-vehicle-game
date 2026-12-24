@@ -115,13 +115,18 @@ export function drawRoadZone(
 ): void {
   const { roadZone, roadCurbH } = layout;
 
-  // Warm chamfered concrete curbs
+  // Warm chamfered concrete curbs with subtle expansion joints
   ctx.fillStyle = '#C8C1B4';
   ctx.fillRect(roadZone.x, roadZone.y, roadZone.w, roadZone.h);
-  ctx.fillStyle = 'rgba(252, 251, 248, 0.36)';
+  ctx.fillStyle = 'rgba(252, 251, 248, 0.42)';
   ctx.fillRect(roadZone.x, roadZone.y, roadZone.w, 1);
-  ctx.fillStyle = 'rgba(31, 28, 24, 0.16)';
+  ctx.fillStyle = 'rgba(31, 28, 24, 0.18)';
   ctx.fillRect(roadZone.x, roadZone.y + roadZone.h - 1, roadZone.w, 1);
+  ctx.fillStyle = 'rgba(31, 28, 24, 0.11)';
+  for (let jx = roadZone.x + 22; jx < roadZone.x + roadZone.w - 10; jx += 44) {
+    ctx.fillRect(jx, roadZone.y + 1, 1, Math.max(1, roadCurbH - 2));
+    ctx.fillRect(jx, roadZone.y + roadZone.h - roadCurbH + 1, 1, Math.max(1, roadCurbH - 2));
+  }
 
   // Deeper matte speckled asphalt (#4E4A45 base) so Cobalt/Coral/Plum/Emerald/Teal vehicles separate clearly
   ctx.fillStyle = asphaltPattern ?? '#4E4A45';
@@ -132,13 +137,20 @@ export function drawRoadZone(
     roadZone.h - roadCurbH * 2
   );
 
+  // Soft curb-overhang AO shadow along the top edge of the asphalt
+  const curbAo = ctx.createLinearGradient(0, roadZone.y + roadCurbH, 0, roadZone.y + roadCurbH + 5);
+  curbAo.addColorStop(0, 'rgba(18, 16, 13, 0.28)');
+  curbAo.addColorStop(1, 'rgba(18, 16, 13, 0)');
+  ctx.fillStyle = curbAo;
+  ctx.fillRect(roadZone.x, roadZone.y + roadCurbH, roadZone.w, 5);
+
   // Subtle painted shoulder lines + curb edge recess (strictly no wheel/tire tracks)
-  ctx.fillStyle = 'rgba(246, 243, 236, 0.22)';
+  ctx.fillStyle = 'rgba(246, 243, 236, 0.24)';
   ctx.fillRect(roadZone.x, roadZone.y + roadCurbH + 2, roadZone.w, 1);
   ctx.fillRect(roadZone.x, roadZone.y + roadZone.h - roadCurbH - 3, roadZone.w, 1);
-  ctx.fillStyle = 'rgba(31, 28, 24, 0.28)';
+  ctx.fillStyle = 'rgba(31, 28, 24, 0.30)';
   ctx.fillRect(roadZone.x, roadZone.y + roadCurbH, roadZone.w, 1);
-  ctx.fillStyle = 'rgba(252, 251, 248, 0.18)';
+  ctx.fillStyle = 'rgba(252, 251, 248, 0.20)';
   ctx.fillRect(roadZone.x, roadZone.y + roadZone.h - roadCurbH - 1, roadZone.w, 1);
 
   // Dashed lane divider separating sand-collection lane (top) and passing lane (bottom)
@@ -307,6 +319,10 @@ export function drawRoadPill(
   ctx.translate(pcx + shakeX, pcy);
   ctx.scale(pillScale, pillScale);
   ctx.translate(-pcx, -pcy);
+
+  roundRectPath(ctx, roadPillRect.x, roadPillRect.y + 1, roadPillRect.w, roadPillRect.h, 11);
+  ctx.fillStyle = 'rgba(31, 28, 24, 0.08)';
+  ctx.fill();
 
   roundRectPath(ctx, roadPillRect.x, roadPillRect.y, roadPillRect.w, roadPillRect.h, 11);
   ctx.fillStyle = '#FCFBF8';

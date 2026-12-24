@@ -145,7 +145,7 @@ export function createScoresController(deps: ScoresControllerDeps) {
       res.totalPlayers === 1 ? '1 player' : `${res.totalPlayers} players`;
 
     if (res.top.length === 0) {
-      renderLbMessage('No scores posted yet — be the first!');
+      renderLbMessage('No scores posted yet');
       return;
     }
 

@@ -8,25 +8,36 @@
 .segmented {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
-  gap: 6px;
+  gap: 4px;
+  padding: 4px;
+  border-radius: calc(var(--radius-control) + 4px);
+  background: var(--bg-tray);
+  border: 1px solid var(--hairline);
 }
 
 .seg-btn {
-  height: 40px;
+  height: 36px;
   border-radius: var(--radius-control);
-  border: 1px solid var(--hairline);
-  background: var(--bg-shell);
+  border: 1px solid transparent;
+  background: transparent;
   color: var(--ink-secondary);
   font-family: var(--font-sans);
   font-size: 13px;
   font-weight: 500;
   cursor: pointer;
+  transition: background-color var(--dur-fast) var(--ease-ui), color var(--dur-fast) var(--ease-ui), border-color var(--dur-fast) var(--ease-ui), box-shadow var(--dur-fast) var(--ease-ui);
+}
+
+.seg-btn:hover:not(.is-active) {
+  color: var(--ink-primary);
 }
 
 .seg-btn.is-active {
-  background: var(--ink-primary);
-  border-color: var(--ink-primary);
-  color: var(--bg-card);
+  background: var(--bg-card);
+  border-color: var(--hairline-strong);
+  color: var(--ink-primary);
+  font-weight: 600;
+  box-shadow: var(--shadow-key);
 }
 
 .photo-preview-box {

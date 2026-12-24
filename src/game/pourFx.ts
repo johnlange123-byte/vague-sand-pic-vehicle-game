@@ -72,30 +72,53 @@ export function drawSandPourStreams(
     const ctrlX = pourX * 0.72 + landX * 0.28;
     const ctrlY = lipY + spanY * 0.46;
 
-    // Machined drain-lip chute recess + sunlit spill rim on bottom bezel
-    ctx.fillStyle = `rgba(31, 28, 24, ${(0.36 * s).toFixed(3)})`;
-    roundRectPath(ctx, pourX - topW * 0.68, lipY - 1.5, topW * 1.36, 3.6, 1.6);
+    // Sculpted drain-lip chute recess + subtle funnel shadow arch & sunlit spill rim on bottom bezel
+    ctx.fillStyle = `rgba(31, 28, 24, ${(0.28 * s).toFixed(3)})`;
+    roundRectPath(ctx, pourX - topW * 0.88, lipY - 4.2, topW * 1.76, 4.8, 2.4);
     ctx.fill();
-    ctx.fillStyle = `rgba(252, 251, 248, ${(0.38 * s).toFixed(3)})`;
-    ctx.fillRect(pourX - topW * 0.48, lipY - 2, topW * 0.96, 1);
+    ctx.fillStyle = `rgba(31, 28, 24, ${(0.44 * s).toFixed(3)})`;
+    roundRectPath(ctx, pourX - topW * 0.68, lipY - 1.8, topW * 1.36, 3.8, 1.7);
+    ctx.fill();
+    ctx.fillStyle = `rgba(252, 251, 248, ${(0.44 * s).toFixed(3)})`;
+    ctx.fillRect(pourX - topW * 0.52, lipY - 2.2, topW * 1.04, 1);
 
-    // Softly feathered translucent sand-dust core (zero hard flat beam edges — grains carry the surface)
-    const minX = Math.min(pourX, landX) - topW * 0.65;
-    const maxX = Math.max(pourX, landX) + topW * 0.65;
+    // Dual-layer Venturi stream: soft outer dust veil + dense cohesive inner sand core ribbon
+    const minX = Math.min(pourX, landX) - topW * 0.68;
+    const maxX = Math.max(pourX, landX) + topW * 0.68;
     const coreGrad = ctx.createLinearGradient(minX, lipY, maxX, lipY);
     const centerFrac = Math.max(0.15, Math.min(0.85, ((pourX + landX) * 0.5 - minX) / Math.max(1, maxX - minX)));
     coreGrad.addColorStop(0, `rgba(${cr}, ${cg}, ${cb}, 0)`);
-    coreGrad.addColorStop(centerFrac, `rgba(${cr}, ${cg}, ${cb}, ${(0.56 * s).toFixed(3)})`);
+    coreGrad.addColorStop(centerFrac, `rgba(${cr}, ${cg}, ${cb}, ${(0.44 * s).toFixed(3)})`);
     coreGrad.addColorStop(1, `rgba(${cr}, ${cg}, ${cb}, 0)`);
 
     ctx.beginPath();
-    ctx.moveTo(pourX - topW * 0.46, lipY);
-    ctx.quadraticCurveTo(ctrlX - midW * 0.46, ctrlY, landX - botW * 0.46, landY);
-    ctx.lineTo(landX + botW * 0.46, landY);
-    ctx.quadraticCurveTo(ctrlX + midW * 0.46, ctrlY, pourX + topW * 0.46, lipY);
+    ctx.moveTo(pourX - topW * 0.48, lipY);
+    ctx.quadraticCurveTo(ctrlX - midW * 0.48, ctrlY, landX - botW * 0.48, landY);
+    ctx.lineTo(landX + botW * 0.48, landY);
+    ctx.quadraticCurveTo(ctrlX + midW * 0.48, ctrlY, pourX + topW * 0.48, lipY);
     ctx.closePath();
     ctx.fillStyle = coreGrad;
     ctx.fill();
+
+    // Tighter inner solid-core ribbon so falling sand reads as one lush continuous stream
+    ctx.beginPath();
+    ctx.moveTo(pourX - topW * 0.25, lipY);
+    ctx.quadraticCurveTo(ctrlX - midW * 0.22, ctrlY, landX - botW * 0.26, landY);
+    ctx.lineTo(landX + botW * 0.26, landY);
+    ctx.quadraticCurveTo(ctrlX + midW * 0.22, ctrlY, pourX + topW * 0.25, lipY);
+    ctx.closePath();
+    ctx.fillStyle = `rgba(${cr}, ${cg}, ${cb}, ${(0.76 * s).toFixed(3)})`;
+    ctx.fill();
+
+    // Subtle sunlit inner filament down the curved spine for depth & sheen
+    ctx.beginPath();
+    ctx.moveTo(pourX - topW * 0.08, lipY);
+    ctx.quadraticCurveTo(ctrlX - midW * 0.07, ctrlY, landX - botW * 0.06, landY - 1);
+    ctx.strokeStyle = def.lightHex;
+    ctx.globalAlpha = Math.min(0.65, 0.34 * s);
+    ctx.lineWidth = Math.max(0.8, topW * 0.14);
+    ctx.stroke();
+    ctx.globalAlpha = 1;
 
     // Layered multi-tone gravity-accelerating mineral sand grains (core + mid + loose sunlit fringe)
     const seed = hashBusId(rv.bus.id);
@@ -130,14 +153,14 @@ export function drawSandPourStreams(
       const rawLane = ((h >> 10) % 200) / 100 - 1; // -1..+1
       let laneFrac: number;
       if (isCore) {
-        laneFrac = rawLane * 0.58;
+        laneFrac = rawLane * 0.48;
       } else if (isFringe) {
         const sign = rawLane >= 0 ? 1 : -1;
-        laneFrac = sign * (0.64 + Math.abs(rawLane) * 0.44 * (0.55 + dropFrac * 0.45));
+        laneFrac = sign * (0.58 + Math.abs(rawLane) * 0.34 * (0.55 + dropFrac * 0.45));
       } else {
-        laneFrac = rawLane * 0.86;
+        laneFrac = rawLane * 0.74;
       }
-      const microWobble = Math.sin(phase * Math.PI * 3 + (h & 7)) * (isFringe ? 0.55 : 0.25);
+      const microWobble = Math.sin(phase * Math.PI * 3 + (h & 7)) * (isFringe ? 0.45 : 0.18);
       const gx = centerX + laneFrac * halfW + microWobble;
 
       const tonePick = (h >> 18) % 6;
@@ -154,19 +177,23 @@ export function drawSandPourStreams(
               : def.hex;
       }
 
-      const edgeFade = isFringe ? 0.76 * (1 - dropFrac * 0.22) : 0.94;
+      const edgeFade = isFringe ? 0.72 * (1 - dropFrac * 0.25) : 0.96;
       ctx.globalAlpha = Math.min(1, s * edgeFade);
       const sz = isCore
         ? 1.35 + ((h >> 22) % 3) * 0.28
         : isFringe
-          ? 1.0 + ((h >> 22) % 2) * 0.35
-          : 1.15 + ((h >> 22) % 3) * 0.28;
-      const stretch = 1.0 + dropFrac * (isFringe ? 0.18 : 0.34);
+          ? 0.95 + ((h >> 22) % 2) * 0.32
+          : 1.15 + ((h >> 22) % 3) * 0.26;
+      const stretch = 1.08 + dropFrac * (isFringe ? 0.24 : 0.72);
       ctx.fillRect(gx - sz * 0.5, gy - sz * 0.5, sz, sz * stretch);
     }
     ctx.globalAlpha = 1;
 
-    // Crisp granular landing cluster right where the waterfall meets the hopper mound
+    // Soft landing mound cushion + crisp granular cluster right where the waterfall meets the hopper mound
+    ctx.fillStyle = `rgba(${cr}, ${cg}, ${cb}, ${(0.34 * s).toFixed(3)})`;
+    ctx.beginPath();
+    ctx.ellipse(landX, landY + 0.5, botW * 0.68, Math.max(2.0, botW * 0.28), 0, 0, Math.PI * 2);
+    ctx.fill();
     const impactCount = engine.reducedMotion ? 5 : 11;
     for (let k = 0; k < impactCount; k++) {
       const hk = Math.imul(seed ^ (k * 3266489917), 2246822519) >>> 0;
@@ -215,7 +242,7 @@ export function drawSandPourStreams(
 
     ctx.globalAlpha = Math.max(0, alpha);
     ctx.fillStyle = `rgb(${r}, ${g}, ${b})`;
-    ctx.fillRect(px - pt.size * 0.5, py - pt.size * 0.5, pt.size, pt.size * (1.05 + t * 0.3));
+    ctx.fillRect(px - pt.size * 0.5, py - pt.size * 0.5, pt.size, pt.size * (1.15 + t * 0.65));
   }
   ctx.globalAlpha = 1;
 

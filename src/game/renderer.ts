@@ -211,23 +211,46 @@ export class GameRenderer {
   ): void {
     const { sandFrame, sandInner, cellSize, gutter } = layout;
 
+    // Subtle grounded contact shadow beneath the sand basin frame
+    roundRectPath(ctx, sandFrame.x, sandFrame.y + 1.5, sandFrame.w, sandFrame.h, 16);
+    ctx.fillStyle = 'rgba(31, 28, 24, 0.075)';
+    ctx.fill();
+
     roundRectPath(ctx, sandFrame.x, sandFrame.y, sandFrame.w, sandFrame.h, 16);
     ctx.fillStyle = '#E5DFD3';
     ctx.fill();
-    ctx.strokeStyle = 'rgba(31, 28, 24, 0.14)';
+    ctx.strokeStyle = 'rgba(31, 28, 24, 0.15)';
     ctx.lineWidth = 1;
     ctx.stroke();
 
+    // Whisper sunlit top bevel on the outer frame
+    ctx.fillStyle = 'rgba(255, 253, 248, 0.55)';
+    ctx.fillRect(sandFrame.x + 14, sandFrame.y + 1, sandFrame.w - 28, 1);
+
+    // Subtle tabletop-box brass registration pins in outer frame corners
+    const pinInset = 6.5;
+    for (const [px, py] of [
+      [sandFrame.x + pinInset, sandFrame.y + pinInset],
+      [sandFrame.x + sandFrame.w - pinInset, sandFrame.y + pinInset],
+      [sandFrame.x + pinInset, sandFrame.y + sandFrame.h - pinInset],
+      [sandFrame.x + sandFrame.w - pinInset, sandFrame.y + sandFrame.h - pinInset],
+    ] as const) {
+      ctx.fillStyle = 'rgba(138, 106, 62, 0.34)';
+      ctx.beginPath();
+      ctx.arc(px, py, 1.35, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
     // Recessed bezel surround + whisper specular bottom rim
     roundRectPath(ctx, sandInner.x - 2, sandInner.y - 2, sandInner.w + 4, sandInner.h + 4, 10);
-    ctx.fillStyle = '#CBC3B5';
+    ctx.fillStyle = '#C8C0B1';
     ctx.fill();
-    ctx.fillStyle = 'rgba(252, 251, 248, 0.45)';
+    ctx.fillStyle = 'rgba(252, 251, 248, 0.52)';
     ctx.fillRect(sandInner.x + 8, sandInner.y + sandInner.h + 1, sandInner.w - 16, 1);
 
     // Subtle brass/terracotta drain-gate teeth along the bottom lip beneath the sand frame
-    const lipBarY = sandFrame.y + sandFrame.h - 2;
-    ctx.fillStyle = 'rgba(146, 98, 68, 0.24)';
+    const lipBarY = sandFrame.y + sandFrame.h - 2.5;
+    ctx.fillStyle = 'rgba(146, 98, 68, 0.28)';
     for (let tx = sandInner.x + 12; tx < sandInner.x + sandInner.w - 12; tx += 14) {
       ctx.fillRect(tx, lipBarY, 5, 2);
     }
@@ -281,13 +304,20 @@ export class GameRenderer {
       sandInner.h
     );
 
-    // Subtle recessed glass-frame depth shadow at top + whisper-soft warm rim along bottom bezel + side sheen
-    ctx.fillStyle = 'rgba(31, 28, 24, 0.11)';
-    ctx.fillRect(sandInner.x, sandInner.y, sandInner.w, 4);
+    // Soft recessed glass-frame depth shadow at top + whisper-soft warm rim along bottom bezel + side sheen
+    const topAo = ctx.createLinearGradient(0, sandInner.y, 0, sandInner.y + 8);
+    topAo.addColorStop(0, 'rgba(31, 28, 24, 0.18)');
+    topAo.addColorStop(0.5, 'rgba(31, 28, 24, 0.06)');
+    topAo.addColorStop(1, 'rgba(31, 28, 24, 0)');
+    ctx.fillStyle = topAo;
+    ctx.fillRect(sandInner.x, sandInner.y, sandInner.w, 8);
     ctx.fillStyle = 'rgba(252, 251, 248, 0.14)';
     ctx.fillRect(sandInner.x + 2, sandInner.y + 4, 2, sandInner.h - 8);
-    ctx.fillStyle = 'rgba(31, 28, 24, 0.07)';
-    ctx.fillRect(sandInner.x, sandInner.y + sandInner.h - 2, sandInner.w, 2);
+    const botAo = ctx.createLinearGradient(0, sandInner.y + sandInner.h - 4, 0, sandInner.y + sandInner.h);
+    botAo.addColorStop(0, 'rgba(31, 28, 24, 0)');
+    botAo.addColorStop(1, 'rgba(31, 28, 24, 0.10)');
+    ctx.fillStyle = botAo;
+    ctx.fillRect(sandInner.x, sandInner.y + sandInner.h - 4, sandInner.w, 4);
 
     // Subtle in-basin hourglass pull convergence right above actively pulling vehicles
     const flowNowMs = engine.getSimTimeMs();

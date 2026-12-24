@@ -186,8 +186,8 @@ export function popReachableGrainsNearXIntoGrid(
       const idx = row + x;
       if (cells[idx] === color) {
         const normDx = Math.abs(x - centerX) * invRadius;
-        // Smooth contiguous U-bowl: drains wider swath before carving upward while remaining deeper at center
-        const score = rowFromFloor * 11.5 + normDx * 2.2 + normDx * normDx * 5.8;
+        // Crisp parabolic suction funnel: carves a defined trench centered over the hopper while keeping the floor lip clean
+        const score = rowFromFloor * 11.4 + normDx * 2.3 + normDx * normDx * 6.5;
         candIdx[candCount] = idx;
         candScore[candCount] = score;
         candCount++;

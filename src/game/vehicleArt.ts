@@ -67,9 +67,12 @@ export function drawVehicleCentered(
   ctx.rotate(angle);
   ctx.scale(scale, scale);
 
-  // Subtle top-down ground contact shadow (strictly wheel-free)
+  // Two-layer top-down ground contact shadow (strictly wheel-free)
   if (drawShadow) {
-    roundRectPath(ctx, x, y + 2, vw, vh, radius);
+    roundRectPath(ctx, x - 0.6, y + 2.6, vw + 1.2, vh + 0.6, radius + 0.5);
+    ctx.fillStyle = 'rgba(31, 28, 24, 0.09)';
+    ctx.fill();
+    roundRectPath(ctx, x, y + 1.7, vw, vh, radius);
     ctx.fillStyle = 'rgba(31, 28, 24, 0.18)';
     ctx.fill();
   }

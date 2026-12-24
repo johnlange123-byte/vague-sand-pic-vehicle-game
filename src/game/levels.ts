@@ -277,26 +277,30 @@ const BLUEPRINTS: CampaignBlueprint[] = [
     desiredBuses: 12,
     paint: (set, w, h) => {
       fillBg(set, w, h, 7); // Cream sky
-      fillCircle(set, 128, 30, 14, 1); // Coral sun
-      // Distant Fuji peak
-      fillTriangle(set, 102, h - 28, 152, h - 28, 127, 66, 6);
-      fillTriangle(set, 118, 78, 136, 78, 127, 66, 7);
-      // Sweeping dark cobalt wave body
+      fillCircle(set, 126, 28, 15, 1); // Warm coral sun
+      // Distant Fuji peak with crisp snow cap
+      fillTriangle(set, 96, h - 24, 156, h - 24, 126, 62, 6);
+      fillTriangle(set, 114, 77, 138, 77, 126, 62, 7);
+      // Sweeping dark cobalt wave body with bright teal rolling crest
       for (let y = 0; y < h; y++) {
         for (let x = 0; x < w; x++) {
-          const crest = 82 - Math.sin((x / w) * Math.PI * 1.25) * 46 + Math.cos(x * 0.11) * 4;
+          const crest = 84 - Math.sin((x / w) * Math.PI * 1.28) * 48 + Math.cos(x * 0.1) * 3.5;
           if (y >= crest && y < h) {
-            set(x, y, y < crest + 10 ? 6 : 2);
+            if (y < crest + 7) set(x, y, 7);
+            else if (y < crest + 16) set(x, y, 6);
+            else set(x, y, 2);
           }
         }
       }
-      // Curling left wave crest & cream sea-foam claws
-      fillCircle(set, 56, 48, 22, 2);
-      fillCircle(set, 68, 48, 14, 7);
-      fillCircle(set, 40, 32, 9, 7);
-      fillCircle(set, 54, 24, 8, 7);
-      fillCircle(set, 72, 28, 7, 7);
-      fillCircle(set, 32, 46, 6, 6);
+      // Sculpted curling wave hook & sea-foam claws
+      fillCircle(set, 56, 48, 23, 2);
+      fillCircle(set, 56, 46, 19, 6);
+      fillCircle(set, 71, 48, 15, 7);
+      fillCircle(set, 40, 29, 9, 7);
+      fillCircle(set, 55, 22, 8, 7);
+      fillCircle(set, 74, 27, 7, 7);
+      fillCircle(set, 31, 45, 6, 6);
+      fillEllipse(set, 108, 108, 26, 7, 6);
     },
   },
   {
@@ -339,15 +343,23 @@ const BLUEPRINTS: CampaignBlueprint[] = [
     desiredBuses: 14,
     paint: (set, w, h) => {
       fillBg(set, w, h, 7);
-      fillCircle(set, 126, 26, 13, 3); // Sun
-      fillRect(set, 0, 86, w, h - 86, 2); // Sea
-      fillRect(set, 0, 86, w, 6, 6); // Surface shimmer
-      // Hull
-      fillQuad(set, 40, 72, 120, 72, 108, 92, 52, 92, 1);
-      // Mast & sails
-      fillRect(set, 78, 18, 4, 54, 1);
-      fillTriangle(set, 82, 20, 82, 68, 118, 68, 3);
-      fillTriangle(set, 77, 26, 77, 68, 46, 68, 6);
+      fillCircle(set, 126, 26, 14, 3); // Sun
+      // Gentle rolling sea horizon & sunlit shimmer bars
+      for (let x = 0; x < w; x++) {
+        const seaTop = Math.round(86 + Math.sin(x * 0.08) * 2.5);
+        fillRect(set, x, seaTop, 1, h - seaTop, 2);
+        fillRect(set, x, seaTop, 1, 6, 6);
+      }
+      fillRect(set, 108, 98, 34, 4, 3);
+      fillRect(set, 116, 107, 22, 3, 3);
+      // Hull with crisp cream deck stripe
+      fillQuad(set, 38, 72, 122, 72, 108, 92, 52, 92, 1);
+      fillRect(set, 45, 76, 70, 4, 7);
+      // Mast, pennant & layered sails
+      fillRect(set, 78, 14, 4, 58, 1);
+      fillTriangle(set, 82, 14, 82, 23, 100, 18, 1); // Pennant
+      fillTriangle(set, 83, 24, 83, 68, 120, 68, 3);
+      fillTriangle(set, 77, 28, 77, 68, 44, 68, 6);
     },
   },
   {
@@ -360,20 +372,24 @@ const BLUEPRINTS: CampaignBlueprint[] = [
     desiredBuses: 15,
     paint: (set, w, h) => {
       fillBg(set, w, h, 7);
-      fillCircle(set, 32, 26, 14, 1); // Sun
-      // Sand dunes
+      fillRect(set, 0, 0, w, 30, 6); // Crisp high-horizon sky band
+      fillCircle(set, 34, 28, 15, 1); // Warm desert sun
+      fillEllipse(set, 128, 32, 16, 7, 7); // Drift cloud
+      // Distant layered dune ridge + foreground sand
       for (let x = 0; x < w; x++) {
+        const dyBack = 80 + Math.cos(x * 0.032) * 5;
+        fillRect(set, x, dyBack, 1, h - dyBack, 1);
         const dy = 90 + Math.sin(x * 0.045) * 6;
         fillRect(set, x, dy, 1, h - dy, 3);
       }
-      // Saguaro cactus
-      fillStrokeLine(set, 80, 96, 80, 28, 9, 4);
-      fillStrokeLine(set, 80, 62, 52, 62, 6, 4);
-      fillStrokeLine(set, 52, 62, 52, 42, 6, 4);
-      fillStrokeLine(set, 80, 52, 108, 52, 6, 4);
-      fillStrokeLine(set, 108, 52, 108, 34, 6, 4);
-      fillCircle(set, 80, 19, 6, 1); // Cactus bloom
-      fillCircle(set, 130, 32, 10, 6); // Cloud accent
+      // Saguaro cactus with clean sunlit rib line
+      fillStrokeLine(set, 80, 98, 80, 26, 10, 4);
+      fillStrokeLine(set, 80, 62, 50, 62, 6.5, 4);
+      fillStrokeLine(set, 50, 62, 50, 40, 6.5, 4);
+      fillStrokeLine(set, 80, 52, 110, 52, 6.5, 4);
+      fillStrokeLine(set, 110, 52, 110, 32, 6.5, 4);
+      fillRect(set, 78, 32, 4, 62, 6);
+      fillCircle(set, 80, 18, 7, 1); // Cactus crown bloom
     },
   },
   {
@@ -406,17 +422,24 @@ const BLUEPRINTS: CampaignBlueprint[] = [
     seed: 707,
     desiredBuses: 16,
     paint: (set, w, h) => {
-      fillBg(set, w, h, 2); // Night sky
-      fillRect(set, 0, 96, w, h - 96, 6); // Sea
-      fillCircle(set, 28, 26, 10, 7); // Moon
-      // Light beam
-      fillTriangle(set, 86, 36, 160, 14, 160, 58, 3);
-      // Striped tower
-      fillQuad(set, 64, 98, 96, 98, 90, 44, 70, 44, 7);
-      fillQuad(set, 66, 84, 94, 84, 92, 70, 68, 70, 1);
-      fillQuad(set, 69, 58, 91, 58, 90, 44, 70, 44, 1);
-      fillRect(set, 72, 30, 16, 14, 3); // Lantern
-      fillTriangle(set, 67, 30, 93, 30, 80, 16, 1); // Roof
+      fillBg(set, w, h, 2); // Deep cobalt night sky
+      fillRect(set, 0, 94, w, h - 94, 6); // Bright lagoon sea
+      fillRect(set, 102, 104, 42, 4, 3); // Moon/beam shimmer
+      fillRect(set, 114, 113, 28, 3, 7);
+      fillCircle(set, 28, 25, 11, 7); // Moon
+      fillCircle(set, 52, 18, 3, 7);
+      fillCircle(set, 128, 72, 3, 7);
+      // Warm light beam
+      fillTriangle(set, 86, 36, 160, 12, 160, 60, 3);
+      // Rocky headland mound
+      fillEllipse(set, 80, 98, 42, 12, 2);
+      // Striped lighthouse tower with gallery rim
+      fillQuad(set, 64, 96, 96, 96, 90, 44, 70, 44, 7);
+      fillQuad(set, 66, 82, 94, 82, 92, 68, 68, 68, 1);
+      fillQuad(set, 69, 56, 91, 56, 90, 44, 70, 44, 1);
+      fillRect(set, 65, 42, 30, 4, 2); // Gallery balcony
+      fillRect(set, 72, 29, 16, 13, 3); // Lantern room
+      fillTriangle(set, 66, 29, 94, 29, 80, 14, 1); // Roof cone
     },
   },
   {
@@ -429,17 +452,22 @@ const BLUEPRINTS: CampaignBlueprint[] = [
     desiredBuses: 17,
     paint: (set, w, h) => {
       fillBg(set, w, h, 7);
+      // Soft side clouds for depth & motion
+      fillEllipse(set, 24, 36, 16, 7, 6);
+      fillEllipse(set, 138, 48, 18, 7, 6);
       // Rolling hills
-      fillEllipse(set, 40, 122, 68, 28, 4);
-      fillEllipse(set, 124, 124, 66, 26, 6);
-      // Balloon envelope
-      fillCircle(set, 80, 44, 32, 1);
-      fillEllipse(set, 80, 44, 21, 32, 5);
-      fillEllipse(set, 80, 44, 10, 32, 3);
-      // Basket
-      fillRect(set, 70, 84, 20, 14, 3);
-      fillStrokeLine(set, 72, 74, 72, 84, 1.2, 1);
-      fillStrokeLine(set, 88, 74, 88, 84, 1.2, 1);
+      fillEllipse(set, 38, 120, 70, 28, 4);
+      fillEllipse(set, 124, 122, 68, 26, 6);
+      // Bold balloon envelope with sunlit panels
+      fillCircle(set, 80, 44, 33, 1);
+      fillEllipse(set, 80, 44, 22, 33, 5);
+      fillEllipse(set, 80, 44, 11, 33, 3);
+      // Tapered collar & wicker basket
+      fillRect(set, 72, 75, 16, 4, 1);
+      fillRect(set, 70, 86, 20, 14, 3);
+      fillRect(set, 70, 86, 20, 4, 5);
+      fillStrokeLine(set, 73, 78, 73, 86, 1.5, 5);
+      fillStrokeLine(set, 87, 78, 87, 86, 1.5, 5);
     },
   },
   {
@@ -477,19 +505,24 @@ const BLUEPRINTS: CampaignBlueprint[] = [
     seed: 1010,
     desiredBuses: 18,
     paint: (set, w, h) => {
-      fillBg(set, w, h, 2); // Space indigo
+      fillBg(set, w, h, 2); // Deep cobalt space
       fillCircle(set, 24, 24, 5, 7);
-      fillCircle(set, 134, 34, 6, 7);
-      // Exhaust plume
-      fillTriangle(set, 64, 92, 96, 92, 80, 122, 3);
+      fillCircle(set, 134, 32, 6, 7);
+      fillCircle(set, 122, 68, 3, 3);
+      fillCircle(set, 36, 62, 3, 6);
+      // Outer coral + bright marigold exhaust plume
+      fillTriangle(set, 60, 92, 100, 92, 80, 124, 1);
+      fillTriangle(set, 68, 92, 92, 92, 80, 118, 3);
       fillCircle(set, 44, 114, 16, 7);
       fillCircle(set, 116, 114, 16, 7);
-      // Rocket body & fins
-      fillTriangle(set, 64, 72, 42, 94, 64, 94, 1);
-      fillTriangle(set, 96, 72, 118, 94, 96, 94, 1);
+      // Rocket body, collar band & fins
+      fillTriangle(set, 64, 70, 40, 94, 64, 94, 1);
+      fillTriangle(set, 96, 70, 120, 94, 96, 94, 1);
       fillRect(set, 64, 36, 32, 56, 7);
-      fillTriangle(set, 64, 36, 96, 36, 80, 12, 1);
-      fillCircle(set, 80, 56, 9, 6);
+      fillRect(set, 64, 80, 32, 5, 1);
+      fillTriangle(set, 64, 36, 96, 36, 80, 10, 1);
+      fillCircle(set, 80, 56, 11, 1);
+      fillCircle(set, 80, 56, 8, 6);
     },
   },
   {
@@ -520,12 +553,15 @@ const BLUEPRINTS: CampaignBlueprint[] = [
     desiredBuses: 20,
     paint: (set, w, h) => {
       fillBg(set, w, h, 7);
-      fillCircle(set, 32, 26, 12, 1); // Sun
-      fillTriangle(set, 0, 106, 104, 106, 54, 36, 2);
-      fillTriangle(set, 56, 106, 160, 106, 106, 24, 5);
-      fillTriangle(set, 86, 52, 126, 52, 106, 24, 7); // Snow cap
-      fillRect(set, 0, 106, w, h - 106, 6); // Alpine lake
-      fillEllipse(set, 44, 108, 48, 12, 4); // Pine ridge
+      fillCircle(set, 32, 26, 13, 1); // Warm coral sun
+      // Layered peaks with sunlit snow caps
+      fillTriangle(set, 0, 104, 102, 104, 54, 36, 2);
+      fillTriangle(set, 38, 56, 68, 56, 54, 36, 7); // Secondary snow cap
+      fillTriangle(set, 56, 104, 160, 104, 106, 22, 5);
+      fillTriangle(set, 86, 50, 126, 50, 106, 22, 7); // Primary snow cap
+      fillRect(set, 0, 104, w, h - 104, 6); // Alpine lake
+      fillRect(set, 18, 112, 44, 4, 7); // Lake reflection shimmer
+      fillEllipse(set, 44, 106, 48, 11, 4); // Pine ridge
     },
   },
   {
@@ -677,12 +713,20 @@ const BLUEPRINTS: CampaignBlueprint[] = [
     desiredBuses: 26,
     paint: (set, w, h) => {
       fillBg(set, w, h, 2);
-      fillCircle(set, 28, 26, 9, 7);
-      fillTriangle(set, 6, 104, 58, 104, 32, 42, 4);
-      fillTriangle(set, 102, 104, 154, 104, 128, 42, 5);
-      fillRect(set, 0, 104, w, h - 104, 6);
-      fillTriangle(set, 58, 104, 102, 104, 80, 44, 1); // Outer flame
-      fillTriangle(set, 68, 104, 92, 104, 80, 66, 3); // Inner flame
+      fillCircle(set, 28, 24, 10, 7); // Moon
+      fillCircle(set, 124, 22, 3, 7);
+      // Tiered pine silhouettes
+      fillTriangle(set, 8, 102, 56, 102, 32, 62, 4);
+      fillTriangle(set, 14, 78, 50, 78, 32, 40, 4);
+      fillTriangle(set, 104, 102, 152, 102, 128, 62, 5);
+      fillTriangle(set, 110, 78, 146, 78, 128, 40, 5);
+      fillRect(set, 0, 102, w, h - 102, 6); // Ground reflection
+      // Campfire flame + glowing embers
+      fillTriangle(set, 56, 100, 104, 100, 80, 40, 1); // Outer flame
+      fillTriangle(set, 66, 100, 94, 100, 80, 62, 3); // Inner flame
+      fillRect(set, 58, 99, 44, 7, 5); // Crossed logs
+      fillCircle(set, 72, 32, 3, 3);
+      fillCircle(set, 89, 28, 3, 1);
     },
   },
   {
@@ -801,13 +845,21 @@ const BLUEPRINTS: CampaignBlueprint[] = [
     paint: (set, w, h) => {
       fillBg(set, w, h, 7);
       fillRect(set, 0, 106, w, h - 106, 4);
-      fillTriangle(set, 38, 56, 66, 56, 44, 18, 1);
-      fillTriangle(set, 94, 56, 122, 56, 116, 18, 1);
-      fillTriangle(set, 34, 54, 126, 54, 80, 108, 1);
-      fillCircle(set, 56, 72, 11, 3);
-      fillCircle(set, 104, 72, 11, 3);
-      fillCircle(set, 80, 98, 9, 2);
-      fillCircle(set, 26, 26, 10, 5);
+      // Pointed ears with cobalt tips
+      fillTriangle(set, 36, 56, 68, 56, 42, 16, 1);
+      fillTriangle(set, 39, 34, 53, 34, 42, 16, 2);
+      fillTriangle(set, 92, 56, 124, 56, 118, 16, 1);
+      fillTriangle(set, 107, 34, 121, 34, 118, 16, 2);
+      // Fox head silhouette & warm cheek accents
+      fillTriangle(set, 32, 54, 128, 54, 80, 108, 1);
+      fillEllipse(set, 54, 74, 16, 10, 3);
+      fillEllipse(set, 106, 74, 16, 10, 3);
+      fillTriangle(set, 68, 48, 92, 48, 80, 74, 3); // Forehead diamond
+      // Eyes & button nose
+      fillCircle(set, 64, 64, 4, 2);
+      fillCircle(set, 96, 64, 4, 2);
+      fillCircle(set, 80, 96, 8, 2);
+      fillCircle(set, 26, 26, 10, 5); // Floating berry moon accent
     },
   },
   {

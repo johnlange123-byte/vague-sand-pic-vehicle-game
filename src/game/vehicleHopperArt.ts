@@ -379,8 +379,8 @@ export function drawMysteryTarp(
   ctx.lineWidth = liftHighlight > 0 ? 1.8 : 1.3;
   ctx.stroke();
 
-  // Subtle folded canvas seam lines
-  ctx.strokeStyle = 'rgba(252, 251, 248, 0.16)';
+  // Subtle folded canvas seam lines + faint tie-down corner grommets
+  ctx.strokeStyle = 'rgba(252, 251, 248, 0.18)';
   ctx.lineWidth = 0.9;
   ctx.beginPath();
   ctx.moveTo(x + 3, y + vh * 0.34);
@@ -388,6 +388,19 @@ export function drawMysteryTarp(
   ctx.moveTo(x + 3, y + vh * 0.70);
   ctx.lineTo(x + vw - 3, y + vh * 0.70);
   ctx.stroke();
+  if (vw >= 15) {
+    ctx.fillStyle = 'rgba(31, 28, 24, 0.32)';
+    for (const [gx, gy] of [
+      [x + 2.6, y + 2.6],
+      [x + vw - 2.6, y + 2.6],
+      [x + 2.6, y + vh - 2.6],
+      [x + vw - 2.6, y + vh - 2.6],
+    ] as const) {
+      ctx.beginPath();
+      ctx.arc(gx, gy, 0.9, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
 
   // Tarp windshield outline cue
   const wsPad = Math.max(2.5, Math.round(vw * 0.18));

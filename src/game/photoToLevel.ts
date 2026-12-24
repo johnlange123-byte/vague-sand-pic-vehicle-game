@@ -150,8 +150,8 @@ export function imageDataToSandLevel(
       centroids.push([...pickedPt]);
     }
 
-    // 6 fast k-means iterations
-    for (let iter = 0; iter < 6; iter++) {
+    // 8 fast k-means iterations for cleaner, truer color region centroids
+    for (let iter = 0; iter < 8; iter++) {
       const sums: Array<[number, number, number, number]> = centroids.map(() => [0, 0, 0, 0]);
       for (const pt of points) {
         let bestIdx = 0;
@@ -252,17 +252,17 @@ export function imageDataToSandLevel(
     }
 
     let chosenCi = bestCi;
-    // Soft photo gradients (where pixel sits genuinely between two centroids) get fine granular sand dithering
+    // Restrict granular dithering strictly to narrow transition seams so regions stay bold and readable
     if (centroids.length > 1 && secondD < Infinity && bestD > 0) {
       const ratio = Math.sqrt(bestD / secondD); // 0..1 (1 = exact midpoint)
-      if (ratio >= 0.72) {
+      if (ratio >= 0.8) {
         const y = Math.floor(i / SAND_WIDTH);
         const x = i - y * SAND_WIDTH;
         const bayer = (BAYER_4X4[(y & 3) * 4 + (x & 3)]! + 0.5) / 16;
         const grainHash =
           (Math.imul(x * 374761393 + y * 668265263, 1274126177) >>> 24) / 255;
         const threshold = bayer * 0.65 + grainHash * 0.35;
-        const blendProb = ((ratio - 0.72) / 0.28) * 0.5;
+        const blendProb = ((ratio - 0.8) / 0.2) * 0.42;
         if (threshold < blendProb) {
           chosenCi = secondCi;
         }
