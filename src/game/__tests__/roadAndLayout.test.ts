@@ -65,6 +65,35 @@ describe('Road spacing, exits, layout bounds, and speed-up', () => {
     }
   });
 
+  it('keeps sandInner inside sandFrame and roadPillRect/speedBtnRect inside apron strip on compact landscape viewports', () => {
+    const compactCases = [
+      { w: 440, h: 220, cols: 16, rows: 12, canAddSlot: true },
+      { w: 440, h: 200, cols: 16, rows: 12, canAddSlot: true },
+      { w: 440, h: 180, cols: 8, rows: 6, canAddSlot: true },
+      { w: 440, h: 270, cols: 14, rows: 11, canAddSlot: true },
+      { w: 640, h: 300, cols: 15, rows: 11, canAddSlot: false },
+    ];
+    for (const c of compactCases) {
+      const l = computeStageLayout(c.w, c.h, c.cols, c.rows, c.canAddSlot);
+      expect(l.sandInner.y).toBeGreaterThanOrEqual(l.sandFrame.y + 4);
+      expect(l.sandInner.y + l.sandInner.h).toBeLessThanOrEqual(l.sandFrame.y + l.sandFrame.h - 4);
+      expect(l.sandInner.y + l.sandInner.h).toBeLessThanOrEqual(l.roadZone.y);
+
+      const apronTop = l.roadZone.y + l.roadZone.h;
+      const apronBottom = l.lotFrame.y;
+      expect(l.roadPillRect.y).toBeGreaterThanOrEqual(apronTop);
+      expect(l.roadPillRect.y + l.roadPillRect.h).toBeLessThanOrEqual(apronBottom);
+      expect(l.speedBtnRect.y).toBeGreaterThanOrEqual(apronTop);
+      expect(l.speedBtnRect.y + l.speedBtnRect.h).toBeLessThanOrEqual(apronBottom);
+      if (l.extraSlotBtnRect) {
+        expect(l.extraSlotBtnRect.y).toBeGreaterThanOrEqual(l.roadPillRect.y);
+        expect(l.extraSlotBtnRect.y + l.extraSlotBtnRect.h).toBeLessThanOrEqual(
+          l.roadPillRect.y + l.roadPillRect.h
+        );
+      }
+    }
+  });
+
   it('keeps North row-0 exits continuous with zero downward snap and exact tailpipe alignment', () => {
     expect(easeExitProgress(0)).toBe(0);
     expect(easeExitProgress(1)).toBe(1);

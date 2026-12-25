@@ -229,7 +229,7 @@ export function computeStageLayout(
   const isCompactViewport = usableH < 340;
 
   const gapAfterSand = isCompactViewport ? 3 : 5;
-  const gapAfterRoad = isCompactViewport ? 14 : 30; // Keep apron strip compact on short landscape viewports
+  const gapAfterRoad = isCompactViewport ? 22 : 30; // Keep apron strip compact while fitting pill + speed button cleanly
   const lotMarginX = 6;
   const lotMarginY = isCompactViewport ? 3 : 6;
   const sandAspect = sandWidth / sandHeight;
@@ -286,7 +286,7 @@ export function computeStageLayout(
 
   const sandFrame: Rect = { x: padX, y: topPad, w: usableW, h: sandH };
   const availInnerW = sandFrame.w - innerPad * 2;
-  const availInnerH = Math.max(60, sandFrame.h - innerPad * 2);
+  const availInnerH = Math.max(24, sandFrame.h - innerPad * 2);
   let innerW = availInnerW;
   let innerH = Math.round(innerW / sandAspect);
   if (innerH > availInnerH) {
@@ -321,7 +321,7 @@ export function computeStageLayout(
   const lowerLaneY = roadZone.y + ROAD_CURB_H + asphaltH * 0.75;
 
   const pillW = canAddSlot ? 86 : 58;
-  const pillH = 22;
+  const pillH = isCompactViewport ? 20 : 22;
   // Center cleanly in the apron strip between road curb and lotFrame so taps never steal from top-row vehicles
   const roadPillRect: Rect = {
     x: Math.round(cssW * 0.5 - pillW * 0.5),
@@ -335,11 +335,11 @@ export function computeStageLayout(
         x: roadPillRect.x + roadPillRect.w - 22,
         y: roadPillRect.y + 1,
         w: 21,
-        h: 20,
+        h: pillH - 2,
       }
     : null;
 
-  const speedH = 26;
+  const speedH = isCompactViewport ? 22 : 26;
   const speedW = 64;
   const rightEdge = sandFrame.x + sandFrame.w;
   const speedX = Math.max(roadPillRect.x + roadPillRect.w + 8, Math.round(rightEdge - speedW));
