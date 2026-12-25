@@ -118,11 +118,7 @@ function notifyStorageWrite(ok: boolean): void {
 }
 
 function isRunInProgress(): boolean {
-  return (
-    hasStartedRun &&
-    engine.status === 'playing' &&
-    (engine.moves > 0 || engine.getClearedPercent() > 0 || Boolean(engine.level.isCustom))
-  );
+  return hasStartedRun && engine.hasRunProgress();
 }
 
 const stageControls = createStageControls({
@@ -298,7 +294,6 @@ const settingsCtrl = createSettingsController({
   syncMenuScreen: menuCtrl.syncMenuScreen,
   openMenuScreen: menuCtrl.openMenuScreen,
   openFeedbackModal: utilityCtrl.openFeedbackModal,
-  cancelPendingWinSubmission: winCtrl.cancelPendingWinSubmission,
   resetRunUiState: winCtrl.resetRunUiState,
   showToast,
 });
@@ -438,7 +433,11 @@ function frame(now: number): void {
       lastPct = pct; lastWraps = engine.roadWraps; lastCombo = engine.combo; lastStatus = engine.status;
       syncHud();
     }
-    if (engine.status === 'playing' && engine.moves > 0 && now - lastAutosaveMs >= 4000) {
+    if (
+      engine.status === 'playing' &&
+      (engine.moves > 0 || engine.getAssistCount() > 0) &&
+      now - lastAutosaveMs >= 4000
+    ) {
       lastAutosaveMs = now;
       persistActiveRun();
     }

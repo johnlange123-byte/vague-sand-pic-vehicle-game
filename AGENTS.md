@@ -14,8 +14,6 @@ See [ARCHITECTURE.md](ARCHITECTURE.md) for the full module catalog. Note: Wave 3
 6. **Relative PWA asset paths:** Keep Vite `base: './'` and relative `./` paths in HTML, manifest, and `sw.js` so GitHub Pages subpath hosting and root hosting both work identically.
 7. **Self-hosting isolation:** Never call `tailscale serve reset` or modify unrelated co-hosted services. Keep hostnames/credentials in gitignored `.deploy.local.json`. Never expose the Beelink to public untrusted leaderboard writes.
 8. **Full-engine fixed `120Hz` parity & mid-pull visual checks:** Keep the entire simulation (drain, sand, road, exits, smoothers, particles) on the fixed `120Hz` accumulator (`60Hz`/`120Hz`/`144Hz` exact parity), keep Mullins diffusion same-color only, and verify sand/renderer edits with mid-pull `390×844` screenshots.
-9. **Safe DOM & honest persistence:** Never interpolate player/level/leaderboard data into `innerHTML` (use `createElement`/`textContent`), never trust client-supplied `score`/`medal`/`SAND1-` backup codes or leak `playerToken` into exports/logs/GET queries, and never report opaque `no-cors` responses as verified server writes.
-10. **Fail-closed Worker config & single-source comparators:** Never silently default security salts or duplicate PB/rank comparators across client and Worker; require fail-closed Worker env checks and reuse `storage.ts`/`RANK_ORDER_SPEC` single sources.
 
 ## Standard Verification Loop
 ```powershell

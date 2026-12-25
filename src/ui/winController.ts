@@ -55,7 +55,6 @@ export function createWinController(deps: WinControllerDeps) {
   const winDeltaRow = el('win-delta-row');
   const winDeltaLeft = el('win-delta-left');
   const winDeltaRight = el('win-delta-right');
-  const winRankStrip = el('win-rank-strip');
   const btnNextLevel = el<HTMLButtonElement>('btn-next-level');
   const btnCopyChallenge = el<HTMLButtonElement>('btn-copy-challenge');
   const btnReplayWin = el<HTMLButtonElement>('btn-replay-win');
@@ -71,13 +70,8 @@ export function createWinController(deps: WinControllerDeps) {
   let lastWinDeltaText = '';
   let lastWinSummaryText = '';
 
-  function cancelPendingWinSubmission(): void {
-    winRankStrip.hidden = true;
-  }
-
   function resetRunUiState(): void {
     winRecordedForRun = false;
-    cancelPendingWinSubmission();
     lastWinDeltaText = '';
     lastWinSummaryText = '';
   }
@@ -192,7 +186,6 @@ export function createWinController(deps: WinControllerDeps) {
     lastWinSummaryText = buildChallengeSummary(engine);
     clearRunState();
     deps.notifyStorageWrite(writeSaveData(save));
-    winRankStrip.hidden = true;
   }
 
   function syncWinAndGridlockModals(title: string, lockedAfterClear: boolean): void {
@@ -291,7 +284,6 @@ export function createWinController(deps: WinControllerDeps) {
     modalWin,
     modalGridlock,
     isWinRecorded: () => winRecordedForRun,
-    cancelPendingWinSubmission,
     resetRunUiState,
     recordWinIfNeeded,
     syncWinAndGridlockModals,

@@ -229,11 +229,28 @@ export class GameEngine {
     );
   }
 
+  getAssistCount(): number {
+    return (
+      this.assists.extraSlots +
+      this.assists.lifts +
+      this.assists.shuffles +
+      this.assists.undos
+    );
+  }
+
+  hasRunProgress(): boolean {
+    if (this.status !== 'playing') return false;
+    return (
+      this.moves > 0 ||
+      this.getClearedPercent() > 0 ||
+      this.getAssistCount() > 0 ||
+      Boolean(this.level.isCustom)
+    );
+  }
+
   exportRunState(): SavedRunState | null {
     if (this.level.isCustom || this.status !== 'playing' || this.isBoardCleared()) return null;
-    const assistTotal =
-      this.assists.extraSlots + this.assists.lifts + this.assists.shuffles + this.assists.undos;
-    if (this.moves === 0 && this.getClearedPercent() === 0 && assistTotal === 0) return null;
+    if (this.moves === 0 && this.getClearedPercent() === 0 && this.getAssistCount() === 0) return null;
     return buildSavedRunState({ ...this, sandWidth: this.sand.width, sandHeight: this.sand.height, sandCells: this.sand.cells });
   }
 

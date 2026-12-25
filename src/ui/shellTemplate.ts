@@ -178,10 +178,6 @@ export function buildAppShellHtml(campaignLevelCount: number): string {
           <span id="win-delta-left"></span>
           <span id="win-delta-right"></span>
         </div>
-        <div class="win-rank-strip" id="win-rank-strip" hidden>
-          <span id="win-rank-left"></span>
-          <span id="win-rank-right"></span>
-        </div>
         <div class="btn-row">
           <button type="button" class="btn-primary" id="btn-next-level">Next level</button>
           <button type="button" class="btn-secondary" id="btn-copy-challenge">Copy challenge</button>

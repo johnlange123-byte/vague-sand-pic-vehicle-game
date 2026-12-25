@@ -10,6 +10,7 @@ import {
   buildExactDrainChunks,
   type DockSimBus,
   drainDock,
+  type DrainChunk,
 } from './solverChunks';
 import {
   applyMysteryFlags,
@@ -383,6 +384,37 @@ export function verifyLevelSolvable(
 }
 
 /**
+ * Shrinks fallback chunks down to at most `maxSlots` by merging same-color pairs from the back
+ * forward without ever merging across colors or dropping unique-color trailing chunks.
+ */
+export function fitChunksToFallbackSlots(
+  chunks: readonly DrainChunk[],
+  maxSlots: number
+): DrainChunk[] {
+  const usableChunks = chunks.map((c) => ({ ...c }));
+  if (maxSlots <= 0) return usableChunks;
+
+  while (usableChunks.length > maxSlots) {
+    let merged = false;
+    for (let src = usableChunks.length - 1; src >= 1; src--) {
+      const srcChunk = usableChunks[src]!;
+      const sameIdx = usableChunks.findIndex((c, idx) => idx < src && c.color === srcChunk.color);
+      if (sameIdx >= 0) {
+        usableChunks[sameIdx]!.capacity += srcChunk.capacity;
+        usableChunks.splice(src, 1);
+        merged = true;
+        break;
+      }
+    }
+    if (!merged) {
+      // No same-color pair remains to merge without losing distinct-color capacity.
+      break;
+    }
+  }
+  return usableChunks;
+}
+
+/**
  * Generates a provably solvable parking lot for any sand mosaic (0 boosters, `maxDockSlots` slots)
  * with vehicle sand capacities matched strictly to vehicle size (`car <= pickup <= bus`).
  */
@@ -638,17 +670,9 @@ export function generateSolvableParkingLot(
 
   // Guaranteed non-overlapping fallback aligned along rows/cols pointing outward (incl. odd trailing col)
   const fallbackLayout = buildFallbackLayout(busCount, cols, rows);
-  const usableChunks = chunks.map((c) => ({ ...c }));
-  while (usableChunks.length > fallbackLayout.length && fallbackLayout.length > 0) {
-    const tail = usableChunks.pop()!;
-    const sameIdx = usableChunks.findIndex((c) => c.color === tail.color);
-    if (sameIdx >= 0) {
-      usableChunks[sameIdx]!.capacity += tail.capacity;
-    } else {
-      // Never silently merge onto a different color — restore tail and stop shrinking.
-      usableChunks.push(tail);
-      break;
-    }
+  const usableChunks = fitChunksToFallbackSlots(chunks, fallbackLayout.length);
+  if (usableChunks.length > fallbackLayout.length) {
+    return [];
   }
 
   const fallbackBuses: Bus[] = fallbackLayout.slice(0, usableChunks.length).map((slot, i) => {

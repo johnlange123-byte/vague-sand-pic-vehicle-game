@@ -29,7 +29,6 @@ export interface SettingsControllerDeps {
   syncMenuScreen: () => void;
   openMenuScreen: () => void;
   openFeedbackModal: () => void;
-  cancelPendingWinSubmission: () => void;
   resetRunUiState: () => void;
   showToast: (msg: string) => void;
 }
@@ -135,7 +134,11 @@ export function createSettingsController(deps: SettingsControllerDeps) {
     const save = deps.getSave();
     save.ironmanMode = !save.ironmanMode;
     writeSaveData(save);
-    if (deps.engine.moves === 0 && deps.engine.getClearedPercent() === 0) {
+    if (
+      deps.engine.moves === 0 &&
+      deps.engine.getClearedPercent() === 0 &&
+      deps.engine.getAssistCount() === 0
+    ) {
       deps.engine.loadLevel(deps.engine.level, { ironman: Boolean(save.ironmanMode) });
       deps.syncStageMetrics();
       deps.showToast(save.ironmanMode ? 'Ironman active on this stage' : 'Standard mode restored');
@@ -180,11 +183,11 @@ export function createSettingsController(deps: SettingsControllerDeps) {
     inputSaveCode.value = '';
     btnLoadSaveCode.disabled = true;
     syncSettingsUi();
-    deps.cancelPendingWinSubmission();
     if (
       !deps.isRunInProgress() &&
       deps.engine.moves === 0 &&
       deps.engine.getClearedPercent() === 0 &&
+      deps.engine.getAssistCount() === 0 &&
       !deps.engine.level.isCustom
     ) {
       deps.resetRunUiState();
