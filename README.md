@@ -21,7 +21,7 @@ Paywall-free, ad-free, haptic-feedback-only mobile web falling-sand and traffic 
 npm install
 npm run dev        # Start Vite dev server with --host for LAN testing
 npm run typecheck  # Strict TypeScript check
-npm test           # Run Vitest unit, parity, solvability & leaderboard suite (67 tests)
+npm test           # Run Vitest unit, parity, solvability & regression suite (67 tests)
 npm run build      # Typecheck + production bundle in dist/
 ```
 
@@ -33,9 +33,9 @@ The in-app **Feedback** modal works out of the box with **Copy report** and pre-
 2. Click **Deploy -> New deployment -> Web app** (`Execute as: Me`, `Who has access: Anyone`) and copy the `/exec` URL.
 3. Set `VITE_FEEDBACK_WEBHOOK_URL` as a GitHub Actions repository variable (`vars.VITE_FEEDBACK_WEBHOOK_URL`) or in `.env.local` for local builds. Because Apps Script requires `no-cors` opaque POSTs from static origins, client delivery is reported honestly as queued/unverified.
 
-## Optional Global Leaderboard (Experimental · 14-Day Kill Rule)
+## Local Scores Only
 
-Scores stay local by default until `VITE_LEADERBOARD_URL` is configured. A standalone Cloudflare Workers + D1 backend lives in [leaderboard-worker/](leaderboard-worker/) (see [leaderboard-worker/README.md](leaderboard-worker/README.md) for setup and teardown) supporting `campaign:1..81`, `daily:YYYY-MM-DD`, and `:ironman` boards with zero-login hashed device tokens (`Sand-XXXX`), server-computed scores/medals, and anti-cheese bounds.
+All scores, Daily streaks, and mastery medals are stored strictly locally (`localStorage` + `IndexedDB` + `SAND1-` backup codes). The previously experimental Wave 3 Cloudflare Global Leaderboard (`leaderboard-worker/`) was cut on `2026-12-24` under the 14-day kill rule.
 
 ## Optional Self-Hosting (Static PWA + Tailscale Serve)
 

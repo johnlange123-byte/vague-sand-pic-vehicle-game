@@ -1,4 +1,4 @@
-import { validateSavedRunState } from '../game/engineRunState';
+import { isPlainObject, validateSavedRunState } from '../game/engineRunState';
 import { CAMPAIGN_LEVEL_COUNT } from '../game/levels';
 import {
   DAILY_LEVEL_ID_BASE,
@@ -17,9 +17,6 @@ export { decodeSandRle, encodeSandRle } from '../game/sandSnapshot';
 export const STORAGE_KEY = 'vspvg-save-v1';
 export const LEGACY_STORAGE_KEY = 'sandy-bus-save-v1';
 export const RUN_STORAGE_KEY = 'vspvg-run-v1';
-export const PLAYER_TOKEN_STORAGE_KEY = 'vspvg-player-token-v1';
-const PLAYER_TOKEN_RE = /^[A-Za-z0-9\-_]{20,128}$/;
-const HANDLE_ALPHABET = '0123456789ABCDEFGHJKLMNPQRSTUVWXYZ';
 
 const IDB_DB_NAME = 'vspvg-store-v1';
 const IDB_STORE_NAME = 'kv';
@@ -63,8 +60,20 @@ export function createDefaultSaveData(): SaveData {
   };
 }
 
-function isPlainObject(val: unknown): val is Record<string, unknown> {
-  return Boolean(val) && typeof val === 'object' && !Array.isArray(val);
+export function getActiveDailyStreakCount(
+  streak: DailyStreakState | undefined,
+  todayKey: string,
+  yesterdayKey: string
+): number {
+  if (!streak || streak.count <= 0) return 0;
+  return streak.lastDate === todayKey || streak.lastDate === yesterdayKey ? streak.count : 0;
+}
+
+function isValidDailyDateKey(dateKey: string): boolean {
+  if (!DATE_KEY_RE.test(dateKey) || dateKey < '2026-01-01') return false;
+  const [y, m, d] = dateKey.split('-').map(Number);
+  const dt = new Date(Date.UTC(y!, m! - 1, d!));
+  return dt.getUTCFullYear() === y && dt.getUTCMonth() === m! - 1 && dt.getUTCDate() === d;
 }
 
 function computeInferredEndless(completedLevels: readonly number[]): number {
@@ -126,7 +135,7 @@ function sanitizeDailyBestRecord(val: unknown): Record<string, DailyBestEntry> {
   const out: Record<string, DailyBestEntry> = {};
   if (!isPlainObject(val)) return out;
   for (const [dateKey, rawEntry] of Object.entries(val)) {
-    if (!DATE_KEY_RE.test(dateKey) || !isPlainObject(rawEntry)) continue;
+    if (!isValidDailyDateKey(dateKey) || !isPlainObject(rawEntry)) continue;
     const score =
       typeof rawEntry.score === 'number' && Number.isFinite(rawEntry.score)
         ? Math.max(0, Math.min(MAX_SCORE, Math.round(rawEntry.score)))
@@ -197,6 +206,9 @@ function normalizeSaveObject(parsed: unknown): SaveData {
     if (sc >= MAX_SCORE && (!medal || medal === 'gold')) rawPerfect.push(Number(idStr));
   }
   const perfectLevels = Array.from(new Set(rawPerfect)).sort((a, b) => a - b);
+  for (const id of perfectLevels) {
+    if (!bestMedalByLevel[id]) bestMedalByLevel[id] = 'gold';
+  }
   const inferredEndless = computeInferredEndless(completedLevels);
 
   const highestUnlocked =
@@ -323,10 +335,16 @@ export function mergeSaveData(a: SaveData, b: SaveData): SaveData {
   }
 
   const bestMedalByLevel: Record<number, MedalTier> = { ...(a.bestMedalByLevel ?? {}) };
+  for (const id of a.perfectLevels) {
+    if (!bestMedalByLevel[id]) bestMedalByLevel[id] = 'gold';
+  }
   for (const [k, v] of Object.entries(b.bestMedalByLevel ?? {})) {
     const id = Number(k);
     const prev = bestMedalByLevel[id];
     if (medalRank(v) > medalRank(prev)) bestMedalByLevel[id] = v;
+  }
+  for (const id of b.perfectLevels) {
+    if (!bestMedalByLevel[id]) bestMedalByLevel[id] = 'gold';
   }
 
   const bestWrapsByLevel: Record<number, number> = { ...(a.bestWrapsByLevel ?? {}) };
@@ -535,10 +553,6 @@ function enqueueIdbWrite(op: () => Promise<void>): Promise<void> {
   return idbOpChain;
 }
 
-export function flushStorageQueue(): Promise<void> {
-  return idbOpChain;
-}
-
 async function idbGet(key: string): Promise<string | null> {
   await idbOpChain;
   const db = await openKvDb();
@@ -691,118 +705,10 @@ export function clearRunState(): void {
   }
 }
 
-export function clearPlayerToken(): void {
-  void idbDelete(PLAYER_TOKEN_STORAGE_KEY);
-  try {
-    localStorage.removeItem(PLAYER_TOKEN_STORAGE_KEY);
-  } catch {
-    // Ignore storage removal errors
-  }
-}
-
-function generateRandomTokenHex(): string {
-  const bytes = new Uint8Array(16);
-  if (typeof crypto !== 'undefined' && crypto.getRandomValues) {
-    crypto.getRandomValues(bytes);
-  } else {
-    throw new Error('Secure randomness unavailable');
-  }
-  let hex = '';
-  for (let i = 0; i < bytes.length; i++) {
-    hex += bytes[i]!.toString(16).padStart(2, '0');
-  }
-  return hex;
-}
-
-/**
- * Reads the anonymous 128-bit leaderboard player token from `localStorage`.
- * Strictly isolated from `SaveData` and `SAND1-` backup codes so sharing
- * progress never leaks leaderboard identity.
- */
-export function getPlayerToken(): string | null {
-  try {
-    const raw = localStorage.getItem(PLAYER_TOKEN_STORAGE_KEY);
-    return raw && PLAYER_TOKEN_RE.test(raw) ? raw : null;
-  } catch {
-    return null;
-  }
-}
-
-export function getOrCreatePlayerToken(): string {
-  const existing = getPlayerToken();
-  if (existing) return existing;
-  const fresh = generateRandomTokenHex();
-  void idbSet(PLAYER_TOKEN_STORAGE_KEY, fresh);
-  try {
-    localStorage.setItem(PLAYER_TOKEN_STORAGE_KEY, fresh);
-  } catch {
-    // Keep session token usable via IDB mirror if localStorage is full/blocked
-  }
-  return fresh;
-}
-
-export async function hydratePlayerTokenFromIdb(): Promise<string | null> {
-  const raw = await idbGet(PLAYER_TOKEN_STORAGE_KEY);
-  if (!raw || !PLAYER_TOKEN_RE.test(raw)) return null;
-  const current = getPlayerToken();
-  if (current) return current;
-  try {
-    localStorage.setItem(PLAYER_TOKEN_STORAGE_KEY, raw);
-  } catch {
-    // Ignore quota failure
-  }
-  return raw;
-}
-
-export async function sha256Hex(input: string): Promise<string | null> {
-  try {
-    if (typeof crypto === 'undefined' || !crypto.subtle?.digest) return null;
-    const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(input));
-    const arr = new Uint8Array(digest);
-    let hex = '';
-    for (let i = 0; i < arr.length; i++) {
-      hex += arr[i]!.toString(16).padStart(2, '0');
-    }
-    return hex;
-  } catch {
-    return null;
-  }
-}
-
-export function defaultDisplayNameFromHash(hex: string): string {
-  let suffix = '';
-  for (let i = 0; i < 4; i++) {
-    const byte = parseInt(hex.slice(i * 2, i * 2 + 2), 16) || 0;
-    suffix += HANDLE_ALPHABET[byte % HANDLE_ALPHABET.length]!;
-  }
-  return `Sand-${suffix}`;
-}
-
-export async function peekDisplayName(
-  save?: Pick<SaveData, 'playerDisplayName'>
-): Promise<string> {
-  const current = save?.playerDisplayName?.trim();
-  if (current) return current;
-  const token = getPlayerToken();
-  if (!token) return '';
-  const hash = await sha256Hex(token);
-  return hash ? defaultDisplayNameFromHash(hash) : '';
-}
-
-export async function getOrCreateDisplayName(
-  save?: Pick<SaveData, 'playerDisplayName'>
-): Promise<string> {
-  const current = save?.playerDisplayName?.trim();
-  if (current) return current;
-  const token = getOrCreatePlayerToken();
-  const hash = await sha256Hex(token);
-  return hash ? defaultDisplayNameFromHash(hash) : '';
-}
-
 export function resetSaveData(
-  options: { clearFeedback?: boolean; resetIdentity?: boolean } = {}
+  options: { clearFeedback?: boolean } = {}
 ): SaveData {
-  const prior = !options.resetIdentity ? loadSaveData() : null;
+  const prior = loadSaveData();
   const fresh = createDefaultSaveData();
   if (prior?.playerDisplayName) {
     fresh.playerDisplayName = prior.playerDisplayName;
@@ -810,9 +716,6 @@ export function resetSaveData(
   clearRunState();
   if (options.clearFeedback) {
     clearFeedbackHistory();
-  }
-  if (options.resetIdentity) {
-    clearPlayerToken();
   }
   writeSaveData(fresh);
   return fresh;
@@ -882,7 +785,7 @@ function base64UrlToUtf8(b64: string): string {
 /**
  * Encodes local save data into a portable UTF-8-safe, FNV-1a-checksummed backup
  * code (`SAND1-<b64url>.<hex8>`). Strictly for local transfer; never trusted by
- * remote leaderboards.
+ * remote servers.
  */
 export function encodeSaveCode(data: SaveData): string {
   const compact = {

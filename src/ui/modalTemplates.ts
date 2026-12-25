@@ -27,10 +27,9 @@ export function buildUtilityModalsHtml(campaignLevelCount: number): string {
             ${ICONS.close}
           </button>
         </div>
-        <div class="segmented" id="scores-tab-seg">
+        <div class="segmented is-two" id="scores-tab-seg">
           <button type="button" class="seg-btn is-active" data-tab="personal">Personal</button>
           <button type="button" class="seg-btn" data-tab="daily">Daily</button>
-          <button type="button" class="seg-btn" data-tab="global">Global</button>
         </div>
         <p class="modal-subtitle" id="scores-subtitle" hidden></p>
         <div class="modal-tab-pane" id="scores-personal-view">
@@ -67,20 +66,6 @@ export function buildUtilityModalsHtml(campaignLevelCount: number): string {
           </div>
           <div class="scores-list" id="daily-scores-list"></div>
           <button type="button" class="btn-primary" id="btn-scores-play-daily">Play today's daily</button>
-        </div>
-        <div class="modal-tab-pane" id="scores-global-view" hidden>
-          <div class="lb-scope-bar">
-            <div class="segmented is-two" id="lb-scope-seg">
-              <button type="button" class="seg-btn is-active" data-scope="stage">This stage</button>
-              <button type="button" class="seg-btn" data-scope="daily">Daily</button>
-            </div>
-            <button type="button" class="lb-im-toggle" id="btn-lb-ironman" aria-pressed="false" title="Toggle Ironman rankings">IM</button>
-          </div>
-          <div class="lb-board-meta">
-            <span id="lb-board-title">Campaign #1</span>
-            <span id="lb-board-count"></span>
-          </div>
-          <div id="lb-content"></div>
         </div>
       </div>
     </div>
@@ -156,27 +141,6 @@ export function buildUtilityModalsHtml(campaignLevelCount: number): string {
               <span class="switch-thumb"></span>
             </button>
           </div>
-        </div>
-
-        <div class="save-transfer-card">
-          <div class="save-transfer-head">
-            <span class="setting-label">Leaderboard handle</span>
-            <span class="setting-desc">Shown on global boards (2–16 chars, no login needed)</span>
-          </div>
-          <div class="save-code-row">
-            <input
-              type="text"
-              class="save-code-input"
-              id="input-lb-handle"
-              maxlength="16"
-              placeholder="Sand-XXXX"
-              aria-label="Leaderboard handle"
-              autocomplete="off"
-              spellcheck="false"
-            />
-            <button type="button" class="btn-primary save-code-load-btn" id="btn-save-handle">Save</button>
-          </div>
-          <div class="handle-feedback" id="handle-feedback"></div>
         </div>
 
         <div class="save-transfer-card">

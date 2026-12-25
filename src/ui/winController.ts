@@ -8,8 +8,6 @@ import {
   formatAssistBreakdown,
   getPreviousUtcDateKey,
 } from './domHelpers';
-import { buildBoardKey, isLeaderboardConfigured, submitRunScore } from './leaderboard';
-import { formatRivalDelta } from './scoresModal';
 import { clearRunState, isBetterDailyEntry, medalRank, writeSaveData } from './storage';
 
 export function computeNextDailyStreak(
@@ -58,8 +56,6 @@ export function createWinController(deps: WinControllerDeps) {
   const winDeltaLeft = el('win-delta-left');
   const winDeltaRight = el('win-delta-right');
   const winRankStrip = el('win-rank-strip');
-  const winRankLeft = el('win-rank-left');
-  const winRankRight = el('win-rank-right');
   const btnNextLevel = el<HTMLButtonElement>('btn-next-level');
   const btnCopyChallenge = el<HTMLButtonElement>('btn-copy-challenge');
   const btnReplayWin = el<HTMLButtonElement>('btn-replay-win');
@@ -72,33 +68,11 @@ export function createWinController(deps: WinControllerDeps) {
   const btnLockMenu = el<HTMLButtonElement>('btn-lock-menu');
 
   let winRecordedForRun = false;
-  let winSubmitSeq = 0;
   let lastWinDeltaText = '';
   let lastWinSummaryText = '';
 
-  function setWinRankStrip(
-    mode: 'hidden' | 'neutral' | 'ranked' | 'offline',
-    left: string,
-    right = ''
-  ): void {
-    if (mode === 'hidden') {
-      winRankStrip.hidden = true;
-      return;
-    }
-    winRankStrip.hidden = false;
-    winRankStrip.className =
-      mode === 'ranked'
-        ? 'win-rank-strip is-ranked'
-        : mode === 'offline'
-          ? 'win-rank-strip is-offline'
-          : 'win-rank-strip';
-    winRankLeft.textContent = left;
-    winRankRight.textContent = right;
-  }
-
   function cancelPendingWinSubmission(): void {
-    winSubmitSeq++;
-    setWinRankStrip('hidden', '');
+    winRankStrip.hidden = true;
   }
 
   function resetRunUiState(): void {
@@ -178,7 +152,8 @@ export function createWinController(deps: WinControllerDeps) {
       }
 
       const bestMedals = { ...(save.bestMedalByLevel ?? {}) };
-      if (medalRank(metrics.medal) > medalRank(bestMedals[id])) {
+      const prevMedal = bestMedals[id] ?? (save.perfectLevels.includes(id) ? 'gold' : undefined);
+      if (medalRank(metrics.medal) > medalRank(prevMedal)) {
         bestMedals[id] = metrics.medal;
       }
       save.bestMedalByLevel = bestMedals;
@@ -217,40 +192,7 @@ export function createWinController(deps: WinControllerDeps) {
     lastWinSummaryText = buildChallengeSummary(engine);
     clearRunState();
     deps.notifyStorageWrite(writeSaveData(save));
-
-    // Background Wave 3 global leaderboard submit (never blocks local save or Win modal controls)
-    const submitSeq = ++winSubmitSeq;
-    const boardKey = buildBoardKey(engine.level, metrics.ironman);
-    if (!boardKey) {
-      setWinRankStrip('offline', 'Global board', 'Local only');
-    } else if (!isLeaderboardConfigured()) {
-      setWinRankStrip('offline', 'Global board', 'Saved locally');
-    } else {
-      setWinRankStrip('neutral', 'Posting score...');
-      void submitRunScore({
-        boardKey,
-        displayName: save.playerDisplayName?.trim() || undefined,
-        extraSlots: metrics.assists.extraSlots,
-        lifts: metrics.assists.lifts,
-        shuffles: metrics.assists.shuffles,
-        undos: metrics.assists.undos,
-        blockedTaps: metrics.blockedTaps,
-        roadWraps: metrics.roadWraps,
-        durationMs: Math.round(metrics.durationMs),
-      }).then((res) => {
-        if (submitSeq !== winSubmitSeq) return;
-        if (!res.ok) {
-          setWinRankStrip('offline', 'Offline — saved locally', res.errorKind === 'rate_limited' ? 'Rate limited' : '');
-          return;
-        }
-        if (res.rank !== null && res.totalPlayers > 0) {
-          const prefix = res.improved ? `#${res.rank} of ${res.totalPlayers}` : `Best kept (#${res.rank} of ${res.totalPlayers})`;
-          setWinRankStrip('ranked', prefix, formatRivalDelta(res));
-        } else {
-          setWinRankStrip('offline', 'Saved locally');
-        }
-      });
-    }
+    winRankStrip.hidden = true;
   }
 
   function syncWinAndGridlockModals(title: string, lockedAfterClear: boolean): void {

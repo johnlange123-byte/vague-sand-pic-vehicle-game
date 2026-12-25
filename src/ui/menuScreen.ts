@@ -8,8 +8,8 @@ import {
 } from '../game/levels';
 import { renderSandPreview } from '../game/renderer';
 import type { LevelDef, SaveData } from '../game/types';
-import { el, formatLevelTitle, formatMedalLabel } from './domHelpers';
-import { clearRunState, detectInAppBrowser, isLocalStorageAvailable, writeSaveData } from './storage';
+import { el, formatLevelTitle, formatMedalLabel, getPreviousUtcDateKey } from './domHelpers';
+import { clearRunState, detectInAppBrowser, getActiveDailyStreakCount, isLocalStorageAvailable, writeSaveData } from './storage';
 
 export interface MenuControllerDeps {
   engine: GameEngine;
@@ -88,7 +88,8 @@ export function createMenuController(deps: MenuControllerDeps) {
     ).length;
     menuProgressChip.textContent = `${clearedCampaign} / ${CAMPAIGN_LEVEL_COUNT}`;
 
-    const streakCount = save.dailyStreak?.count ?? 0;
+    const today = formatUtcDateKey();
+    const streakCount = getActiveDailyStreakCount(save.dailyStreak, today, getPreviousUtcDateKey(today));
     if (streakCount > 0) {
       menuStreakChip.textContent = `Streak ${streakCount}d`;
       menuStreakChip.hidden = false;
@@ -96,7 +97,6 @@ export function createMenuController(deps: MenuControllerDeps) {
       menuStreakChip.hidden = true;
     }
 
-    const today = formatUtcDateKey();
     const todayBest = save.dailyBestByDate?.[today];
     menuDailyLabel.textContent = `Daily · ${today}`;
     if (todayBest) {

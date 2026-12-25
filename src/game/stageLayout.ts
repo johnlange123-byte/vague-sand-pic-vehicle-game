@@ -225,40 +225,44 @@ export function computeStageLayout(
   const topPad = 4;
   const bottomPad = 4;
   const usableW = Math.max(240, cssW - padX * 2);
-  const usableH = Math.max(340, cssH - topPad - bottomPad);
+  const usableH = Math.max(120, cssH - topPad - bottomPad);
+  const isCompactViewport = usableH < 340;
 
-  const gapAfterSand = 5;
-  const gapAfterRoad = 30; // Clean apron strip below road curb for N/5 + +1 pill and 2.5× speed pill with zero lot overlap
+  const gapAfterSand = isCompactViewport ? 3 : 5;
+  const gapAfterRoad = isCompactViewport ? 14 : 30; // Keep apron strip compact on short landscape viewports
   const lotMarginX = 6;
-  const lotMarginY = 6;
+  const lotMarginY = isCompactViewport ? 3 : 6;
   const sandAspect = sandWidth / sandHeight;
   const innerPad = 4;
 
-  // Ideal sand frame fills available width cleanly up to 42.5% of stage height
+  // Ideal sand frame fills available width cleanly up to 42.5% of stage height (tighter on short landscape)
   const maxAspectSandH = Math.round((usableW - innerPad * 2) / sandAspect + innerPad * 2);
-  const idealSandH = Math.round(Math.min(usableH * 0.425, maxAspectSandH));
-  const minSandH = Math.max(118, Math.round(Math.min(idealSandH, usableH * 0.32)));
+  const idealSandH = Math.round(Math.min(usableH * (isCompactViewport ? 0.34 : 0.425), maxAspectSandH));
+  const minSandH = isCompactViewport
+    ? Math.max(48, Math.round(usableH * 0.24))
+    : Math.max(118, Math.round(Math.min(idealSandH, usableH * 0.32)));
 
+  const minCellFloor = isCompactViewport ? 6 : MIN_CELL_SIZE;
   const maxCellW = Math.floor((usableW - lotMarginX * 2) / cols);
-  const upperCell = Math.max(MIN_CELL_SIZE, Math.min(MAX_CELL_SIZE, maxCellW));
+  const upperCell = Math.max(minCellFloor, Math.min(MAX_CELL_SIZE, maxCellW));
 
   const findBestCellForSandH = (targetSandH: number): number => {
     const availForRoadAndLot = usableH - targetSandH - gapAfterSand - gapAfterRoad;
-    for (let c = upperCell; c >= MIN_CELL_SIZE; c--) {
+    for (let c = upperCell; c >= minCellFloor; c--) {
       const roadH = getRoadHeightForCell(c);
       const neededLotH = rows * c + lotMarginY * 2;
       if (roadH + neededLotH <= availForRoadAndLot) {
         return c;
       }
     }
-    return MIN_CELL_SIZE;
+    return minCellFloor;
   };
 
   let sandH = idealSandH;
   let cellSize = findBestCellForSandH(sandH);
 
   // On short mobile screens with dense lots, gently trim sand height so vehicles stay tappable
-  const comfyTarget = Math.min(18, upperCell);
+  const comfyTarget = Math.min(isCompactViewport ? 14 : 18, upperCell);
   if (cellSize < comfyTarget && minSandH < idealSandH) {
     const boostedCell = findBestCellForSandH(minSandH);
     if (boostedCell > cellSize) {
@@ -273,10 +277,11 @@ export function computeStageLayout(
   const roadH = getRoadHeightForCell(cellSize);
   const lotH = Math.max(rows * cellSize + lotMarginY * 2, usableH - sandH - roadH - gapAfterSand - gapAfterRoad);
 
-  // If ultra-tiny viewport still exceeds usableH, trim sandH slightly to avoid vertical overflow
+  // If ultra-tiny viewport still exceeds usableH, trim sandH first to prevent vertical overflow
   const overflow = sandH + gapAfterSand + roadH + gapAfterRoad + lotH - usableH;
   if (overflow > 0) {
-    sandH = Math.max(96, sandH - overflow);
+    const sandFloor = isCompactViewport ? 44 : 96;
+    sandH = Math.max(sandFloor, sandH - overflow);
   }
 
   const sandFrame: Rect = { x: padX, y: topPad, w: usableW, h: sandH };

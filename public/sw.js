@@ -57,14 +57,17 @@ self.addEventListener('fetch', (event) => {
         .then((res) => {
           if (res && res.status === 200) {
             const clone = res.clone();
-            caches.open(CACHE_NAME).then((cache) => {
-              cache.put(req, clone);
-            });
+            event.waitUntil(
+              caches.open(CACHE_NAME).then((cache) => cache.put(req, clone)).catch(() => {})
+            );
           }
           return res;
         })
         .catch(() =>
-          caches.match(req).then((hit) => hit || caches.match(new URL('./index.html', self.registration.scope).href))
+          caches
+            .match(req)
+            .then((hit) => hit || caches.match(new URL('./index.html', self.registration.scope).href))
+            .then((hit) => hit || Response.error())
         )
     );
     return;
@@ -75,16 +78,20 @@ self.addEventListener('fetch', (event) => {
   if (!isHashedAsset) {
     event.respondWith(
       caches.match(req).then((cached) => {
-        const networkFetch = fetch(req)
-          .then((res) => {
-            if (res && res.status === 200) {
-              const clone = res.clone();
-              caches.open(CACHE_NAME).then((cache) => cache.put(req, clone));
-            }
-            return res;
-          })
-          .catch(() => cached);
-        return cached || networkFetch;
+        const networkFetch = fetch(req).then((res) => {
+          if (res && res.status === 200) {
+            const clone = res.clone();
+            event.waitUntil(
+              caches.open(CACHE_NAME).then((cache) => cache.put(req, clone)).catch(() => {})
+            );
+          }
+          return res;
+        });
+        if (cached) {
+          event.waitUntil(networkFetch.catch(() => {}));
+          return cached;
+        }
+        return networkFetch.catch(() => Response.error());
       })
     );
     return;
@@ -96,9 +103,12 @@ self.addEventListener('fetch', (event) => {
       return fetch(req).then((res) => {
         if (res && res.status === 200) {
           const clone = res.clone();
-          caches.open(CACHE_NAME).then((cache) => {
-            cache.put(req, clone).then(() => trimAssetCache(cache));
-          });
+          event.waitUntil(
+            caches
+              .open(CACHE_NAME)
+              .then((cache) => cache.put(req, clone).then(() => trimAssetCache(cache)))
+              .catch(() => {})
+          );
         }
         return res;
       });

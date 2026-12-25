@@ -4,15 +4,9 @@ import { getLevel } from '../game/levels';
 import type { SaveData } from '../game/types';
 import { copyText, el } from './domHelpers';
 import {
-  isLeaderboardConfigured,
-  updateLeaderboardName,
-  validateDisplayNameClient,
-} from './leaderboard';
-import {
   decodeSaveCode,
   encodeSaveCode,
   mergeSaveData,
-  peekDisplayName,
   resetSaveData,
   writeSaveData,
 } from './storage';
@@ -50,9 +44,6 @@ export function createSettingsController(deps: SettingsControllerDeps) {
   const swReducedMotion = el<HTMLButtonElement>('sw-reduced-motion');
   const swColorblind = el<HTMLButtonElement>('sw-colorblind');
   const swIronman = el<HTMLButtonElement>('sw-ironman');
-  const inputLbHandle = el<HTMLInputElement>('input-lb-handle');
-  const btnSaveHandle = el<HTMLButtonElement>('btn-save-handle');
-  const handleFeedback = el('handle-feedback');
   const btnResetRequest = el<HTMLButtonElement>('btn-reset-request');
   const resetConfirmRow = el('reset-confirm-row');
   const btnResetCancel = el<HTMLButtonElement>('btn-reset-cancel');
@@ -62,8 +53,6 @@ export function createSettingsController(deps: SettingsControllerDeps) {
   const btnLoadSaveCode = el<HTMLButtonElement>('btn-load-save-code');
   const btnSettingsFeedback = el<HTMLButtonElement>('btn-settings-feedback');
 
-  let handlePreviewSeq = 0;
-
   function syncSettingsUi(): void {
     const save = deps.getSave();
     swHaptics.setAttribute('aria-checked', String(save.hapticsEnabled));
@@ -71,20 +60,6 @@ export function createSettingsController(deps: SettingsControllerDeps) {
     swReducedMotion.setAttribute('aria-checked', String(save.reducedMotion));
     swColorblind.setAttribute('aria-checked', String(Boolean(save.colorblindMarks)));
     swIronman.setAttribute('aria-checked', String(Boolean(save.ironmanMode)));
-
-    if (document.activeElement !== inputLbHandle) {
-      const customName = save.playerDisplayName?.trim() ?? '';
-      inputLbHandle.value = customName;
-      const seq = ++handlePreviewSeq;
-      if (!customName) {
-        void peekDisplayName(save).then((preview) => {
-          if (seq !== handlePreviewSeq) return;
-          if (document.activeElement === inputLbHandle) return;
-          if (deps.getSave().playerDisplayName?.trim()) return;
-          inputLbHandle.value = preview;
-        });
-      }
-    }
 
     deps.haptics.setEnabled(save.hapticsEnabled);
     deps.haptics.setIosExperimentalEnabled(save.iosHapticsEnabled);
@@ -99,8 +74,6 @@ export function createSettingsController(deps: SettingsControllerDeps) {
   function openSettingsModal(): void {
     resetConfirmRow.hidden = true;
     btnResetRequest.hidden = false;
-    handleFeedback.textContent = '';
-    handleFeedback.className = 'handle-feedback';
     syncSettingsUi();
     deps.openModal(modalSettings);
   }
@@ -175,48 +148,6 @@ export function createSettingsController(deps: SettingsControllerDeps) {
     }
     syncSettingsUi();
     deps.syncHud();
-  });
-
-  btnSaveHandle.addEventListener('click', async () => {
-    const save = deps.getSave();
-    const checked = validateDisplayNameClient(inputLbHandle.value);
-    if (!checked.ok) {
-      handleFeedback.textContent = checked.error;
-      handleFeedback.className = 'handle-feedback is-error';
-      return;
-    }
-    save.playerDisplayName = checked.displayName;
-    inputLbHandle.value = checked.displayName;
-    deps.notifyStorageWrite(writeSaveData(save));
-
-    if (!isLeaderboardConfigured()) {
-      handleFeedback.textContent = 'Handle saved locally (global board not connected).';
-      handleFeedback.className = 'handle-feedback is-ok';
-      return;
-    }
-
-    btnSaveHandle.disabled = true;
-    handleFeedback.textContent = 'Updating...';
-    handleFeedback.className = 'handle-feedback';
-    const res = await updateLeaderboardName(checked.displayName);
-    btnSaveHandle.disabled = false;
-
-    if (res.ok) {
-      const count = res.updatedRows ?? 0;
-      handleFeedback.textContent =
-        count > 0 ? `Updated handle on ${count} score${count === 1 ? '' : 's'}.` : 'Handle saved.';
-      handleFeedback.className = 'handle-feedback is-ok';
-      deps.haptics.tapClick();
-    } else if (res.errorKind === 'invalid') {
-      handleFeedback.textContent = res.error ?? 'Handle not allowed.';
-      handleFeedback.className = 'handle-feedback is-error';
-    } else if (res.errorKind === 'rate_limited') {
-      handleFeedback.textContent = 'Saved locally — try syncing again shortly.';
-      handleFeedback.className = 'handle-feedback is-error';
-    } else {
-      handleFeedback.textContent = 'Saved locally — offline right now.';
-      handleFeedback.className = 'handle-feedback';
-    }
   });
 
   btnCopySaveCode.addEventListener('click', async () => {

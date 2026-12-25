@@ -24,7 +24,7 @@ import {
 
 const MAX_RUN_VEHICLES = 256;
 
-function isPlainObject(val: unknown): val is Record<string, unknown> {
+export function isPlainObject(val: unknown): val is Record<string, unknown> {
   return Boolean(val) && typeof val === 'object' && !Array.isArray(val);
 }
 
@@ -349,71 +349,45 @@ export function parseSavedRunState(
   sandHeight: number,
   baseRoadSlots: number
 ): ParsedRestoredRun | null {
+  const normalized = validateSavedRunState(state);
   if (
-    !state ||
-    typeof state !== 'object' ||
-    !Number.isInteger(state.levelId) ||
-    state.levelId !== level.id ||
-    state.width !== sandWidth ||
-    state.height !== sandHeight
+    !normalized ||
+    normalized.levelId !== level.id ||
+    normalized.width !== sandWidth ||
+    normalized.height !== sandHeight
   ) {
     return null;
   }
 
   const expectedLen = sandWidth * sandHeight;
-  const cells = decodeSandRle(state.sandRle, expectedLen);
+  const cells = decodeSandRle(normalized.sandRle, expectedLen);
   if (!cells) return null;
 
-  const { cols, rows } = level.config;
-  if (
-    !Array.isArray(state.parkedBuses) ||
-    !Array.isArray(state.exitingVehicles) ||
-    !Array.isArray(state.roadVehicles)
-  ) {
-    return null;
-  }
-
-  const bounds = { cols, rows };
+  const bounds = { cols: level.config.cols, rows: level.config.rows };
   const parkedBuses: Bus[] = [];
-  for (const b of state.parkedBuses) {
+  for (const b of normalized.parkedBuses) {
     if (!isValidBus(b, bounds)) return null;
     parkedBuses.push({ ...b });
   }
-
   const exitingVehicles: ExitingVehicle[] = [];
-  for (const ex of state.exitingVehicles) {
-    const normalized = normalizeExitingVehicle(ex, bounds);
-    if (!normalized) return null;
-    exitingVehicles.push(normalized);
+  for (const ex of normalized.exitingVehicles) {
+    const ok = normalizeExitingVehicle(ex, bounds);
+    if (!ok) return null;
+    exitingVehicles.push(ok);
   }
-
   const roadVehicles: RoadVehicle[] = [];
-  for (const rv of state.roadVehicles) {
-    const normalized = normalizeRoadVehicle(rv, bounds);
-    if (!normalized) return null;
-    roadVehicles.push(normalized);
+  for (const rv of normalized.roadVehicles) {
+    const ok = normalizeRoadVehicle(rv, bounds);
+    if (!ok) return null;
+    roadVehicles.push(ok);
   }
 
-  const ironman = Boolean(state.ironman);
+  const ironman = Boolean(normalized.ironman);
   const minSlots = ironman ? Math.max(3, baseRoadSlots - 1) : baseRoadSlots;
   const maxAllowedSlots = ironman ? minSlots : baseRoadSlots + 2;
-  const rawMaxSlots = sanitizeNonNegInt(state.maxRoadSlots, minSlots, maxAllowedSlots);
-  const rawInitialGrains =
-    typeof state.initialGrains === 'number' &&
-    Number.isFinite(state.initialGrains) &&
-    state.initialGrains > 0
-      ? Math.max(1, Math.floor(state.initialGrains))
-      : Math.max(1, expectedLen);
-  const elapsedSeconds =
-    typeof state.elapsedSeconds === 'number' && Number.isFinite(state.elapsedSeconds)
-      ? Math.max(0, state.elapsedSeconds)
-      : 0;
-  const extraSlotsUsed = ironman ? 0 : sanitizeNonNegInt(state.extraSlotsUsed, 0, 2);
-  const combo = sanitizeNonNegInt(state.combo, 0, 10_000);
-  const comboMax = Math.max(combo, sanitizeNonNegInt(state.comboMax, combo, 10_000));
   const runSeed =
-    typeof state.runSeed === 'number' && Number.isFinite(state.runSeed) && state.runSeed !== 0
-      ? state.runSeed >>> 0
+    typeof normalized.runSeed === 'number' && normalized.runSeed !== 0
+      ? normalized.runSeed >>> 0
       : computeRunSeed(level.id, ironman);
 
   return {
@@ -421,25 +395,19 @@ export function parseSavedRunState(
     parkedBuses,
     exitingVehicles,
     roadVehicles,
-    boosters: ironman
-      ? { lift: 0, extraSlot: 0, shuffle: 0 }
-      : {
-          lift: sanitizeNonNegInt(state.boosters?.lift, 0, 99),
-          extraSlot: sanitizeNonNegInt(state.boosters?.extraSlot, 0, 99),
-          shuffle: sanitizeNonNegInt(state.boosters?.shuffle, 0, 99),
-        },
-    maxRoadSlots: Math.max(minSlots, Math.min(maxAllowedSlots, rawMaxSlots)),
-    extraSlotsUsed,
-    moves: sanitizeNonNegInt(state.moves, 0, 10_000),
-    elapsedSeconds,
-    initialGrains: rawInitialGrains,
+    boosters: normalized.boosters,
+    maxRoadSlots: Math.max(minSlots, Math.min(maxAllowedSlots, normalized.maxRoadSlots)),
+    extraSlotsUsed: normalized.extraSlotsUsed,
+    moves: normalized.moves,
+    elapsedSeconds: normalized.elapsedSeconds,
+    initialGrains: normalized.initialGrains,
     ironman,
-    blockedTaps: sanitizeNonNegInt(state.blockedTaps, 0, 100_000),
-    roadFullTaps: sanitizeNonNegInt(state.roadFullTaps, 0, 100_000),
-    roadWraps: sanitizeNonNegInt(state.roadWraps, 0, 100_000),
-    assists: normalizeRunAssists(state.assists, extraSlotsUsed),
-    combo,
-    comboMax,
+    blockedTaps: normalized.blockedTaps ?? 0,
+    roadFullTaps: normalized.roadFullTaps ?? 0,
+    roadWraps: normalized.roadWraps ?? 0,
+    assists: normalized.assists ?? { extraSlots: normalized.extraSlotsUsed, lifts: 0, shuffles: 0, undos: 0 },
+    combo: normalized.combo ?? 0,
+    comboMax: normalized.comboMax ?? 0,
     runSeed,
   };
 }

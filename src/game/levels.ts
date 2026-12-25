@@ -2591,10 +2591,20 @@ export function isDailyLevelId(id: number): boolean {
   return id >= DAILY_LEVEL_ID_BASE;
 }
 
+function isValidCalendarDateKey(dateKey: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dateKey) || dateKey < '2026-01-01') return false;
+  const [y, m, d] = dateKey.split('-').map(Number);
+  const dt = new Date(Date.UTC(y!, m! - 1, d!));
+  return (
+    dt.getUTCFullYear() === y &&
+    dt.getUTCMonth() === m! - 1 &&
+    dt.getUTCDate() === d
+  );
+}
+
 function normalizeDateKey(dateStr?: string): string {
-  if (dateStr && /^\d{4}-\d{2}-\d{2}$/.test(dateStr)) {
-    const parsed = Date.parse(`${dateStr}T00:00:00Z`);
-    if (Number.isFinite(parsed)) return dateStr;
+  if (dateStr && isValidCalendarDateKey(dateStr)) {
+    return dateStr;
   }
   return formatUtcDateKey();
 }

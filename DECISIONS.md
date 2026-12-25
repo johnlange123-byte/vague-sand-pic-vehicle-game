@@ -2,6 +2,9 @@
 
 Dated log of key architecture and gameplay choices so future sessions do not regress settled behavior.
 
+## 2026-12-24 — Wave 3 Global Leaderboard Cut (14-Day Kill Rule)
+- Cut the undeployed Experimental Wave 3 Global Leaderboard (`leaderboard-worker/`, `src/ui/leaderboard.ts`, `src/game/__tests__/leaderboard.test.ts`, Global tab, handle input, and isolated `playerToken` identity) under the 14-day kill rule: 0 live use, never deployed (`REPLACE_WITH_D1_DATABASE_ID`), and 4 confirmed unpatched bugs. Scores remain strictly local (`[Personal | Daily]`) and `SaveData.playerDisplayName` stays backward-compatible for older saves.
+
 ## 2026-12-17 — Core Architecture & UX
 - **Silent Haptics Only (No Audio):** Tactile vibration feedback only (`navigator.vibrate` + optional experimental iOS 18+ switch fallback in `src/game/haptics.ts`). Never add Web Audio or sound files.
 - **Sunlit Boardwalk `unslop` Aesthetic:** Warm parchment/sandstone surfaces (`#EAE4D9` desk, `#F6F3EC` shell, `#DDD6C8` tarmac), terracotta primary accent (`#C85A32`), single stroke-`1.75` SVG icon set, zero emojis, tabular figures, and sentence-case copy.

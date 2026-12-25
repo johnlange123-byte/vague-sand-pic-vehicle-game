@@ -18,7 +18,6 @@ import { createStageControls } from './ui/stageControls';
 import {
   clearRunState,
   hasSaveChanged,
-  hydratePlayerTokenFromIdb,
   hydrateRunFromIdb,
   hydrateSaveFromIdb,
   loadRunState,
@@ -91,6 +90,11 @@ let lastTs = performance.now();
 
 if (initialRun && engine.restoreRunState(initialRun)) {
   hasStartedRun = true;
+} else if (initialRun) {
+  clearRunState();
+  engine.loadLevel(getLevel(save.currentLevelId ?? save.highestUnlocked), {
+    ironman: Boolean(save.ironmanMode),
+  });
 }
 
 requestPersistentStorage();
@@ -449,23 +453,30 @@ settingsCtrl.syncSettingsUi();
 syncHud();
 menuCtrl.syncMenuScreen();
 void (async () => {
-  const [idbSave, idbRun, idbToken] = await Promise.all([
-    hydrateSaveFromIdb(), hydrateRunFromIdb(), hydratePlayerTokenFromIdb(),
+  const [idbSave, idbRun] = await Promise.all([
+    hydrateSaveFromIdb(), hydrateRunFromIdb(),
   ]);
   let changed = false;
-  let syncedSettings = false;
   if (idbSave) {
     const merged = mergeSaveData(save, idbSave);
     if (hasSaveChanged(save, merged)) {
       save = merged; writeSaveData(save);
       settingsCtrl.syncSettingsUi();
-      syncedSettings = true; changed = true;
+      changed = true;
     }
   }
-  if (idbToken && !syncedSettings) settingsCtrl.syncSettingsUi();
   if (!hasStartedRun && engine.moves === 0 && engine.getClearedPercent() === 0 && idbRun) {
     engine.loadLevel(getLevel(idbRun.levelId), { ironman: Boolean(save.ironmanMode) });
-    if (engine.restoreRunState(idbRun)) { syncStageMetrics(); hasStartedRun = true; changed = true; }
+    if (engine.restoreRunState(idbRun)) {
+      syncStageMetrics();
+      hasStartedRun = true;
+      changed = true;
+    } else {
+      clearRunState();
+      engine.loadLevel(getLevel(save.currentLevelId ?? save.highestUnlocked), { ironman: Boolean(save.ironmanMode) });
+      syncStageMetrics();
+      changed = true;
+    }
   } else if (changed && !hasStartedRun && engine.moves === 0 && engine.getClearedPercent() === 0) {
     engine.loadLevel(getLevel(save.currentLevelId ?? save.highestUnlocked), { ironman: Boolean(save.ironmanMode) });
     syncStageMetrics();
