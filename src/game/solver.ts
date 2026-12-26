@@ -18,6 +18,7 @@ import {
   generateAcyclicLayout,
   keepLength3BandsHealthy,
   type LayoutSlot,
+  pairChunksToWaveLayout,
 } from './solverLayout';
 import { type Bus, PALETTE_COUNT, type VehicleKind } from './types';
 
@@ -115,11 +116,53 @@ export function verifyLevelSolvable(
     }
   }
 
-  const rootCells = new Uint8Array(startSand.cells);
+  const rootSnap = startSand.cloneState();
+  const rootCells = rootSnap.cells;
+  const rootMinSandY = rootSnap.minSandY;
+  const probeSand = new SandGrid(width, height, undefined, 101, false);
+  const isRemZero = (rem: Int32Array): boolean => {
+    for (let c = 1; c <= PALETTE_COUNT; c++) {
+      if ((rem[c] ?? 0) > 0) return false;
+    }
+    return true;
+  };
+
+  // Exact construction-order probe (reachable-first): resolves both unscrambled and scrambled
+  // peel-built lots in O(N) states without failing on swapped indices.
+  {
+    probeSand.restoreSolverSnapshot(rootCells, 101, 0, rootMinSandY);
+    const cRem = new Int32Array(rootRemByColor);
+    let cParked = buses.map((b) => ({ ...b }));
+    const cDocked: DockSimBus[] = [];
+    const cMoves: string[] = [];
+    let cExplored = 0;
+
+    while (cParked.length > 0 && cDocked.length < dockSlots) {
+      cExplored++;
+      const reachable = probeSand.getReachableColors();
+      const unblocked = findUnblockedIndices(cParked, cols, rows);
+      if (unblocked.length === 0) break;
+      let pickIdx = unblocked.find((i) => reachable.has(cParked[i]!.color));
+      if (pickIdx === undefined) pickIdx = unblocked[0]!;
+      const picked = cParked[pickIdx]!;
+      cParked = cParked.filter((b) => b.id !== picked.id);
+      cDocked.push({ color: picked.color, remaining: picked.capacity });
+      cMoves.push(picked.id);
+      drainDock(probeSand, cDocked, cRem, 1);
+
+      if (isRemZero(cRem) && cDocked.length === 0) {
+        return {
+          solvable: true,
+          moveOrder: cMoves,
+          statesExplored: cExplored,
+        };
+      }
+    }
+  }
 
   // Strict-index construction-order probe: resolves isChunkOrderSolvable-verified lots in exact N steps
   {
-    const oSand = new SandGrid(width, height, rootCells, 101, false);
+    probeSand.restoreSolverSnapshot(rootCells, 101, 0, rootMinSandY);
     const oRem = new Int32Array(rootRemByColor);
     let oParked = buses.map((b) => ({ ...b }));
     const oDocked: DockSimBus[] = [];
@@ -134,9 +177,9 @@ export function verifyLevelSolvable(
       oParked = oParked.filter((b) => b.id !== picked.id);
       oDocked.push({ color: picked.color, remaining: picked.capacity });
       oMoves.push(picked.id);
-      drainDock(oSand, oDocked, oRem, 1);
+      drainDock(probeSand, oDocked, oRem, 1);
 
-      if (oSand.totalGrains() === 0 && oDocked.length === 0) {
+      if (isRemZero(oRem) && oDocked.length === 0) {
         return {
           solvable: true,
           moveOrder: oMoves,
@@ -146,41 +189,9 @@ export function verifyLevelSolvable(
     }
   }
 
-  // Exact construction-order probe: resolves peel-built lots in O(N) states without beam search
-  {
-    const cSand = new SandGrid(width, height, rootCells, 101, false);
-    const cRem = new Int32Array(rootRemByColor);
-    let cParked = buses.map((b) => ({ ...b }));
-    const cDocked: DockSimBus[] = [];
-    const cMoves: string[] = [];
-    let cExplored = 0;
-
-    while (cParked.length > 0 && cDocked.length < dockSlots) {
-      cExplored++;
-      const reachable = cSand.getReachableColors();
-      const unblocked = findUnblockedIndices(cParked, cols, rows);
-      if (unblocked.length === 0) break;
-      let pickIdx = unblocked.find((i) => reachable.has(cParked[i]!.color));
-      if (pickIdx === undefined) pickIdx = unblocked[0]!;
-      const picked = cParked[pickIdx]!;
-      cParked = cParked.filter((b) => b.id !== picked.id);
-      cDocked.push({ color: picked.color, remaining: picked.capacity });
-      cMoves.push(picked.id);
-      drainDock(cSand, cDocked, cRem, 1);
-
-      if (cSand.totalGrains() === 0 && cDocked.length === 0) {
-        return {
-          solvable: true,
-          moveOrder: cMoves,
-          statesExplored: cExplored,
-        };
-      }
-    }
-  }
-
   // Fast greedy depth-first probe: resolves straightforward routes in O(N) states
   {
-    const gSand = new SandGrid(width, height, rootCells, 101, false);
+    probeSand.restoreSolverSnapshot(rootCells, 101, 0, rootMinSandY);
     const gRem = new Int32Array(rootRemByColor);
     let gParked = buses.map((b) => ({ ...b }));
     const gDocked: DockSimBus[] = [];
@@ -189,7 +200,7 @@ export function verifyLevelSolvable(
 
     while (gParked.length > 0 && gDocked.length < dockSlots) {
       gExplored++;
-      const reachable = gSand.getReachableColors();
+      const reachable = probeSand.getReachableColors();
       const unblocked = findUnblockedIndices(gParked, cols, rows);
       if (unblocked.length === 0) break;
       let bestBus: Bus | null = null;
@@ -220,9 +231,9 @@ export function verifyLevelSolvable(
       gParked = gParked.filter((b) => b.id !== bestBus.id);
       gDocked.push({ color: bestBus.color, remaining: bestBus.capacity });
       gMoves.push(bestBus.id);
-      drainDock(gSand, gDocked, gRem, 1);
+      drainDock(probeSand, gDocked, gRem, 1);
 
-      if (gSand.totalGrains() === 0 && gDocked.length === 0) {
+      if (isRemZero(gRem) && gDocked.length === 0) {
         return {
           solvable: true,
           moveOrder: gMoves,
@@ -232,41 +243,56 @@ export function verifyLevelSolvable(
     }
   }
 
-  // Topological peel-order probe: resolves 100% of strict peel-ordered lots in O(N) states
+  // Topological peel-order probe: resolves 100% of strict peel-ordered lots in O(N) states.
+  // Skip when `buses` is already non-decreasing by wave (identical order to Probe 2 above).
   {
     const waveMap = peelParkingLot(buses, cols, rows);
     if (waveMap) {
-      const pSand = new SandGrid(width, height, rootCells, 101, false);
-      const pRem = new Int32Array(rootRemByColor);
-      let pParked = [...buses].sort(
-        (a, b) => (waveMap.get(a.id) ?? 0) - (waveMap.get(b.id) ?? 0)
-      );
-      const pDocked: DockSimBus[] = [];
-      const pMoves: string[] = [];
-      let pExplored = 0;
+      let alreadyWaveSorted = true;
+      for (let i = 1; i < buses.length; i++) {
+        if ((waveMap.get(buses[i]!.id) ?? 0) < (waveMap.get(buses[i - 1]!.id) ?? 0)) {
+          alreadyWaveSorted = false;
+          break;
+        }
+      }
+      if (!alreadyWaveSorted) {
+        probeSand.restoreSolverSnapshot(rootCells, 101, 0, rootMinSandY);
+        const pRem = new Int32Array(rootRemByColor);
+        let pParked = [...buses].sort(
+          (a, b) => (waveMap.get(a.id) ?? 0) - (waveMap.get(b.id) ?? 0)
+        );
+        const pDocked: DockSimBus[] = [];
+        const pMoves: string[] = [];
+        let pExplored = 0;
 
-      while (pParked.length > 0 && pDocked.length < dockSlots) {
-        pExplored++;
-        const reachable = pSand.getReachableColors();
-        const unblocked = findUnblockedIndices(pParked, cols, rows);
-        if (unblocked.length === 0) break;
-        let pickIdx = unblocked.find((i) => reachable.has(pParked[i]!.color));
-        if (pickIdx === undefined) pickIdx = unblocked[0]!;
-        const picked = pParked[pickIdx]!;
-        pParked = pParked.filter((b) => b.id !== picked.id);
-        pDocked.push({ color: picked.color, remaining: picked.capacity });
-        pMoves.push(picked.id);
-        drainDock(pSand, pDocked, pRem, 1);
+        while (pParked.length > 0 && pDocked.length < dockSlots) {
+          pExplored++;
+          const reachable = probeSand.getReachableColors();
+          const unblocked = findUnblockedIndices(pParked, cols, rows);
+          if (unblocked.length === 0) break;
+          let pickIdx = unblocked.find((i) => reachable.has(pParked[i]!.color));
+          if (pickIdx === undefined) pickIdx = unblocked[0]!;
+          const picked = pParked[pickIdx]!;
+          pParked = pParked.filter((b) => b.id !== picked.id);
+          pDocked.push({ color: picked.color, remaining: picked.capacity });
+          pMoves.push(picked.id);
+          drainDock(probeSand, pDocked, pRem, 1);
 
-        if (pSand.totalGrains() === 0 && pDocked.length === 0) {
-          return {
-            solvable: true,
-            moveOrder: pMoves,
-            statesExplored: pExplored,
-          };
+          if (isRemZero(pRem) && pDocked.length === 0) {
+            return {
+              solvable: true,
+              moveOrder: pMoves,
+              statesExplored: pExplored,
+            };
+          }
         }
       }
     }
+  }
+
+  // When caller asks for O(N) probes only (maxStates <= 1) on multi-bus boards, skip root beam expansion
+  if (maxStates <= 1 && buses.length > 1) {
+    return { solvable: false, moveOrder: [], statesExplored: 0 };
   }
 
   let frontier: SearchNode[] = [
@@ -463,42 +489,75 @@ export function generateSolvableParkingLot(
 
   let bestValidFallback: Bus[] | null = null;
   let bestFallbackHasLen3 = false;
-  const maxAttempts = scrambleSwaps > 0 || minSlotsNeeded > 1 ? 4 : 3;
+  const maxAttempts = 3;
   const totalGrainsForUnit = sandCells.reduce((s, v) => s + (v > 0 ? 1 : 0), 0);
   const unitCapEst = totalGrainsForUnit / Math.max(4, targetCount * 1.45);
   const desiredLen3Count = chunks.filter((c) => c.capacity >= unitCapEst * 1.95).length;
-  const expectsLen3 = desiredLen3Count > 0;
-  const targetLongRatio = Math.min(0.40, Math.max(0.24, desiredLen3Count / Math.max(1, busCount) + 0.08));
+  const maxChunkCap = Math.max(...chunks.map((c) => c.capacity));
+  const minChunkCap = Math.min(...chunks.map((c) => c.capacity));
+  const expectsLen3 =
+    desiredLen3Count > 0 || (busCount >= 10 && cols >= 6 && maxChunkCap >= minChunkCap * 1.65);
+  const targetLongRatio = Math.min(
+    0.42,
+    Math.max(
+      maxDockSlots <= 4 ? 0.26 : 0.24,
+      desiredLen3Count / Math.max(1, busCount) + (maxDockSlots <= 4 ? 0.10 : 0.08)
+    )
+  );
 
   for (let attempt = 0; attempt < maxAttempts; attempt++) {
-    const layout = generateAcyclicLayout(busCount, cols, rows, rand, targetLongRatio);
-    if (!layout) continue;
-
-    // Intra-wave pairing: assign each wave's largest chunks to that wave's 3-cell slots
-    const orderedLayout = new Array<LayoutSlot>(busCount);
-    let wStart = 0;
-    while (wStart < busCount) {
-      const waveVal = layout[wStart]!.wave;
-      let wEnd = wStart + 1;
-      while (wEnd < busCount && layout[wEnd]!.wave === waveVal) wEnd++;
-
-      const waveChunkIds = Array.from({ length: wEnd - wStart }, (_, k) => wStart + k).sort(
-        (a, b) => chunks[b]!.capacity - chunks[a]!.capacity
-      );
-      const waveSlots = layout.slice(wStart, wEnd).sort((a, b) => b.length - a.length);
-      for (let k = 0; k < waveSlots.length; k++) {
-        orderedLayout[waveChunkIds[k]!] = waveSlots[k]!;
+    // Cheap layout pre-selection (<2ms total): pick a layout whose waves preserve length-3 buses
+    // BEFORE paying for expensive sand verification.
+    let orderedLayout: LayoutSlot[] | null = null;
+    let bestLayoutScore = -1;
+    const layoutTries = expectsLen3 || busCount >= 8 ? (attempt === 0 ? 8 : 6) : 1;
+    const minTail8Grains = busCount >= 8 ? totalGrainsForUnit * 0.051 : 0;
+    const desiredSurviving =
+      maxDockSlots <= 4 && attempt === 0 ? Math.min(2, Math.max(1, desiredLen3Count)) : 1;
+    for (let lt = 0; lt < layoutTries; lt++) {
+      const longRatio = lt === 0 ? targetLongRatio : Math.min(0.42, targetLongRatio + 0.04);
+      const candidate = generateAcyclicLayout(busCount, cols, rows, rand, longRatio);
+      if (!candidate) continue;
+      const paired = pairChunksToWaveLayout(candidate, chunks);
+      let tailOk = 1;
+      if (minTail8Grains > 0) {
+        const probeBuses: Bus[] = paired.orderedLayout.map((slot, i) => ({
+          id: `p_${i}`,
+          x: slot.x,
+          y: slot.y,
+          length: slot.length,
+          dir: slot.dir,
+          color: chunks[i]!.color,
+          capacity: chunks[i]!.capacity,
+          kind: slot.length === 3 ? 'bus' : 'car',
+        }));
+        keepLength3BandsHealthy(probeBuses);
+        const wMap = peelParkingLot(probeBuses, cols, rows);
+        if (wMap) {
+          const byWave = [...probeBuses].sort(
+            (a, b) => (wMap.get(a.id) ?? 0) - (wMap.get(b.id) ?? 0)
+          );
+          let tail8Sum = 0;
+          for (let k = byWave.length - 8; k < byWave.length; k++) tail8Sum += byWave[k]!.capacity;
+          if (tail8Sum < minTail8Grains) tailOk = 0;
+        }
       }
-      wStart = wEnd;
+      const score = tailOk * 1000 + Math.min(10, paired.survivingLen3);
+      if (score > bestLayoutScore) {
+        bestLayoutScore = score;
+        orderedLayout = paired.orderedLayout;
+      }
+      if (tailOk === 1 && (!expectsLen3 || paired.survivingLen3 >= desiredSurviving)) break;
     }
+    if (!orderedLayout) continue;
 
-    // Try hardest requested scramble budget first, stepping down smoothly to chronological order
+    // Try hardest requested scramble budget first, stepping down cleanly to half then chronological
     const swapCounts: number[] =
       scrambleSwaps > 0
-        ? attempt < 2
+        ? attempt === 0
           ? [scrambleSwaps]
-          : attempt === 2
-            ? [Math.max(1, Math.floor(scrambleSwaps / 2)), 0]
+          : attempt === 1
+            ? [Math.max(1, Math.floor(scrambleSwaps / 2))]
             : [0]
         : [0];
 
@@ -545,8 +604,23 @@ export function generateSolvableParkingLot(
       classifyLength2Kinds(buses);
       const lostAllLen3 = keepLength3BandsHealthy(buses);
       const hasLen3 = buses.some((b) => b.length === 3);
-      if (attempt < maxAttempts - 2 && lostAllLen3 && swapsToTry > 0) {
+      if (attempt < maxAttempts - 1 && lostAllLen3 && swapsToTry > 0) {
         continue;
+      }
+
+      // Guard peel-wave tail-8 share invariant (>= 5.05% of board grains) after length-3 adjustments
+      if (buses.length >= 8 && totalGrainsForUnit > 0 && attempt < maxAttempts - 1) {
+        const postWave = peelParkingLot(buses, cols, rows);
+        if (postWave) {
+          const byWave = [...buses].sort(
+            (a, b) => (postWave.get(a.id) ?? 0) - (postWave.get(b.id) ?? 0)
+          );
+          let tail8Sum = 0;
+          for (let k = byWave.length - 8; k < byWave.length; k++) tail8Sum += byWave[k]!.capacity;
+          if (tail8Sum * 100 < totalGrainsForUnit * 5.05) {
+            continue;
+          }
+        }
       }
 
       // Fast O(N) probes on trial scrambles; full beam verification on fallback pass
@@ -670,36 +744,54 @@ export function generateSolvableParkingLot(
 
   // Guaranteed non-overlapping fallback aligned along rows/cols pointing outward (incl. odd trailing col)
   const fallbackLayout = buildFallbackLayout(busCount, cols, rows);
-  const usableChunks = fitChunksToFallbackSlots(chunks, fallbackLayout.length);
-  if (usableChunks.length > fallbackLayout.length) {
+  const tryFallbackChunks = (sourceChunks: readonly DrainChunk[]): Bus[] | null => {
+    const usableChunks = fitChunksToFallbackSlots(sourceChunks, fallbackLayout.length);
+    if (usableChunks.length > fallbackLayout.length || usableChunks.length === 0) {
+      return null;
+    }
+    const candidateBuses: Bus[] = fallbackLayout.slice(0, usableChunks.length).map((slot, i) => {
+      const chunk = usableChunks[i]!;
+      return {
+        id: `bus_${i + 1}`,
+        x: slot.x,
+        y: slot.y,
+        length: slot.length,
+        dir: slot.dir,
+        color: chunk.color,
+        capacity: chunk.capacity,
+        kind: (slot.length === 3 ? 'bus' : 'car') as VehicleKind,
+      };
+    });
+    classifyLength2Kinds(candidateBuses);
+    const verified = verifyLevelSolvable(
+      sandCells,
+      width,
+      height,
+      candidateBuses,
+      cols,
+      rows,
+      maxDockSlots,
+      Math.min(maxVerifyStates, 40)
+    );
+    return verified.solvable ? candidateBuses : null;
+  };
+
+  const verifiedFallback =
+    tryFallbackChunks(chunks) ??
+    tryFallbackChunks(
+      buildExactDrainChunks(
+        sandCells,
+        width,
+        height,
+        Math.min(targetCount, fallbackLayout.length),
+        fallbackLayout.length,
+        createRng(seed ^ 0x6b43),
+        maxDockSlots,
+        0
+      )
+    );
+  if (!verifiedFallback) {
     return [];
   }
-
-  const fallbackBuses: Bus[] = fallbackLayout.slice(0, usableChunks.length).map((slot, i) => {
-    const chunk = usableChunks[i]!;
-    return {
-      id: `bus_${i + 1}`,
-      x: slot.x,
-      y: slot.y,
-      length: slot.length,
-      dir: slot.dir,
-      color: chunk.color,
-      capacity: chunk.capacity,
-      kind: (slot.length === 3 ? 'bus' : 'car') as VehicleKind,
-    };
-  });
-  classifyLength2Kinds(fallbackBuses);
-
-  // Verify fallback explicitly (sanity check for tests and odd grids)
-  verifyLevelSolvable(
-    sandCells,
-    width,
-    height,
-    fallbackBuses,
-    cols,
-    rows,
-    maxDockSlots,
-    Math.min(maxVerifyStates, 40)
-  );
-  return applyMysteryFlags(fallbackBuses, cols, rows, mysteryCount, rand, targetedMystery);
+  return applyMysteryFlags(verifiedFallback, cols, rows, mysteryCount, rand, targetedMystery);
 }

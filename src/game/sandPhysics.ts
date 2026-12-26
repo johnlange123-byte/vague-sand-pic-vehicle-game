@@ -5,6 +5,7 @@ export interface SandStepState {
   height: number;
   initVisuals: boolean;
   tickCount: number;
+  minSandY: number;
   nextRand: () => number;
 }
 
@@ -58,7 +59,7 @@ export function stepSandPhysics(
   const trackVisual = state.initVisuals && visual;
   let totalMoved = 0;
 
-  let minScanY = 0;
+  let minScanY = Math.max(0, Math.min(h - 1, state.minSandY));
   for (let s = 0; s < substeps; s++) {
     state.tickCount++;
     const leftToRight = (state.tickCount & 1) === 0;
@@ -158,6 +159,21 @@ export function stepSandPhysics(
         const canRight = !belowRightBlocked && !sideRightBlocked;
         if (!canLeft && !canRight) continue;
 
+        if (!trackVisual) {
+          if (canLeft && canRight) {
+            const targetIdx = belowIdx + (state.nextRand() < 0.5 ? -1 : 1);
+            swapSandCells(state, idx, targetIdx, false);
+            moved++;
+          } else if (canLeft) {
+            swapSandCells(state, idx, belowIdx - 1, false);
+            moved++;
+          } else if (canRight) {
+            swapSandCells(state, idx, belowIdx + 1, false);
+            moved++;
+          }
+          continue;
+        }
+
         // Cohesive sticky kinetic-sand slump (~42–49° dynamic repose with wall/color-boundary friction)
         const sameBelow = cells[belowIdx] === c;
         const sameAbove = y > 0 && cells[idx - w] === c;
@@ -234,41 +250,88 @@ export function stepSandPhysics(
 
     if (highestNonZeroY > minScanY && highestNonZeroY < h) {
       minScanY = highestNonZeroY;
+    } else if (highestNonZeroY === h) {
+      minScanY = h - 1;
     }
     totalMoved += moved;
     if (moved === 0) break;
   }
 
+  state.minSandY = minScanY;
   return totalMoved;
 }
 
+let compactWriteYBuf = new Int16Array(0);
+
 /**
- * Compacts vertical gaps in a single O(W*H) pass.
+ * Compacts vertical gaps in a single cache-friendly row-major O(W*H) pass
+ * (bit-for-bit identical to column-wise bottom-up compaction) and returns the
+ * new topmost non-empty row (`height - 1` when only floor/empty remains).
  */
 export function compactSandColumns(
   cells: Uint8Array,
   shade: Int8Array,
   width: number,
   height: number,
-  initVisuals: boolean
-): void {
-  for (let x = 0; x < width; x++) {
-    let writeY = height - 1;
-    for (let y = height - 1; y >= 0; y--) {
-      const readIdx = y * width + x;
-      const c = cells[readIdx]!;
-      if (c > 0) {
-        if (writeY !== y) {
-          const writeIdx = writeY * width + x;
-          cells[writeIdx] = c;
-          if (initVisuals) {
+  initVisuals: boolean,
+  minScanY = 0,
+  minX = 0,
+  maxX = width - 1
+): number {
+  const startY = height - 1;
+  const x0 = Math.max(0, minX);
+  const x1 = Math.min(width - 1, maxX);
+  if (x0 > x1) return minScanY;
+
+  if (compactWriteYBuf.length < width) {
+    compactWriteYBuf = new Int16Array(width);
+  }
+  const writeYs = compactWriteYBuf;
+  const topLimit = Math.max(0, Math.min(startY, minScanY));
+  for (let x = x0; x <= x1; x++) {
+    writeYs[x] = startY;
+  }
+  const fullWidth = x0 === 0 && x1 === width - 1;
+  let topWrittenY = fullWidth ? startY : topLimit;
+
+  if (initVisuals) {
+    for (let y = startY; y >= topLimit; y--) {
+      const rowOffset = y * width;
+      for (let x = x0; x <= x1; x++) {
+        const readIdx = rowOffset + x;
+        const c = cells[readIdx]!;
+        if (c > 0) {
+          const wy = writeYs[x]!;
+          if (fullWidth && wy < topWrittenY) topWrittenY = wy;
+          if (wy !== y) {
+            const writeIdx = wy * width + x;
+            cells[writeIdx] = c;
             shade[writeIdx] = shade[readIdx]!;
             shade[readIdx] = 0;
+            cells[readIdx] = 0;
           }
+          writeYs[x] = wy - 1;
+        }
+      }
+    }
+    return topWrittenY;
+  }
+
+  for (let y = startY; y >= topLimit; y--) {
+    const rowOffset = y * width;
+    for (let x = x0; x <= x1; x++) {
+      const readIdx = rowOffset + x;
+      const c = cells[readIdx]!;
+      if (c > 0) {
+        const wy = writeYs[x]!;
+        if (fullWidth && wy < topWrittenY) topWrittenY = wy;
+        if (wy !== y) {
+          cells[wy * width + x] = c;
           cells[readIdx] = 0;
         }
-        writeY--;
+        writeYs[x] = wy - 1;
       }
     }
   }
+  return topWrittenY;
 }

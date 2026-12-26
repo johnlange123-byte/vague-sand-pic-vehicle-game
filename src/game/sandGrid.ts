@@ -35,6 +35,8 @@ export class SandGrid {
 
   private baseSeed: number;
   private tickCount = 0;
+  private minSandY = 0;
+  private dirtyColSpan = new Int16Array(2);
   private rngState: number;
   private colorCounts: Int32Array;
   private totalGrainCount = 0;
@@ -65,6 +67,7 @@ export class SandGrid {
       height: this.height,
       initVisuals: this.initVisuals,
       tickCount: this.tickCount,
+      minSandY: this.minSandY,
       nextRand: () => this.nextRand(),
     };
 
@@ -105,14 +108,20 @@ export class SandGrid {
       this.colorCounts.fill(0);
     }
     let total = 0;
+    let firstNonZeroIdx = -1;
     for (let i = 0; i < cells.length; i++) {
       const c = cells[i]!;
       if (c > 0) {
+        if (firstNonZeroIdx < 0) firstNonZeroIdx = i;
         this.colorCounts[c] = (this.colorCounts[c] ?? 0) + 1;
         total++;
       }
     }
     this.totalGrainCount = total;
+    this.minSandY =
+      firstNonZeroIdx >= 0 ? Math.floor(firstNonZeroIdx / this.width) : Math.max(0, this.height - 1);
+    this.dirtyColSpan[0] = 0;
+    this.dirtyColSpan[1] = this.width - 1;
   }
 
   private decrementColor(color: number): void {
@@ -129,6 +138,9 @@ export class SandGrid {
     this.cells.fill(0);
     this.colorCounts.fill(0);
     this.totalGrainCount = 0;
+    this.minSandY = Math.max(0, this.height - 1);
+    this.dirtyColSpan[0] = this.width;
+    this.dirtyColSpan[1] = -1;
     this.lastMovedCount = 0;
     this.renderDirty = true;
   }
@@ -145,13 +157,39 @@ export class SandGrid {
     this.initShade();
   }
 
-  cloneState(): { cells: Uint8Array; shade: Int8Array; rngState: number; tickCount: number } {
+  cloneState(): {
+    cells: Uint8Array;
+    shade: Int8Array;
+    rngState: number;
+    tickCount: number;
+    minSandY: number;
+  } {
     return {
       cells: new Uint8Array(this.cells),
       shade: new Int8Array(this.shade),
       rngState: this.rngState,
       tickCount: this.tickCount,
+      minSandY: this.minSandY,
     };
+  }
+
+  /**
+   * Fast non-visual restore for solver checkpoints (skips O(W*H) color recount when
+   * the caller already tracks exact per-color totals externally).
+   */
+  restoreSolverSnapshot(
+    cells: Uint8Array,
+    rngState: number,
+    tickCount: number,
+    minSandY: number
+  ): void {
+    this.cells.set(cells);
+    this.rngState = rngState >>> 0 || 1;
+    this.tickCount = Math.max(0, Math.floor(tickCount));
+    this.minSandY = Math.max(0, Math.min(this.height - 1, minSandY));
+    this.dirtyColSpan[0] = 0;
+    this.dirtyColSpan[1] = this.width - 1;
+    this.lastMovedCount = 0;
   }
 
   restoreState(
@@ -203,9 +241,15 @@ export class SandGrid {
    */
   stepPhysics(substeps = 2, visual = this.initVisuals): number {
     this._stepState.tickCount = this.tickCount;
+    this._stepState.minSandY = this.minSandY;
     const totalMoved = stepSandPhysics(this._stepState, substeps, visual);
     this.tickCount = this._stepState.tickCount;
-    if (totalMoved > 0) this.renderDirty = true;
+    this.minSandY = this._stepState.minSandY;
+    if (totalMoved > 0) {
+      this.renderDirty = true;
+      this.dirtyColSpan[0] = 0;
+      this.dirtyColSpan[1] = this.width - 1;
+    }
     this.lastMovedCount = totalMoved;
     return totalMoved;
   }
@@ -217,6 +261,7 @@ export class SandGrid {
     height: number;
     initVisuals: boolean;
     tickCount: number;
+    minSandY: number;
     nextRand: () => number;
   };
 
@@ -234,7 +279,20 @@ export class SandGrid {
    * Compacts vertical gaps in a single O(W*H) pass followed by short diagonal avalanching.
    */
   settleVerticalThenSlide(slideSteps = 6): void {
-    compactSandColumns(this.cells, this.shade, this.width, this.height, this.initVisuals);
+    if (this.dirtyColSpan[0]! <= this.dirtyColSpan[1]!) {
+      this.minSandY = compactSandColumns(
+        this.cells,
+        this.shade,
+        this.width,
+        this.height,
+        this.initVisuals,
+        this.minSandY,
+        this.dirtyColSpan[0]!,
+        this.dirtyColSpan[1]!
+      );
+      this.dirtyColSpan[0] = this.width;
+      this.dirtyColSpan[1] = -1;
+    }
     for (let i = 0; i < slideSteps; i++) {
       if (this.stepPhysics(1, this.initVisuals) === 0) break;
     }
@@ -257,7 +315,8 @@ export class SandGrid {
       this.height,
       color,
       maxCount,
-      (c) => this.decrementColor(c)
+      (c) => this.decrementColor(c),
+      this.dirtyColSpan
     );
     if (popped > 0) this.renderDirty = true;
     return popped;
@@ -330,7 +389,11 @@ export class SandGrid {
       outShade,
       (c) => this.decrementColor(c)
     );
-    if (popped > 0) this.renderDirty = true;
+    if (popped > 0) {
+      this.renderDirty = true;
+      this.dirtyColSpan[0] = 0;
+      this.dirtyColSpan[1] = this.width - 1;
+    }
     return popped;
   }
 

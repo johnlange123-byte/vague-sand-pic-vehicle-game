@@ -40,6 +40,7 @@ function ensureDrainScratch(scratch: DrainScratch, candCap: number, heapCap: num
 
 /**
  * Zero-allocation drain-zone popper used by solver checks.
+ * Optionally writes the mutated column span `[minX, maxX]` into `dirtySpan`.
  */
 export function popReachableGrainsFastInGrid(
   cells: Uint8Array,
@@ -47,11 +48,14 @@ export function popReachableGrainsFastInGrid(
   height: number,
   color: number,
   maxCount: number,
-  onPop: (color: number) => void
+  onPop: (color: number) => void,
+  dirtySpan?: Int16Array
 ): number {
   if (maxCount <= 0) return 0;
   const startY = Math.max(0, height - computeDrainZoneRows(height));
   let popped = 0;
+  let minX = width;
+  let maxX = -1;
 
   for (let y = height - 1; y >= startY && popped < maxCount; y--) {
     const row = y * width;
@@ -60,9 +64,15 @@ export function popReachableGrainsFastInGrid(
       if (cells[idx] === color) {
         cells[idx] = 0;
         onPop(color);
+        if (x < minX) minX = x;
+        if (x > maxX) maxX = x;
         popped++;
       }
     }
+  }
+  if (dirtySpan && popped > 0) {
+    if (minX < dirtySpan[0]!) dirtySpan[0] = minX;
+    if (maxX > dirtySpan[1]!) dirtySpan[1] = maxX;
   }
   return popped;
 }

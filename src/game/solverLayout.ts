@@ -259,7 +259,66 @@ export function buildFallbackLayout(busCount: number, cols: number, rows: number
       }
     }
   }
+
+  // Peel-order fallback slots so outer buses precede inner buses when paired with drain chunks
+  const tempBuses: Bus[] = layout.map((s, i) => ({
+    id: `fb_${i}`,
+    x: s.x,
+    y: s.y,
+    length: s.length,
+    dir: s.dir,
+    color: 1,
+    capacity: 100,
+    kind: 'car',
+  }));
+  const waveMap = peelParkingLot(tempBuses, cols, rows);
+  if (waveMap) {
+    const ordered = layout.map((s, i) => ({ ...s, wave: waveMap.get(`fb_${i}`) ?? 0 }));
+    ordered.sort((a, b) => a.wave - b.wave);
+    return ordered;
+  }
   return layout;
+}
+
+/**
+ * Pairs chunks to layout slots wave-by-wave (largest chunks in each wave get that wave's
+ * length-3 slots) and counts how many healthy length-3 buses survive `minBus >= maxLen2`.
+ */
+export function pairChunksToWaveLayout(
+  layout: readonly LayoutSlot[],
+  chunks: ReadonlyArray<{ capacity: number }>
+): { orderedLayout: LayoutSlot[]; survivingLen3: number } {
+  const n = chunks.length;
+  const orderedLayout = new Array<LayoutSlot>(n);
+  let wStart = 0;
+  while (wStart < n) {
+    const waveVal = layout[wStart]!.wave;
+    let wEnd = wStart + 1;
+    while (wEnd < n && layout[wEnd]!.wave === waveVal) wEnd++;
+
+    const waveChunkIds = Array.from({ length: wEnd - wStart }, (_, k) => wStart + k).sort(
+      (a, b) => chunks[b]!.capacity - chunks[a]!.capacity
+    );
+    const waveSlots = layout.slice(wStart, wEnd).sort((a, b) => b.length - a.length);
+    for (let k = 0; k < waveSlots.length; k++) {
+      orderedLayout[waveChunkIds[k]!] = waveSlots[k]!;
+    }
+    wStart = wEnd;
+  }
+
+  let maxLen2 = -1;
+  for (let i = 0; i < n; i++) {
+    if (orderedLayout[i]!.length === 2 && chunks[i]!.capacity > maxLen2) {
+      maxLen2 = chunks[i]!.capacity;
+    }
+  }
+  let survivingLen3 = 0;
+  for (let i = 0; i < n; i++) {
+    if (orderedLayout[i]!.length === 3 && chunks[i]!.capacity >= maxLen2) {
+      survivingLen3++;
+    }
+  }
+  return { orderedLayout, survivingLen3 };
 }
 
 export function keepLength3BandsHealthy(buses: Bus[]): boolean {
