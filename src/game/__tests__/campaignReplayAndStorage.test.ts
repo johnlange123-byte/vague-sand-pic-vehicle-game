@@ -20,14 +20,16 @@ import {
   writeSaveData,
 } from '../../ui/storage';
 
+const yieldTick = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+
 /**
  * Replays `verifyLevelSolvable(...).moveOrder` verbatim in headless `GameEngine` with
  * drainDock-aligned settle-between-moves timing (0 boosters, fixed 120Hz sim ticks).
  */
-function replayStrictMoveOrderToWin(level: LevelDef): {
+async function replayStrictMoveOrderToWin(level: LevelDef): Promise<{
   engine: GameEngine;
   moveOrderLen: number;
-} {
+}> {
   const solution = verifyLevelSolvable(
     level.sandCells,
     level.width,
@@ -69,6 +71,9 @@ function replayStrictMoveOrderToWin(level: LevelDef): {
     }
     simClockMs += dtFrame * 1000;
     engine.update(dtFrame, simClockMs);
+    if (f > 0 && (f & 255) === 0) {
+      await yieldTick();
+    }
   }
 
   return { engine, moveOrderLen: solution.moveOrder.length };
@@ -79,10 +84,10 @@ function replayStrictMoveOrderToWin(level: LevelDef): {
  * while avoiding duplicate active road colors and favoring currently exposed colors when
  * localized 120Hz avalanching shifts exposure order.
  */
-function replayMoveOrderGuidedToWin(level: LevelDef): {
+async function replayMoveOrderGuidedToWin(level: LevelDef): Promise<{
   engine: GameEngine;
   moveOrderLen: number;
-} {
+}> {
   const solution = verifyLevelSolvable(
     level.sandCells,
     level.width,
@@ -160,6 +165,9 @@ function replayMoveOrderGuidedToWin(level: LevelDef): {
     }
     simClockMs += dtFrame * 1000;
     engine.update(dtFrame, simClockMs);
+    if (f > 0 && (f & 255) === 0) {
+      await yieldTick();
+    }
   }
 
   return { engine, moveOrderLen: solution.moveOrder.length };
@@ -232,49 +240,47 @@ function withMockLocalStorage(storage: Storage, fn: () => void): void {
 }
 
 describe('Full-campaign GameEngine moveOrder replay & 120Hz parity', () => {
-  const yieldTick = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
-
-  it(
-    'replays exact verifyLevelSolvable moveOrder verbatim across Ch1–Ch5 (#1, #10, #19, #40)',
-    async () => {
-      for (const id of [1, 10, 19, 40]) {
+  for (const id of [1, 10, 19, 40, 46, 64, 76]) {
+    it(
+      `replays exact verifyLevelSolvable moveOrder verbatim on Stage #${id}`,
+      async () => {
         const level = getLevel(id);
-        const { engine, moveOrderLen } = replayStrictMoveOrderToWin(level);
+        const { engine, moveOrderLen } = await replayStrictMoveOrderToWin(level);
         assertCleanGoldWin(level, engine, moveOrderLen);
-        await yieldTick();
-      }
+      },
+      60000
+    );
+  }
+
+  it(
+    'replays exact verifyLevelSolvable moveOrder verbatim on Daily 2026-12-30',
+    async () => {
+      const level = getDailyLevel('2026-12-30');
+      const { engine, moveOrderLen } = await replayStrictMoveOrderToWin(level);
+      assertCleanGoldWin(level, engine, moveOrderLen);
     },
     60000
   );
 
-  it(
-    'replays exact verifyLevelSolvable moveOrder verbatim across 320x248 Ch6/Ch8/4-slot Ch9 (#46, #64, #76) & Daily',
-    async () => {
-      const levels: LevelDef[] = [
-        getLevel(46),
-        getLevel(64),
-        getLevel(76),
-        getDailyLevel('2026-12-30'),
-      ];
-      for (const level of levels) {
-        const { engine, moveOrderLen } = replayStrictMoveOrderToWin(level);
+  for (const [label, id] of [
+    ['Mega #28', 28],
+    ['4-slot Colossus #55', 55],
+    ['Endless #82', 82],
+  ] as const) {
+    it(
+      `completes ${label} with 0 boosters via moveOrder-guided GameEngine replay`,
+      async () => {
+        const level = getLevel(id);
+        const { engine, moveOrderLen } = await replayMoveOrderGuidedToWin(level);
         assertCleanGoldWin(level, engine, moveOrderLen);
-        await yieldTick();
-      }
-    },
-    60000
-  );
+      },
+      60000
+    );
+  }
 
   it(
-    'completes Mega (#28), 4-slot Colossus (#55), and Endless (#82) with 0 boosters and exact 60/120/144Hz parity',
-    async () => {
-      for (const level of [getLevel(28), getLevel(55), getLevel(82)]) {
-        const { engine, moveOrderLen } = replayMoveOrderGuidedToWin(level);
-        assertCleanGoldWin(level, engine, moveOrderLen);
-        await yieldTick();
-      }
-
-      // Deterministic fixed-120Hz parity across Coastal, Master 4-slot boss, Night Markets 4-slot, and Daily
+    'maintains exact 60/120/144Hz fixed-120Hz parity across Coastal, Master, Night Markets, and Daily',
+    () => {
       assertFixed120HzParity(getLevel(1));
       assertFixed120HzParity(getLevel(45));
       assertFixed120HzParity(getLevel(76));
