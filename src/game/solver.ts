@@ -1,8 +1,11 @@
 import {
+  buildOccupancyGrid,
   classifyLength2Kinds,
   createRng,
   findUnblockedIndices,
+  isRayClearInGrid,
   peelParkingLot,
+  writeBusOccupancy,
 } from './parkingLot';
 import { SandGrid } from './sandGrid';
 import {
@@ -76,6 +79,29 @@ interface SearchNode {
   score: number;
 }
 
+interface PreSettledSand {
+  cells: Uint8Array;
+  minSandY: number;
+  remByColor: Int32Array;
+  initialCount: number;
+}
+
+function preSettleSandForVerify(
+  sandCells: Uint8Array,
+  width: number,
+  height: number
+): PreSettledSand {
+  const startSand = new SandGrid(width, height, sandCells, 101, false);
+  startSand.settleVerticalThenSlide(2);
+  const snap = startSand.cloneState();
+  return {
+    cells: snap.cells,
+    minSandY: snap.minSandY,
+    remByColor: buildColorRemaining(startSand),
+    initialCount: startSand.totalGrains(),
+  };
+}
+
 /**
  * Bounded beam-search solver proving a level is winnable with `dockSlots` and 0 boosters.
  * Enforces exact per-color capacity-to-grain equality and diagonal-collapse physics.
@@ -90,10 +116,21 @@ export function verifyLevelSolvable(
   dockSlots = 5,
   maxStates = 300
 ): VerifyResult {
-  const startSand = new SandGrid(width, height, sandCells, 101, false);
-  startSand.settleVerticalThenSlide(2);
+  const pre = preSettleSandForVerify(sandCells, width, height);
+  return verifyLevelSolvableCore(pre, width, height, buses, cols, rows, dockSlots, maxStates);
+}
 
-  const initialCount = startSand.totalGrains();
+function verifyLevelSolvableCore(
+  pre: PreSettledSand,
+  width: number,
+  height: number,
+  buses: readonly Bus[],
+  cols: number,
+  rows: number,
+  dockSlots = 5,
+  maxStates = 300
+): VerifyResult {
+  const initialCount = pre.initialCount;
   if (initialCount === 0) {
     return { solvable: true, moveOrder: [], statesExplored: 1 };
   }
@@ -102,7 +139,7 @@ export function verifyLevelSolvable(
   }
 
   // Exact per-color capacity-to-grain check (rejects both under- and over-capacity bugs)
-  const rootRemByColor = buildColorRemaining(startSand);
+  const rootRemByColor = pre.remByColor;
   const busCounts = new Int32Array(PALETTE_COUNT + 1);
   for (const b of buses) {
     if (b.color < 1 || b.color > PALETTE_COUNT || b.capacity <= 0) {
@@ -116,10 +153,13 @@ export function verifyLevelSolvable(
     }
   }
 
-  const rootSnap = startSand.cloneState();
-  const rootCells = rootSnap.cells;
-  const rootMinSandY = rootSnap.minSandY;
+  const rootCells = pre.cells;
+  const rootMinSandY = pre.minSandY;
   const probeSand = new SandGrid(width, height, undefined, 101, false);
+  const nBuses = buses.length;
+  const occGrid = new Int16Array(cols * rows);
+  const alive = new Uint8Array(nBuses);
+  const unblockedBuf = new Int16Array(nBuses);
   const isRemZero = (rem: Int32Array): boolean => {
     for (let c = 1; c <= PALETTE_COUNT; c++) {
       if ((rem[c] ?? 0) > 0) return false;
@@ -132,30 +172,40 @@ export function verifyLevelSolvable(
   {
     probeSand.restoreSolverSnapshot(rootCells, 101, 0, rootMinSandY);
     const cRem = new Int32Array(rootRemByColor);
-    let cParked = buses.map((b) => ({ ...b }));
+    buildOccupancyGrid(buses, cols, rows, occGrid);
+    alive.fill(1);
+    let remParked = nBuses;
     const cDocked: DockSimBus[] = [];
     const cMoves: string[] = [];
     let cExplored = 0;
 
-    while (cParked.length > 0 && cDocked.length < dockSlots) {
+    while (remParked > 0 && cDocked.length < dockSlots) {
       cExplored++;
       const reachable = probeSand.getReachableColors();
-      const unblocked = findUnblockedIndices(cParked, cols, rows);
-      if (unblocked.length === 0) break;
-      let pickIdx = unblocked.find((i) => reachable.has(cParked[i]!.color));
-      if (pickIdx === undefined) pickIdx = unblocked[0]!;
-      const picked = cParked[pickIdx]!;
-      cParked = cParked.filter((b) => b.id !== picked.id);
+      let firstClear = -1;
+      let pickIdx = -1;
+      for (let i = 0; i < nBuses; i++) {
+        if (alive[i] === 0) continue;
+        if (isRayClearInGrid(buses[i]!, occGrid, cols, rows)) {
+          if (firstClear < 0) firstClear = i;
+          if (reachable.has(buses[i]!.color)) {
+            pickIdx = i;
+            break;
+          }
+        }
+      }
+      if (firstClear < 0) break;
+      if (pickIdx < 0) pickIdx = firstClear;
+      const picked = buses[pickIdx]!;
+      alive[pickIdx] = 0;
+      remParked--;
+      writeBusOccupancy(occGrid, picked, cols, rows, -1);
       cDocked.push({ color: picked.color, remaining: picked.capacity });
       cMoves.push(picked.id);
       drainDock(probeSand, cDocked, cRem, 1);
 
       if (isRemZero(cRem) && cDocked.length === 0) {
-        return {
-          solvable: true,
-          moveOrder: cMoves,
-          statesExplored: cExplored,
-        };
+        return { solvable: true, moveOrder: cMoves, statesExplored: cExplored };
       }
     }
   }
@@ -164,27 +214,33 @@ export function verifyLevelSolvable(
   {
     probeSand.restoreSolverSnapshot(rootCells, 101, 0, rootMinSandY);
     const oRem = new Int32Array(rootRemByColor);
-    let oParked = buses.map((b) => ({ ...b }));
+    buildOccupancyGrid(buses, cols, rows, occGrid);
+    alive.fill(1);
+    let remParked = nBuses;
     const oDocked: DockSimBus[] = [];
     const oMoves: string[] = [];
     let oExplored = 0;
 
-    while (oParked.length > 0 && oDocked.length < dockSlots) {
+    while (remParked > 0 && oDocked.length < dockSlots) {
       oExplored++;
-      const unblocked = findUnblockedIndices(oParked, cols, rows);
-      if (unblocked.length === 0) break;
-      const picked = oParked[unblocked[0]!]!;
-      oParked = oParked.filter((b) => b.id !== picked.id);
+      let pickIdx = -1;
+      for (let i = 0; i < nBuses; i++) {
+        if (alive[i] !== 0 && isRayClearInGrid(buses[i]!, occGrid, cols, rows)) {
+          pickIdx = i;
+          break;
+        }
+      }
+      if (pickIdx < 0) break;
+      const picked = buses[pickIdx]!;
+      alive[pickIdx] = 0;
+      remParked--;
+      writeBusOccupancy(occGrid, picked, cols, rows, -1);
       oDocked.push({ color: picked.color, remaining: picked.capacity });
       oMoves.push(picked.id);
       drainDock(probeSand, oDocked, oRem, 1);
 
       if (isRemZero(oRem) && oDocked.length === 0) {
-        return {
-          solvable: true,
-          moveOrder: oMoves,
-          statesExplored: oExplored,
-        };
+        return { solvable: true, moveOrder: oMoves, statesExplored: oExplored };
       }
     }
   }
@@ -193,52 +249,61 @@ export function verifyLevelSolvable(
   {
     probeSand.restoreSolverSnapshot(rootCells, 101, 0, rootMinSandY);
     const gRem = new Int32Array(rootRemByColor);
-    let gParked = buses.map((b) => ({ ...b }));
+    buildOccupancyGrid(buses, cols, rows, occGrid);
+    alive.fill(1);
+    let remParked = nBuses;
     const gDocked: DockSimBus[] = [];
     const gMoves: string[] = [];
     let gExplored = 0;
 
-    while (gParked.length > 0 && gDocked.length < dockSlots) {
+    while (remParked > 0 && gDocked.length < dockSlots) {
       gExplored++;
       const reachable = probeSand.getReachableColors();
-      const unblocked = findUnblockedIndices(gParked, cols, rows);
-      if (unblocked.length === 0) break;
-      let bestBus: Bus | null = null;
+      let uLen = 0;
+      for (let i = 0; i < nBuses; i++) {
+        if (alive[i] !== 0 && isRayClearInGrid(buses[i]!, occGrid, cols, rows)) {
+          unblockedBuf[uLen++] = i;
+        }
+      }
+      if (uLen === 0) break;
+      let bestIdx = -1;
       let bestScore = -Infinity;
 
-      for (const idx of unblocked) {
-        const b = gParked[idx]!;
+      for (let u = 0; u < uLen; u++) {
+        const idx = unblockedBuf[u]!;
+        const b = buses[idx]!;
         const matched = reachable.has(b.color) ? 1 : 0;
         let freesMatch = 0;
         if (!matched) {
-          const remParked = gParked.filter((o) => o.id !== b.id);
-          const nextUnblocked = findUnblockedIndices(remParked, cols, rows);
-          for (const nIdx of nextUnblocked) {
-            if (reachable.has(remParked[nIdx]!.color)) {
-              freesMatch = 1;
-              break;
+          writeBusOccupancy(occGrid, b, cols, rows, -1);
+          for (let j = 0; j < nBuses; j++) {
+            if (alive[j] !== 0 && j !== idx && reachable.has(buses[j]!.color)) {
+              if (isRayClearInGrid(buses[j]!, occGrid, cols, rows)) {
+                freesMatch = 1;
+                break;
+              }
             }
           }
+          writeBusOccupancy(occGrid, b, cols, rows, idx);
         }
         const s = matched * 1000 + freesMatch * 250 - b.capacity * 0.01;
         if (s > bestScore) {
           bestScore = s;
-          bestBus = b;
+          bestIdx = idx;
         }
       }
 
-      if (!bestBus) break;
-      gParked = gParked.filter((b) => b.id !== bestBus.id);
+      if (bestIdx < 0) break;
+      const bestBus = buses[bestIdx]!;
+      alive[bestIdx] = 0;
+      remParked--;
+      writeBusOccupancy(occGrid, bestBus, cols, rows, -1);
       gDocked.push({ color: bestBus.color, remaining: bestBus.capacity });
       gMoves.push(bestBus.id);
       drainDock(probeSand, gDocked, gRem, 1);
 
       if (isRemZero(gRem) && gDocked.length === 0) {
-        return {
-          solvable: true,
-          moveOrder: gMoves,
-          statesExplored: gExplored,
-        };
+        return { solvable: true, moveOrder: gMoves, statesExplored: gExplored };
       }
     }
   }
@@ -249,7 +314,7 @@ export function verifyLevelSolvable(
     const waveMap = peelParkingLot(buses, cols, rows);
     if (waveMap) {
       let alreadyWaveSorted = true;
-      for (let i = 1; i < buses.length; i++) {
+      for (let i = 1; i < nBuses; i++) {
         if ((waveMap.get(buses[i]!.id) ?? 0) < (waveMap.get(buses[i - 1]!.id) ?? 0)) {
           alreadyWaveSorted = false;
           break;
@@ -258,32 +323,43 @@ export function verifyLevelSolvable(
       if (!alreadyWaveSorted) {
         probeSand.restoreSolverSnapshot(rootCells, 101, 0, rootMinSandY);
         const pRem = new Int32Array(rootRemByColor);
-        let pParked = [...buses].sort(
+        const pSorted = [...buses].sort(
           (a, b) => (waveMap.get(a.id) ?? 0) - (waveMap.get(b.id) ?? 0)
         );
+        buildOccupancyGrid(pSorted, cols, rows, occGrid);
+        alive.fill(1);
+        let remParked = nBuses;
         const pDocked: DockSimBus[] = [];
         const pMoves: string[] = [];
         let pExplored = 0;
 
-        while (pParked.length > 0 && pDocked.length < dockSlots) {
+        while (remParked > 0 && pDocked.length < dockSlots) {
           pExplored++;
           const reachable = probeSand.getReachableColors();
-          const unblocked = findUnblockedIndices(pParked, cols, rows);
-          if (unblocked.length === 0) break;
-          let pickIdx = unblocked.find((i) => reachable.has(pParked[i]!.color));
-          if (pickIdx === undefined) pickIdx = unblocked[0]!;
-          const picked = pParked[pickIdx]!;
-          pParked = pParked.filter((b) => b.id !== picked.id);
+          let firstClear = -1;
+          let pickIdx = -1;
+          for (let i = 0; i < nBuses; i++) {
+            if (alive[i] === 0) continue;
+            if (isRayClearInGrid(pSorted[i]!, occGrid, cols, rows)) {
+              if (firstClear < 0) firstClear = i;
+              if (reachable.has(pSorted[i]!.color)) {
+                pickIdx = i;
+                break;
+              }
+            }
+          }
+          if (firstClear < 0) break;
+          if (pickIdx < 0) pickIdx = firstClear;
+          const picked = pSorted[pickIdx]!;
+          alive[pickIdx] = 0;
+          remParked--;
+          writeBusOccupancy(occGrid, picked, cols, rows, -1);
           pDocked.push({ color: picked.color, remaining: picked.capacity });
           pMoves.push(picked.id);
           drainDock(probeSand, pDocked, pRem, 1);
 
           if (isRemZero(pRem) && pDocked.length === 0) {
-            return {
-              solvable: true,
-              moveOrder: pMoves,
-              statesExplored: pExplored,
-            };
+            return { solvable: true, moveOrder: pMoves, statesExplored: pExplored };
           }
         }
       }
@@ -478,6 +554,7 @@ export function generateSolvableParkingLot(
   if (rawChunks.length === 0) return [];
   let chunks = rawChunks;
   const busCount = chunks.length;
+  const preSettledRoot = preSettleSandForVerify(sandCells, width, height);
 
   const scrambleSwaps = Math.max(0, options.scrambleSwaps ?? 0);
   const minSlotsNeeded = Math.max(1, Math.min(maxDockSlots, options.minSlotsNeeded ?? 1));
@@ -625,8 +702,8 @@ export function generateSolvableParkingLot(
 
       // Fast O(N) probes on trial scrambles; full beam verification on fallback pass
       const trialCap = swapsToTry > 0 && attempt < maxAttempts - 1 ? 1 : maxVerifyStates;
-      const res = verifyLevelSolvable(
-        sandCells,
+      const res = verifyLevelSolvableCore(
+        preSettledRoot,
         width,
         height,
         buses,
@@ -644,8 +721,8 @@ export function generateSolvableParkingLot(
 
       // Reject trivial fewer-slot O(N) greedy wins when minSlotsNeeded > 1
       if (minSlotsNeeded > 1 && swapsToTry > 0 && attempt < maxAttempts - 1) {
-        const easier = verifyLevelSolvable(
-          sandCells,
+        const easier = verifyLevelSolvableCore(
+          preSettledRoot,
           width,
           height,
           buses,
@@ -725,8 +802,8 @@ export function generateSolvableParkingLot(
         classifyLength2Kinds(safeBuses);
         keepLength3BandsHealthy(safeBuses);
         if (
-          verifyLevelSolvable(
-            sandCells,
+          verifyLevelSolvableCore(
+            preSettledRoot,
             width,
             height,
             safeBuses,
@@ -763,8 +840,8 @@ export function generateSolvableParkingLot(
       };
     });
     classifyLength2Kinds(candidateBuses);
-    const verified = verifyLevelSolvable(
-      sandCells,
+    const verified = verifyLevelSolvableCore(
+      preSettledRoot,
       width,
       height,
       candidateBuses,

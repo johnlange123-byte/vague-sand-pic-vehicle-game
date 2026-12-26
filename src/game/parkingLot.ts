@@ -106,7 +106,7 @@ export function classifyLength2Kinds(buses: Bus[]): void {
   }
 }
 
-function writeBusOccupancy(grid: Int16Array, bus: Bus, cols: number, rows: number, val: number): void {
+export function writeBusOccupancy(grid: Int16Array, bus: Bus, cols: number, rows: number, val: number): void {
   const vertical = bus.dir === 'N' || bus.dir === 'S';
   for (let i = 0; i < bus.length; i++) {
     const cx = vertical ? bus.x : bus.x + i;
@@ -156,7 +156,7 @@ function checkRayAgainstGrid(
   }
 }
 
-function isRayClearInGrid(bus: Bus, grid: Int16Array, cols: number, rows: number): boolean {
+export function isRayClearInGrid(bus: Bus, grid: Int16Array, cols: number, rows: number): boolean {
   const { dx, dy } = getDirDelta(bus.dir);
   const nose = getBusNoseCell(bus);
   let nx = nose.x + dx;
@@ -215,24 +215,26 @@ export function peelParkingLot(
   const grid = buildOccupancyGrid(buses, cols, rows);
   const alive = new Uint8Array(n);
   alive.fill(1);
+  const readyIdx = new Int16Array(n);
   const waveMap = new Map<string, number>();
   let remaining = n;
   let wave = 0;
 
   while (remaining > 0) {
-    const readyIdx: number[] = [];
+    let readyLen = 0;
     for (let i = 0; i < n; i++) {
       if (alive[i] === 0) continue;
       if (isRayClearInGrid(buses[i]!, grid, cols, rows)) {
-        readyIdx.push(i);
+        readyIdx[readyLen++] = i;
       }
     }
 
-    if (readyIdx.length === 0) {
+    if (readyLen === 0) {
       return null; // Circular deadlock
     }
 
-    for (const idx of readyIdx) {
+    for (let r = 0; r < readyLen; r++) {
+      const idx = readyIdx[r]!;
       alive[idx] = 0;
       writeBusOccupancy(grid, buses[idx]!, cols, rows, -1);
       waveMap.set(buses[idx]!.id, wave);

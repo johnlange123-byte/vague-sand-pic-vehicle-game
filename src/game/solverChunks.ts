@@ -377,7 +377,7 @@ function rebalanceTinyTailChunksSafe(
   let out = chunks.map((c) => ({ ...c }));
   let dirtyFrom = checkpoints.length === 0 ? 0 : Math.max(0, (checkpoints.length - 1) * CP_STRIDE);
   let checksUsed = 0;
-  const maxChecks = 18;
+  const maxChecks = 28;
 
   const tryBoostIndex = (i: number, targetFloor: number, allowSlide: boolean): boolean => {
     const color = out[i]!.color;
@@ -386,7 +386,7 @@ function rebalanceTinyTailChunksSafe(
     let donorsChecked = 0;
     let anyShifted = false;
 
-    for (let j = i - 1; j >= 0 && donorsChecked < 5 && checksUsed < maxChecks; j--) {
+    for (let j = i - 1; j >= 0 && donorsChecked < 8 && checksUsed < maxChecks; j--) {
       const donor = out[j]!;
       if (donor.color !== color || donor.capacity <= donorMin + 25) continue;
       donorsChecked++;
@@ -397,7 +397,7 @@ function rebalanceTinyTailChunksSafe(
 
       const min315Need = Math.min(maxGive, Math.max(0, 315 - out[i]!.capacity));
       const rawDeltas = allowSlide
-        ? [needForTarget, min315Need, Math.min(needForTarget, 140)]
+        ? [min315Need, needForTarget, Math.min(needForTarget, 140)]
         : [needForTarget, Math.min(needForTarget, 220), Math.min(needForTarget, 120)];
       const deltas: number[] = [];
       for (const d of rawDeltas) {
@@ -449,11 +449,25 @@ function rebalanceTinyTailChunksSafe(
     return anyShifted;
   };
 
-  for (let i = out.length - 1; i >= 0 && checksUsed < maxChecks; i--) {
-    const colorFloor = Math.min(safeTargetCap, initialByColor[out[i]!.color] ?? safeTargetCap);
-    if (out[i]!.capacity < colorFloor) {
-      tryBoostIndex(i, colorFloor, true);
+  // Fix smallest slivers first so larger 240-359 chunks never starve critical <200 tails
+  const attemptedSlivers = new Set<DrainChunk>();
+  while (checksUsed < maxChecks) {
+    let targetIdx = -1;
+    let smallestCap = Infinity;
+    for (let i = 0; i < out.length; i++) {
+      const ch = out[i]!;
+      if (attemptedSlivers.has(ch)) continue;
+      const colorFloor = Math.min(safeTargetCap, initialByColor[ch.color] ?? safeTargetCap);
+      if (ch.capacity < colorFloor && ch.capacity < smallestCap) {
+        smallestCap = ch.capacity;
+        targetIdx = i;
+      }
     }
+    if (targetIdx < 0) break;
+    const ch = out[targetIdx]!;
+    attemptedSlivers.add(ch);
+    const colorFloor = Math.min(safeTargetCap, initialByColor[ch.color] ?? safeTargetCap);
+    tryBoostIndex(targetIdx, colorFloor, true);
   }
 
   if (minTail8Grains > 0) {
@@ -884,44 +898,17 @@ export function buildExactDrainChunks(
     let out = rawInput;
     if (mergeWindow === Infinity) {
       out = absorbTinyChunksSafe(
-        probe.cells,
-        width,
-        height,
-        out,
-        strictFloor,
-        initialByColor,
-        maxDockSlots,
-        softMaxCap,
-        trialSim,
-        cp,
-        true
+        probe.cells, width, height, out, strictFloor, initialByColor, maxDockSlots, softMaxCap, trialSim, cp, true
       );
     } else if (mergeWindow > 0) {
       out = absorbTinyChunks(out, strictFloor, initialByColor, mergeWindow, softMaxCap);
     }
     out = splitOversizedChunksSafe(
-      probe.cells,
-      out,
-      maxChunkCap,
-      minChunkCap,
-      maxFit,
-      maxDockSlots,
-      mergeWindow === Infinity,
-      trialSim,
-      cp,
-      true
+      probe.cells, out, maxChunkCap, minChunkCap, maxFit, maxDockSlots, mergeWindow === Infinity, trialSim, cp, true
     );
     if (mergeWindow === Infinity) {
       out = rebalanceTinyTailChunksSafe(
-        probe.cells,
-        totalGrains,
-        out,
-        strictFloor,
-        initialByColor,
-        maxDockSlots,
-        trialSim,
-        cp,
-        true
+        probe.cells, totalGrains, out, strictFloor, initialByColor, maxDockSlots, trialSim, cp, true
       );
     }
     return out;
@@ -943,7 +930,7 @@ export function buildExactDrainChunks(
           chunks = backup;
         }
       }
-    } else if (curStats.slivers >= 2) {
+    } else if (curStats.slivers >= 1 && strictFloor >= 300) {
       const altRaw = runSingleDrainRollout(
         probe.cells, initialByColor, totalGrains, width, height,
         baseCap, minChunkCap, strictFloor, maxChunkCap, maxDockSlots, rand, true
