@@ -11,9 +11,54 @@ export async function copyText(text: string): Promise<boolean> {
       return true;
     }
   } catch {
-    // Fallback below
+    // Fallback to offscreen textarea execCommand('copy') below
   }
-  return false;
+  if (typeof document === 'undefined' || !document.body) return false;
+  const ta = document.createElement('textarea');
+  ta.value = text;
+  ta.setAttribute('readonly', '');
+  ta.style.position = 'fixed';
+  ta.style.left = '-9999px';
+  ta.style.top = '0';
+  ta.style.opacity = '0';
+  document.body.appendChild(ta);
+  try {
+    ta.focus();
+    ta.select();
+    ta.setSelectionRange?.(0, text.length);
+    return typeof document.execCommand === 'function' && document.execCommand('copy');
+  } catch {
+    return false;
+  } finally {
+    if (ta.parentNode) ta.parentNode.removeChild(ta);
+    else ta.remove?.();
+  }
+}
+
+export interface RafScheduler {
+  schedule: () => void;
+  isScheduled: () => boolean;
+}
+
+export function createRafScheduler(
+  onFrame: (now: number) => boolean,
+  requestFrame: (cb: FrameRequestCallback) => number = (cb) => requestAnimationFrame(cb)
+): RafScheduler {
+  let rafId: number | null = null;
+  const tick = (now: number): void => {
+    rafId = null;
+    if (onFrame(now)) {
+      schedule();
+    }
+  };
+  const schedule = (): void => {
+    if (rafId !== null) return;
+    rafId = requestFrame(tick);
+  };
+  return {
+    schedule,
+    isScheduled: () => rafId !== null,
+  };
 }
 
 export function wireSegmentedGroup(

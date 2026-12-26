@@ -1,0 +1,327 @@
+import { describe, expect, it, vi } from 'vitest';
+import { copyText, createRafScheduler } from '../../ui/domHelpers';
+import { parseSaveData } from '../../ui/storage';
+import { computeNextDailyStreak } from '../../ui/winController';
+import {
+  computeLevelParTimeSec,
+  computeLevelParWraps,
+  parseSavedRunState,
+  validateSavedRunState,
+} from '../engineRunState';
+import { isValidCalendarDateKey } from '../levels';
+import { estimateLevelPar } from '../solver';
+import { computeParkedVehicleOverlayBounds } from '../stageLayout';
+import type { LevelDef } from '../types';
+
+describe('Inner-quality cleanup behavioral regressions', () => {
+  it('rejects bogus calendar dates in dailyStreak.lastDate and SavedRunState.dailyDate so Daily streak cannot freeze', () => {
+    for (const badDate of ['9999-99-99', '2026-02-31', '2026-02-29', '2025-12-31']) {
+      expect(isValidCalendarDateKey(badDate), `isValidCalendarDateKey(${badDate})`).toBe(false);
+      const parsed = parseSaveData(
+        JSON.stringify({
+          highestUnlocked: 1,
+          completedLevels: [],
+          perfectLevels: [],
+          dailyStreak: { count: 5, lastDate: badDate },
+        })
+      );
+      expect(parsed.dailyStreak, `dailyStreak should reject ${badDate}`).toBeUndefined();
+
+      // A sanitized save must allow today's Daily clear to advance the streak cleanly
+      const next = computeNextDailyStreak(parsed.dailyStreak, '2026-12-26', '2026-12-26');
+      expect(next).toEqual({ count: 1, lastDate: '2026-12-26' });
+
+      const run = validateSavedRunState({
+        levelId: 1_000_359,
+        width: 40,
+        height: 40,
+        sandRle: '1:1600',
+        parkedBuses: [],
+        exitingVehicles: [],
+        roadVehicles: [],
+        boosters: { lift: 2, extraSlot: 2, shuffle: 2 },
+        maxRoadSlots: 4,
+        extraSlotsUsed: 0,
+        moves: 1,
+        elapsedSeconds: 5,
+        initialGrains: 1600,
+        dailyDate: badDate,
+      });
+      expect(run).not.toBeNull();
+      expect(run!.dailyDate, `SavedRunState.dailyDate should reject ${badDate}`).toBeUndefined();
+    }
+
+    // Valid calendar dates (including leap day 2028-02-29) are preserved
+    for (const goodDate of ['2026-12-26', '2028-02-29']) {
+      expect(isValidCalendarDateKey(goodDate), `isValidCalendarDateKey(${goodDate})`).toBe(true);
+      const parsed = parseSaveData(
+        JSON.stringify({
+          highestUnlocked: 1,
+          completedLevels: [],
+          perfectLevels: [],
+          dailyStreak: { count: 3, lastDate: goodDate },
+        })
+      );
+      expect(parsed.dailyStreak).toEqual({ count: 3, lastDate: goodDate });
+
+      const run = validateSavedRunState({
+        levelId: 1_000_359,
+        width: 40,
+        height: 40,
+        sandRle: '1:1600',
+        parkedBuses: [],
+        exitingVehicles: [],
+        roadVehicles: [],
+        boosters: { lift: 2, extraSlot: 2, shuffle: 2 },
+        maxRoadSlots: 4,
+        extraSlotsUsed: 0,
+        moves: 1,
+        elapsedSeconds: 5,
+        initialGrains: 1600,
+        dailyDate: goodDate,
+      });
+      expect(run?.dailyDate).toBe(goodDate);
+    }
+  });
+
+  it('copyText falls back to an offscreen textarea execCommand("copy") and always cleans up', async () => {
+    const prevNavDesc = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+    const prevDocDesc = Object.getOwnPropertyDescriptor(globalThis, 'document');
+
+    let appendedNode: Record<string, unknown> | null = null;
+    let removedCount = 0;
+    let selected = false;
+    const execCommand = vi.fn().mockReturnValue(true);
+
+    const mockBody = {
+      appendChild: (node: Record<string, unknown>) => {
+        appendedNode = node;
+        node.parentNode = mockBody;
+        return node;
+      },
+      removeChild: (node: Record<string, unknown>) => {
+        if (appendedNode === node) appendedNode = null;
+        node.parentNode = null;
+        removedCount++;
+        return node;
+      },
+    };
+
+    Object.defineProperty(globalThis, 'navigator', {
+      configurable: true,
+      value: {
+        clipboard: {
+          writeText: vi.fn().mockRejectedValue(new Error('Clipboard denied')),
+        },
+      },
+    });
+    Object.defineProperty(globalThis, 'document', {
+      configurable: true,
+      value: {
+        body: mockBody,
+        execCommand,
+        createElement: (tag: string) => ({
+          tagName: tag.toUpperCase(),
+          value: '',
+          style: {} as Record<string, string>,
+          attrs: {} as Record<string, string>,
+          parentNode: null as unknown,
+          setAttribute(k: string, v: string) {
+            this.attrs[k] = v;
+          },
+          focus() {},
+          select() {
+            selected = true;
+          },
+          setSelectionRange() {},
+          remove() {
+            if (this.parentNode === mockBody) mockBody.removeChild(this);
+          },
+        }),
+      },
+    });
+
+    try {
+      const ok = await copyText('SAND1-TEST-PAYLOAD');
+      expect(ok).toBe(true);
+      expect(execCommand).toHaveBeenCalledWith('copy');
+      expect(selected).toBe(true);
+      expect(appendedNode).toBeNull();
+      expect(removedCount).toBe(1);
+
+      // Even if execCommand throws, textarea is still cleaned up in finally
+      execCommand.mockImplementationOnce(() => {
+        throw new Error('execCommand blocked');
+      });
+      const failed = await copyText('SAND1-FAIL-PAYLOAD');
+      expect(failed).toBe(false);
+      expect(appendedNode).toBeNull();
+      expect(removedCount).toBe(2);
+    } finally {
+      if (prevNavDesc) Object.defineProperty(globalThis, 'navigator', prevNavDesc);
+      else delete (globalThis as { navigator?: unknown }).navigator;
+      if (prevDocDesc) Object.defineProperty(globalThis, 'document', prevDocDesc);
+      else delete (globalThis as { document?: unknown }).document;
+    }
+  });
+
+  it('pauses idle rAF behind opaque menus/modals and immediately resumes on dirty/close triggers', () => {
+    let menuOpen = true;
+    let modalOpen = false;
+    let canvasDirty = true;
+    let renderCalls = 0;
+    let updateCalls = 0;
+    const queue: FrameRequestCallback[] = [];
+    let nextId = 1;
+
+    const scheduler = createRafScheduler(
+      () => {
+        if (!menuOpen && !modalOpen) {
+          updateCalls++;
+          renderCalls++;
+          canvasDirty = false;
+        } else if (canvasDirty) {
+          renderCalls++;
+          canvasDirty = false;
+        }
+        return (!menuOpen && !modalOpen) || canvasDirty;
+      },
+      (cb) => {
+        queue.push(cb);
+        return nextId++;
+      }
+    );
+
+    const scheduleIfNeeded = () => {
+      if ((menuOpen || modalOpen) && !canvasDirty) return;
+      scheduler.schedule();
+    };
+
+    // Startup behind Home Menu: renders 1 dirty frame, then stops scheduling rAF
+    scheduleIfNeeded();
+    scheduleIfNeeded(); // coalesced into a single pending rAF
+    expect(queue).toHaveLength(1);
+    expect(scheduler.isScheduled()).toBe(true);
+    queue.shift()!(16);
+    expect(renderCalls).toBe(1);
+    expect(updateCalls).toBe(0);
+    expect(scheduler.isScheduled()).toBe(false);
+    expect(queue).toHaveLength(0);
+
+    // Resize / colorblind toggle behind menu triggers exactly 1 redraw frame then pauses again
+    canvasDirty = true;
+    scheduleIfNeeded();
+    expect(queue).toHaveLength(1);
+    queue.shift()!(32);
+    expect(renderCalls).toBe(2);
+    expect(scheduler.isScheduled()).toBe(false);
+
+    // Closing menu resumes continuous rAF animation
+    menuOpen = false;
+    scheduleIfNeeded();
+    expect(queue).toHaveLength(1);
+    queue.shift()!(48);
+    expect(updateCalls).toBe(1);
+    expect(scheduler.isScheduled()).toBe(true);
+    expect(queue).toHaveLength(1);
+
+    // Opening a modal pauses rAF after the next tick completes with !canvasDirty
+    modalOpen = true;
+    queue.shift()!(64);
+    expect(updateCalls).toBe(1);
+    expect(scheduler.isScheduled()).toBe(false);
+    expect(queue).toHaveLength(0);
+
+    // Closing modal resumes continuous rAF immediately
+    modalOpen = false;
+    scheduleIfNeeded();
+    expect(queue).toHaveLength(1);
+    queue.shift()!(80);
+    expect(updateCalls).toBe(2);
+    expect(scheduler.isScheduled()).toBe(true);
+  });
+
+  it('rejects out-of-bounds buses in a single validateSavedRunState/parseSavedRunState pass', () => {
+    const level: LevelDef = {
+      id: 1,
+      name: 'Bounds Check',
+      width: 40,
+      height: 40,
+      sandCells: new Uint8Array(1600).fill(1),
+      buses: [],
+      config: { cols: 6, rows: 5, colorCount: 1, maxDockSlots: 5 },
+    };
+    const outOfBoundsRun = {
+      levelId: 1,
+      width: 40,
+      height: 40,
+      sandRle: '1:1600',
+      parkedBuses: [
+        { id: 'b1', x: 6, y: 0, length: 2 as const, dir: 'N' as const, color: 1, capacity: 100, kind: 'car' as const },
+      ],
+      exitingVehicles: [],
+      roadVehicles: [],
+      boosters: { lift: 2, extraSlot: 2, shuffle: 2 },
+      maxRoadSlots: 5,
+      extraSlotsUsed: 0,
+      moves: 1,
+      elapsedSeconds: 2,
+      initialGrains: 1600,
+    };
+    expect(validateSavedRunState(outOfBoundsRun, { cols: 6, rows: 5 })).toBeNull();
+    expect(parseSavedRunState(outOfBoundsRun, level, 40, 40, 5)).toBeNull();
+  });
+
+  it('delegates fallback par calculations in engineRunState directly to estimateLevelPar', () => {
+    const levelWithoutPar: LevelDef = {
+      id: 999901,
+      name: 'Fallback Par Check',
+      width: 320,
+      height: 248,
+      sandCells: new Uint8Array(320 * 248).fill(1),
+      buses: Array.from({ length: 24 }, (_, i) => ({
+        id: `b_${i}`,
+        x: i % 8,
+        y: Math.floor(i / 8),
+        length: 2 as const,
+        dir: 'N' as const,
+        color: 1,
+        capacity: 100,
+        kind: 'car' as const,
+        hidden: i < 4,
+      })),
+      config: { cols: 8, rows: 6, colorCount: 1, maxDockSlots: 4 },
+    };
+
+    const expected = estimateLevelPar(320 * 248, 24, 4, 6, 4);
+    expect(computeLevelParWraps(levelWithoutPar)).toBe(expected.parWraps);
+    expect(computeLevelParTimeSec(levelWithoutPar, 320 * 248)).toBe(expected.parTimeSec);
+  });
+
+  it('unifies car roofTop and roofBot in computeParkedVehicleOverlayBounds with vehicleArt geometry', () => {
+    const vw = 22;
+    const vh = 46;
+    const y = -vh * 0.5;
+    const normal = computeParkedVehicleOverlayBounds({
+      kind: 'car',
+      vw,
+      vh,
+      colorblindMarks: false,
+    });
+    expect(normal.showRearGlass).toBe(true);
+    expect(normal.roofTop).toBeCloseTo(normal.wsBot + 2, 6);
+    const rearGlassH = Math.max(3, vh * 0.10);
+    const rearGlassTop = y + vh - Math.max(4.5, vh * 0.15) - rearGlassH;
+    expect(normal.roofBot).toBeCloseTo(rearGlassTop - 1.5, 6);
+
+    const cb = computeParkedVehicleOverlayBounds({
+      kind: 'car',
+      vw,
+      vh,
+      colorblindMarks: true,
+    });
+    expect(cb.showRearGlass).toBe(false);
+    expect(cb.roofTop).toBeCloseTo(cb.wsBot + 2, 6);
+    expect(cb.roofBot).toBeCloseTo(Math.max(cb.roofTop + 4, y + vh - 3.8), 6);
+  });
+});

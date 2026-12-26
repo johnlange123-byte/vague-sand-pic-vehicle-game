@@ -30,18 +30,6 @@ export function getDirDelta(dir: Dir): { dx: number; dy: number } {
   }
 }
 
-export function getBusCells(bus: Pick<Bus, 'x' | 'y' | 'length' | 'dir'>): Array<{ x: number; y: number }> {
-  const cells: Array<{ x: number; y: number }> = [];
-  const vertical = bus.dir === 'N' || bus.dir === 'S';
-  for (let i = 0; i < bus.length; i++) {
-    cells.push({
-      x: vertical ? bus.x : bus.x + i,
-      y: vertical ? bus.y + i : bus.y,
-    });
-  }
-  return cells;
-}
-
 export function getBusNoseCell(bus: Pick<Bus, 'x' | 'y' | 'length' | 'dir'>): { x: number; y: number } {
   switch (bus.dir) {
     case 'N':

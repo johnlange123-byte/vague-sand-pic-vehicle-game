@@ -10,6 +10,7 @@ import {
   type ChapterName,
   DAILY_LEVEL_ID_BASE,
   type DifficultyTag,
+  isValidCalendarDateKey,
   type LevelConfig,
   type LevelDef,
 } from './types';
@@ -2591,16 +2592,7 @@ export function isDailyLevelId(id: number): boolean {
   return id >= DAILY_LEVEL_ID_BASE;
 }
 
-function isValidCalendarDateKey(dateKey: string): boolean {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(dateKey) || dateKey < '2026-01-01') return false;
-  const [y, m, d] = dateKey.split('-').map(Number);
-  const dt = new Date(Date.UTC(y!, m! - 1, d!));
-  return (
-    dt.getUTCFullYear() === y &&
-    dt.getUTCMonth() === m! - 1 &&
-    dt.getUTCDate() === d
-  );
-}
+export { isValidCalendarDateKey };
 
 function normalizeDateKey(dateStr?: string): string {
   if (dateStr && isValidCalendarDateKey(dateStr)) {

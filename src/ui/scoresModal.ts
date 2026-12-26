@@ -1,4 +1,3 @@
-import type { GameEngine } from '../game/engine';
 import {
   CAMPAIGN_LEVEL_COUNT,
   formatUtcDateKey,
@@ -12,7 +11,6 @@ import { el, formatMedalLabel, getPreviousUtcDateKey, wireSegmentedGroup } from 
 import { getActiveDailyStreakCount } from './storage';
 
 export interface ScoresControllerDeps {
-  engine: GameEngine;
   getSave: () => SaveData;
   openModal: (modal: HTMLElement) => void;
   closeModal: (modal: HTMLElement) => void;

@@ -9,7 +9,7 @@ import {
   GameRenderer,
 } from './game/renderer';
 import { type LevelDef, type SaveData, SCORE_PENALTIES } from './game/types';
-import { el, formatLevelTitle } from './ui/domHelpers';
+import { createRafScheduler, el, formatLevelTitle } from './ui/domHelpers';
 import { createMenuController } from './ui/menuScreen';
 import { createScoresController } from './ui/scoresModal';
 import { createSettingsController } from './ui/settingsModal';
@@ -83,10 +83,26 @@ const countShuffle = el('count-shuffle');
 let menuOpen = true;
 let hasStartedRun = false;
 let canvasDirty = true;
+let inFrame = false;
 let cssW = 390;
 let cssH = 680;
 let dpr = Math.min(2, window.devicePixelRatio || 1);
 let lastTs = performance.now();
+
+const frameLoop = createRafScheduler(frame);
+
+function scheduleFrame(): void {
+  if ((menuOpen || anyModalOpen()) && !canvasDirty) return;
+  if (!frameLoop.isScheduled()) {
+    if (!inFrame) lastTs = performance.now();
+    frameLoop.schedule();
+  }
+}
+
+function markCanvasDirty(): void {
+  canvasDirty = true;
+  scheduleFrame();
+}
 
 if (initialRun && engine.restoreRunState(initialRun)) {
   hasStartedRun = true;
@@ -147,6 +163,7 @@ function closeModal(modal: HTMLElement): void {
   modal.hidden = true;
   syncIosLotOverlay();
   syncSpeedButton();
+  scheduleFrame();
 }
 
 function syncStageMetrics(): void {
@@ -169,7 +186,7 @@ function syncStageMetrics(): void {
   const gutterCells = layout.gutter / Math.max(1, layout.cellSize);
   engine.setStageMetrics(roadCellNorm, exitPads, gutterCells);
   stageControls.layoutSpeedButton(layout.speedBtnRect);
-  canvasDirty = true;
+  markCanvasDirty();
   syncIosLotOverlay(layout);
   syncSpeedButton();
 }
@@ -227,6 +244,7 @@ function syncHud(): void {
   winCtrl.syncWinAndGridlockModals(title, lockedAfterClear);
   syncIosLotOverlay();
   syncSpeedButton();
+  scheduleFrame();
 }
 
 function loadAndStartLevel(def: LevelDef): void {
@@ -257,12 +275,12 @@ const utilityCtrl = createUtilityModalsController({
 });
 
 const scoresCtrl = createScoresController({
-  engine, getSave: () => save, openModal, closeModal, loadAndStartLevel,
+  getSave: () => save, openModal, closeModal, loadAndStartLevel,
 });
 
 const winCtrl = createWinController({
   engine, getSave: () => save, isMenuOpen: () => menuOpen,
-  notifyStorageWrite, persistActiveRun, markCanvasDirty: () => { canvasDirty = true; },
+  notifyStorageWrite, persistActiveRun, markCanvasDirty,
   syncStageMetrics, syncHud, loadAndStartLevel,
   returnToMenuReset: () => menuCtrl.returnToMenuReset(),
   showToast,
@@ -272,7 +290,7 @@ const menuCtrl = createMenuController({
   engine, haptics, getSave: () => save,
   isMenuOpen: () => menuOpen, setMenuOpen: (open) => { menuOpen = open; },
   isRunInProgress, setHasStartedRun: (started) => { hasStartedRun = started; },
-  onStartFrame: () => { lastTs = performance.now(); canvasDirty = true; },
+  onStartFrame: () => { lastTs = performance.now(); markCanvasDirty(); },
   notifyStorageWrite, persistActiveRun, releaseSpeedUp,
   resetRunUiState: winCtrl.resetRunUiState,
   syncStageMetrics, syncHud, syncIosLotOverlay, syncSpeedButton, loadAndStartLevel,
@@ -288,7 +306,7 @@ const settingsCtrl = createSettingsController({
   engine, haptics, getSave: () => save, setSave: (next) => { save = next; },
   isMenuOpen: () => menuOpen, isRunInProgress,
   setHasStartedRun: (started) => { hasStartedRun = started; },
-  markCanvasDirty: () => { canvasDirty = true; },
+  markCanvasDirty,
   notifyStorageWrite, openModal, closeModal,
   syncIosLotOverlay, syncStageMetrics, syncHud,
   syncMenuScreen: menuCtrl.syncMenuScreen,
@@ -327,10 +345,7 @@ resizeCanvas();
 
 if ('fonts' in document && document.fonts?.ready) {
   void document.fonts.ready.then(() => {
-    canvasDirty = true;
-    renderer.render(ctx, cssW, cssH, dpr, engine, performance.now(), {
-      colorblindMarks: Boolean(save.colorblindMarks),
-    });
+    markCanvasDirty();
   });
 }
 
@@ -344,7 +359,7 @@ function handleStageTap(clientX: number, clientY: number): void {
     if (engine.useExtraSlot()) {
       showToast(`Expanded road to ${engine.maxRoadSlots} vehicles (-${SCORE_PENALTIES.extraSlot} score)`);
       persistActiveRun();
-      canvasDirty = true;
+      markCanvasDirty();
       syncHud();
     }
     return;
@@ -353,7 +368,7 @@ function handleStageTap(clientX: number, clientY: number): void {
   const bus = renderer.hitTestParkedBus(engine, x, y);
   if (!bus) return;
   const res = engine.tapBus(bus.id);
-  canvasDirty = true;
+  markCanvasDirty();
   if (res.ok) persistActiveRun();
   else if (res.reason === 'road_full') showToast('Road is full');
   else if (res.reason === 'blocked') showToast('Path blocked by another vehicle');
@@ -385,19 +400,19 @@ for (const btn of [menuCtrl.btnMenuPlay, menuCtrl.btnMenuDaily, btnUndo, btnLift
 }
 
 btnUndo.addEventListener('click', () => {
-  if (engine.undo()) { persistActiveRun(); canvasDirty = true; syncHud(); }
+  if (engine.undo()) { persistActiveRun(); markCanvasDirty(); syncHud(); }
 });
-btnLift.addEventListener('click', () => { engine.toggleLiftMode(); canvasDirty = true; syncHud(); });
+btnLift.addEventListener('click', () => { engine.toggleLiftMode(); markCanvasDirty(); syncHud(); });
 btnSlot.addEventListener('click', () => {
   if (engine.useExtraSlot()) {
     showToast(`Expanded road to ${engine.maxRoadSlots} vehicles (-${SCORE_PENALTIES.extraSlot} score)`);
-    persistActiveRun(); canvasDirty = true; syncHud();
+    persistActiveRun(); markCanvasDirty(); syncHud();
   }
 });
 btnShuffle.addEventListener('click', () => {
   if (engine.useShuffle()) {
     showToast('Vehicles shuffled');
-    persistActiveRun(); canvasDirty = true; syncHud();
+    persistActiveRun(); markCanvasDirty(); syncHud();
   }
 });
 
@@ -414,38 +429,42 @@ document.addEventListener('visibilitychange', () => {
 window.addEventListener('pagehide', persistActiveRun);
 window.addEventListener('beforeunload', persistActiveRun);
 
-function frame(now: number): void {
+function frame(now: number): boolean {
   const dt = (now - lastTs) / 1000;
   lastTs = now;
+  inFrame = true;
+  try {
+    if (!menuOpen && !anyModalOpen()) {
+      engine.update(dt, now);
+      renderer.render(ctx!, cssW, cssH, dpr, engine, now, { colorblindMarks: Boolean(save.colorblindMarks) });
+      canvasDirty = false;
 
-  if (!menuOpen && !anyModalOpen()) {
-    engine.update(dt, now);
-    renderer.render(ctx!, cssW, cssH, dpr, engine, now, { colorblindMarks: Boolean(save.colorblindMarks) });
-    canvasDirty = false;
-
-    const pct = engine.getClearedPercent();
-    const speedState = `${engine.getSpeedMultiplier()}|${engine.manualSpeedUp ? 1 : 0}|${engine.isAutoSpeedUpActive() ? 1 : 0}`;
-    if (speedState !== lastSpeedState) { lastSpeedState = speedState; syncSpeedButton(); }
-    if (
-      pct !== lastPct || engine.roadWraps !== lastWraps || engine.combo !== lastCombo ||
-      engine.status !== lastStatus || (engine.isBoardCleared() && !winCtrl.isWinRecorded())
-    ) {
-      lastPct = pct; lastWraps = engine.roadWraps; lastCombo = engine.combo; lastStatus = engine.status;
-      syncHud();
+      const pct = engine.getClearedPercent();
+      const speedState = `${engine.getSpeedMultiplier()}|${engine.manualSpeedUp ? 1 : 0}|${engine.isAutoSpeedUpActive() ? 1 : 0}`;
+      if (speedState !== lastSpeedState) { lastSpeedState = speedState; syncSpeedButton(); }
+      if (
+        pct !== lastPct || engine.roadWraps !== lastWraps || engine.combo !== lastCombo ||
+        engine.status !== lastStatus || (engine.isBoardCleared() && !winCtrl.isWinRecorded())
+      ) {
+        lastPct = pct; lastWraps = engine.roadWraps; lastCombo = engine.combo; lastStatus = engine.status;
+        syncHud();
+      }
+      if (
+        engine.status === 'playing' &&
+        (engine.moves > 0 || engine.getAssistCount() > 0) &&
+        now - lastAutosaveMs >= 4000
+      ) {
+        lastAutosaveMs = now;
+        persistActiveRun();
+      }
+    } else if (canvasDirty) {
+      renderer.render(ctx!, cssW, cssH, dpr, engine, now, { colorblindMarks: Boolean(save.colorblindMarks) });
+      canvasDirty = false;
     }
-    if (
-      engine.status === 'playing' &&
-      (engine.moves > 0 || engine.getAssistCount() > 0) &&
-      now - lastAutosaveMs >= 4000
-    ) {
-      lastAutosaveMs = now;
-      persistActiveRun();
-    }
-  } else if (canvasDirty) {
-    renderer.render(ctx!, cssW, cssH, dpr, engine, now, { colorblindMarks: Boolean(save.colorblindMarks) });
-    canvasDirty = false;
+  } finally {
+    inFrame = false;
   }
-  requestAnimationFrame(frame);
+  return (!menuOpen && !anyModalOpen()) || canvasDirty;
 }
 
 settingsCtrl.syncSettingsUi();
@@ -482,4 +501,4 @@ void (async () => {
   }
   if (changed) { syncHud(); menuCtrl.syncMenuScreen(); }
 })();
-requestAnimationFrame(frame);
+scheduleFrame();

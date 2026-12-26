@@ -162,10 +162,10 @@ export function drawVehicleCentered(
     roundRectPath(ctx, x + vw - lampInset - tailW, y + vh - tailH - 0.9, tailW, tailH, 0.8);
     ctx.fill();
 
+    const { wsTop, wsH, roofTop, roofBot, showRearGlass } = overlayBounds;
+
     if (isCar) {
       const wsPad = Math.max(2.3, Math.round(vw * 0.16));
-      const wsTop = y + Math.max(4, vh * 0.17);
-      const wsH = Math.max(4.0, vh * 0.135);
 
       // Twin subtle sculpted hood-crease lines
       if (vw >= 15) {
@@ -203,14 +203,9 @@ export function drawVehicleCentered(
         );
       } else {
         // Cabin roof deck + side window trim + rear back-glass
-        const roofTop = wsTop + wsH + 2;
+        const roofH = roofBot - roofTop;
         const rearGlassH = Math.max(3, vh * 0.10);
-        const rearGlassTop = y + vh - Math.max(4.5, vh * 0.15) - rearGlassH;
-        const rawRoofH = rearGlassTop - roofTop - 1.5;
-        const showRearGlass = onRoad ? rawRoofH >= 5 : overlayBounds.showRearGlass;
-        const roofH = showRearGlass
-          ? rawRoofH
-          : Math.max(4, y + vh - 3.8 - roofTop);
+        const rearGlassTop = roofBot + 1.5;
 
         if (vw >= 16) {
           ctx.fillStyle = 'rgba(40, 50, 60, 0.56)';
@@ -241,8 +236,6 @@ export function drawVehicleCentered(
       }
     } else if (isPickup) {
       const wsPad = Math.max(2.3, Math.round(vw * 0.15));
-      const wsTop = y + Math.max(3.5, vh * 0.14);
-      const wsH = Math.max(4.0, vh * 0.125);
       const cabBot = y + vh * 0.42;
 
       // Squared truck hood power-dome highlight
@@ -319,8 +312,6 @@ export function drawVehicleCentered(
       ctx.stroke();
     } else if (isBus) {
       const wsPad = Math.max(2.3, Math.round(vw * 0.13));
-      const wsTop = y + 3.2;
-      const wsH = Math.max(4.6, vh * 0.088);
 
       // Destination brow strip above panoramic coach windshield
       ctx.fillStyle = 'rgba(31, 28, 24, 0.45)';
@@ -394,9 +385,9 @@ export function drawVehicleCentered(
         roundRectPath(
           ctx,
           x + 2.7,
-          wsTop + wsH + 2,
+          roofTop,
           vw - 5.4,
-          vh - (wsTop - y + wsH + 9),
+          roofBot - roofTop,
           3
         );
         ctx.fillStyle = def.lightHex;

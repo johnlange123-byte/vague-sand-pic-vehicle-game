@@ -58,26 +58,40 @@ function getRoadBoundsForConvoy(
   return { leftEdge, rightWrap, period };
 }
 
-function computeSafeRoadSpawnX(
-  ctx: Pick<EngineRoadContext, 'roadVehicles' | 'getVehicleRoadLength' | 'getMinPairGap'>,
-  bus: Bus
+function resolveNonOverlappingRoadX(
+  ctx: Pick<EngineRoadContext, 'getMinPairGap'>,
+  bus: Bus,
+  initialX: number,
+  others: readonly RoadVehicle[],
+  skipId?: string
 ): number {
-  const active = ctx.roadVehicles.filter((v) => !v.completed);
-  let spawnX = -ctx.getVehicleRoadLength(bus) * 0.5 - 0.08;
-  let safety = 0;
-  while (safety < 16) {
-    safety++;
+  let x = initialX;
+  for (let safety = 0; safety < 16; safety++) {
     let adjusted = false;
-    for (const other of active) {
+    for (const other of others) {
+      if (skipId !== undefined && other.id === skipId) continue;
       const minGap = ctx.getMinPairGap(bus, other.bus);
-      if (Math.abs(other.roadX - spawnX) < minGap) {
-        spawnX = Math.min(spawnX, other.roadX - minGap);
+      if (Math.abs(other.roadX - x) < minGap) {
+        x = Math.min(x, other.roadX - minGap);
         adjusted = true;
       }
     }
     if (!adjusted) break;
   }
-  return spawnX;
+  return x;
+}
+
+function computeSafeRoadSpawnX(
+  ctx: Pick<EngineRoadContext, 'roadVehicles' | 'getVehicleRoadLength' | 'getMinPairGap'>,
+  bus: Bus
+): number {
+  const active = ctx.roadVehicles.filter((v) => !v.completed);
+  return resolveNonOverlappingRoadX(
+    ctx,
+    bus,
+    -ctx.getVehicleRoadLength(bus) * 0.5 - 0.08,
+    active
+  );
 }
 
 export function stepExitingVehicles(ctx: EngineRoadContext, dt: number): void {
@@ -142,23 +156,7 @@ export function stepRoadVehicles(ctx: EngineRoadContext, dt: number): void {
         ctx.combo = 0;
       }
       ctx.drainedSinceWrap.delete(v.id);
-
-      let wrappedX = v.roadX - period;
-      let safety = 0;
-      while (safety < 16) {
-        safety++;
-        let adjusted = false;
-        for (const other of activeRoad) {
-          if (other.id === v.id) continue;
-          const minGap = ctx.getMinPairGap(v.bus, other.bus);
-          if (Math.abs(other.roadX - wrappedX) < minGap) {
-            wrappedX = Math.min(wrappedX, other.roadX - minGap);
-            adjusted = true;
-          }
-        }
-        if (!adjusted) break;
-      }
-      v.roadX = wrappedX;
+      v.roadX = resolveNonOverlappingRoadX(ctx, v.bus, v.roadX - period, activeRoad, v.id);
     }
   }
 

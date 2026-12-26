@@ -1,7 +1,7 @@
 import { dispatchParkedBus, executeShuffleAction } from './engineActions';
 import { clearEngineFx, spawnVehiclePopBurstFx, updateEngineFxTimers, updateEngineParticles } from './engineFx';
 import { evaluateWinAndGridlock, stepExitingVehicles, stepRoadVehicles, stepSandDrainAndPhysicsTick } from './engineRoad';
-import { buildGameSnapshot, buildSavedRunState, cloneUndoSnapshotEntities, computeLevelParTimeSec, computeLevelParWraps, createUndoSnapshot, parseSavedRunState } from './engineRunState';
+import { buildSavedRunState, cloneUndoSnapshotEntities, computeLevelParTimeSec, computeLevelParWraps, createUndoSnapshot, parseSavedRunState } from './engineRunState';
 import {
   AUTO_FINISH_SPEED_MULT, cloneLevelDef, type CompactUndoSnapshot, computeInitialRunState,
   computeLevelScore, computeMedalTier, computeRunScore, computeRunSeed,
@@ -14,7 +14,7 @@ import { HapticsEngine } from './haptics';
 import { SandGrid } from './sandGrid';
 import type {
   BlockedBump, BlockerNudge, BoosterCounts, Bus, CelebrationParticle, CompletionFlash,
-  ExhaustPuff, ExitingVehicle, GameSnapshot, GameStatus, GrainParticle, HopperSplash,
+  ExhaustPuff, ExitingVehicle, GameStatus, GrainParticle, HopperSplash,
   LevelDef, LevelScoreResult, RevealPop, RoadVehicle, RunAssists, RunMetrics,
   SavedRunState, ShuffleTween, UnblockPulse, VacatedBay,
 } from './types';
@@ -184,26 +184,8 @@ export class GameEngine {
     };
   }
 
-  getSnapshot(): GameSnapshot {
-    const sandSnap = this.sand.cloneState();
-    return buildGameSnapshot({
-      ...this,
-      sandCells: sandSnap.cells,
-      sandShade: sandSnap.shade,
-      parWraps: this.getParWraps(),
-      parTimeSec: this.getParTimeSec(),
-      dailyDate: this.level.dailyDate,
-      boardKey: this.level.boardKey,
-      isBoardCleared: this.isBoardCleared(),
-    });
-  }
-
   markWonCommitted(): void {
     this.hasWonCommitted = true;
-  }
-
-  restartLevel(): void {
-    this.loadLevel(this.level, { ironman: this.ironman });
   }
 
   getClearedPercent(): number {

@@ -1,5 +1,5 @@
 import { PALETTE } from './palette';
-import { SandGrid } from './sandGrid';
+import { initSandShade } from './sandSnapshot';
 
 const PALETTE_RGB: ReadonlyArray<readonly [number, number, number]> = [
   [0, 0, 0],
@@ -162,6 +162,7 @@ export function writeMineralSandPixels(
 let cachedPreviewCanvas: HTMLCanvasElement | null = null;
 let cachedPreviewCtx: CanvasRenderingContext2D | null = null;
 let cachedPreviewImg: ImageData | null = null;
+let cachedPreviewShade: Int8Array | null = null;
 
 /**
  * Renders a mineral-shaded 320x248 sand preview onto a canvas (used by Home Menu & Photo preview).
@@ -191,11 +192,15 @@ export function renderSandPreview(
     cachedPreviewImg = cachedPreviewCtx.createImageData(width, height);
   }
 
-  const grid = new SandGrid(width, height, cells, seed);
+  const len = width * height;
+  if (!cachedPreviewShade || cachedPreviewShade.length !== len) {
+    cachedPreviewShade = new Int8Array(len);
+  }
+  initSandShade(cachedPreviewShade, width, seed);
   writeMineralSandPixels(
     cachedPreviewImg.data,
     cells,
-    grid.shade,
+    cachedPreviewShade,
     width,
     height,
     colorblindMarks

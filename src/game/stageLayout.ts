@@ -101,12 +101,18 @@ export function computeParkedVehicleOverlayBounds({
       : Math.max(4.6, vh * 0.088);
   const wsBot = wsTop + wsH;
 
-  const roofTop = isBus ? wsTop + wsH + 2 : wsBot;
-  const roofBot = isBus ? roofTop + (vh - (wsTop - y + wsH + 9)) : y + vh - 3.8;
+  const roofTop = isCar || isBus ? wsBot + 2 : wsBot;
   const rearGlassH = Math.max(3, vh * 0.10);
   const rearGlassTop = y + vh - Math.max(4.5, vh * 0.15) - rearGlassH;
-  const rawRoofH = rearGlassTop - (wsTop + wsH + 2) - 1.5;
+  const rawRoofH = rearGlassTop - roofTop - 1.5;
   const showRearGlass = isCar && rawRoofH >= 5 && !colorblindMarks;
+  const roofBot = isBus
+    ? roofTop + (vh - (wsTop - y + wsH + 9))
+    : isCar
+      ? showRearGlass
+        ? rearGlassTop - 1.5
+        : Math.max(roofTop + 4, y + vh - 3.8)
+      : y + vh - 3.8;
 
   const markR = vh < 24 ? 2.0 : Math.max(2.3, Math.min(3.4, vw * 0.19));
   const markY = isBus ? y + vh * 0.58 : y + vh - markR - 1.9;

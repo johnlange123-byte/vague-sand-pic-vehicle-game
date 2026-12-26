@@ -198,27 +198,23 @@ export function stepSandPhysics(
         if (canLeft && canRight) {
           const clingBoth = (sameBelow ? 1 : 0) + (sameAbove ? 1 : 0);
           const slideProb = computeStickySlideProb(clingBoth, boundaryFriction);
+          const leftMatch =
+            (x >= 2 && cells[belowIdx - 2] === c) ||
+            (y + 2 < h && cells[below2EmptyOffset + x - 1] === c);
+          const rightMatch =
+            (x <= w - 3 && cells[belowIdx + 2] === c) ||
+            (y + 2 < h && cells[below2EmptyOffset + x + 1] === c);
           let goLeft: boolean;
-          if (trackVisual) {
-            const leftMatch =
-              (x >= 2 && cells[belowIdx - 2] === c) ||
-              (y + 2 < h && cells[below2EmptyOffset + x - 1] === c);
-            const rightMatch =
-              (x <= w - 3 && cells[belowIdx + 2] === c) ||
-              (y + 2 < h && cells[below2EmptyOffset + x + 1] === c);
-            if (leftMatch && !rightMatch) {
-              goLeft = true;
-            } else if (rightMatch && !leftMatch) {
-              goLeft = false;
-            } else {
-              goLeft = nextStepRand(state) < 0.5;
-            }
+          if (leftMatch && !rightMatch) {
+            goLeft = true;
+          } else if (rightMatch && !leftMatch) {
+            goLeft = false;
           } else {
             goLeft = nextStepRand(state) < 0.5;
           }
           const targetIdx = belowIdx + (goLeft ? -1 : 1);
-          if (!trackVisual || nextStepRand(state) < slideProb) {
-            swapSandCells(state, idx, targetIdx, trackVisual);
+          if (nextStepRand(state) < slideProb) {
+            swapSandCells(state, idx, targetIdx, true);
             moved++;
           } else if (deferredFrom < 0) {
             deferredFrom = idx;
@@ -227,8 +223,8 @@ export function stepSandPhysics(
         } else if (canLeft) {
           const slideProb = computeStickySlideProb(clingLeft, boundaryFriction);
           const targetIdx = belowIdx - 1;
-          if (!trackVisual || nextStepRand(state) < slideProb) {
-            swapSandCells(state, idx, targetIdx, trackVisual);
+          if (nextStepRand(state) < slideProb) {
+            swapSandCells(state, idx, targetIdx, true);
             moved++;
           } else if (deferredFrom < 0) {
             deferredFrom = idx;
@@ -237,8 +233,8 @@ export function stepSandPhysics(
         } else if (canRight) {
           const slideProb = computeStickySlideProb(clingRight, boundaryFriction);
           const targetIdx = belowIdx + 1;
-          if (!trackVisual || nextStepRand(state) < slideProb) {
-            swapSandCells(state, idx, targetIdx, trackVisual);
+          if (nextStepRand(state) < slideProb) {
+            swapSandCells(state, idx, targetIdx, true);
             moved++;
           } else if (deferredFrom < 0) {
             deferredFrom = idx;

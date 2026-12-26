@@ -2,7 +2,13 @@ import { type EngineFxContext, spawnLotExhaustPuffFx } from './engineFx';
 import { type DispatchResult, EXIT_CRUISE_CELLS_PER_SEC } from './engineScoring';
 import { computeExitPathMetrics } from './exitKinematics';
 import type { HapticsEngine } from './haptics';
-import { checkBusPath, rebalanceAndShuffleParkedBuses } from './parkingLot';
+import {
+  buildOccupancyGrid,
+  checkBusPath,
+  isRayClearInGrid,
+  rebalanceAndShuffleParkedBuses,
+  writeBusOccupancy,
+} from './parkingLot';
 import type { SandGrid } from './sandGrid';
 import type {
   BoosterCounts,
@@ -40,10 +46,11 @@ function revealUnblockedBuses(
   emitPop = true
 ): boolean {
   const { cols, rows } = ctx.level.config;
+  const occGrid = buildOccupancyGrid(ctx.parkedBuses, cols, rows);
   let anyRevealed = false;
   for (const b of ctx.parkedBuses) {
     if (!b.hidden) continue;
-    if (checkBusPath(b, ctx.parkedBuses, cols, rows).unblocked) {
+    if (isRayClearInGrid(b, occGrid, cols, rows)) {
       b.hidden = false;
       anyRevealed = true;
       if (emitPop) {
@@ -79,9 +86,10 @@ export function dispatchParkedBus(
 
   const { cols, rows } = ctx.level.config;
   const bus = ctx.parkedBuses[idx]!;
-  const path = checkBusPath(bus, ctx.parkedBuses, cols, rows);
+  const occGrid = buildOccupancyGrid(ctx.parkedBuses, cols, rows);
 
-  if (!ctx.liftMode && !path.unblocked) {
+  if (!ctx.liftMode && !isRayClearInGrid(bus, occGrid, cols, rows)) {
+    const path = checkBusPath(bus, ctx.parkedBuses, cols, rows);
     ctx.blockedTaps++;
     ctx.combo = 0;
     ctx.blockedBumps = ctx.blockedBumps.filter((b) => b.busId !== bus.id);
@@ -129,13 +137,14 @@ export function dispatchParkedBus(
   // Record previously-blocked IDs in one pass before removing the dispatched bus
   const wasBlocked = new Set<string>();
   for (const b of ctx.parkedBuses) {
-    if (b.id !== bus.id && !checkBusPath(b, ctx.parkedBuses, cols, rows).unblocked) {
+    if (b.id !== bus.id && !isRayClearInGrid(b, occGrid, cols, rows)) {
       wasBlocked.add(b.id);
     }
   }
 
   const dispatchedBus: Bus = { ...bus, hidden: false };
   ctx.parkedBuses.splice(idx, 1);
+  writeBusOccupancy(occGrid, bus, cols, rows, -1);
 
   ctx.vacatedBays.push({
     x: bus.x,
@@ -152,7 +161,7 @@ export function dispatchParkedBus(
   let anyRevealed = false;
   for (const b of ctx.parkedBuses) {
     if (!wasBlocked.has(b.id) && !b.hidden) continue;
-    if (!checkBusPath(b, ctx.parkedBuses, cols, rows).unblocked) continue;
+    if (!isRayClearInGrid(b, occGrid, cols, rows)) continue;
     if (b.hidden) {
       b.hidden = false;
       anyRevealed = true;

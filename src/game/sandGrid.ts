@@ -185,27 +185,6 @@ export class SandGrid {
     this.lastMovedCount = 0;
   }
 
-  restoreState(
-    cells: Uint8Array,
-    shade: Int8Array,
-    rngState?: number,
-    tickCount?: number
-  ): void {
-    this.cells.set(cells);
-    if (this.initVisuals && shade.length === this.shade.length) {
-      this.shade.set(shade);
-    }
-    if (typeof rngState === 'number' && Number.isFinite(rngState)) {
-      this.rngState = rngState >>> 0 || 1;
-    }
-    if (typeof tickCount === 'number' && Number.isFinite(tickCount)) {
-      this.tickCount = Math.max(0, Math.floor(tickCount));
-    }
-    this.lastMovedCount = 0;
-    this.renderDirty = true;
-    this.recount();
-  }
-
   /**
    * Byte-packed RLE snapshot for low-memory Undo history (typically 4–12 KB vs 158 KB raw).
    */

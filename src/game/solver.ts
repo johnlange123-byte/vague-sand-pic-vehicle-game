@@ -167,202 +167,122 @@ function verifyLevelSolvableCore(
     return true;
   };
 
+  const runOrderedProbe = (
+    orderedBuses: readonly Bus[],
+    pickNextIdx: (ordered: readonly Bus[]) => number
+  ): VerifyResult | null => {
+    probeSand.restoreSolverSnapshot(rootCells, 101, 0, rootMinSandY);
+    const rem = new Int32Array(rootRemByColor);
+    buildOccupancyGrid(orderedBuses, cols, rows, occGrid);
+    alive.fill(1);
+    let remParked = nBuses;
+    const docked: DockSimBus[] = [];
+    const moves: string[] = [];
+    let statesExplored = 0;
+
+    while (remParked > 0 && docked.length < dockSlots) {
+      statesExplored++;
+      const pickIdx = pickNextIdx(orderedBuses);
+      if (pickIdx < 0) break;
+      const picked = orderedBuses[pickIdx]!;
+      alive[pickIdx] = 0;
+      remParked--;
+      writeBusOccupancy(occGrid, picked, cols, rows, -1);
+      docked.push({ color: picked.color, remaining: picked.capacity });
+      moves.push(picked.id);
+      drainDock(probeSand, docked, rem, 1);
+
+      if (isRemZero(rem) && docked.length === 0) {
+        return { solvable: true, moveOrder: moves, statesExplored };
+      }
+    }
+    return null;
+  };
+
+  const pickReachableFirst = (ordered: readonly Bus[]): number => {
+    const reachable = probeSand.getReachableColors();
+    let firstClear = -1;
+    for (let i = 0; i < nBuses; i++) {
+      if (alive[i] === 0) continue;
+      if (isRayClearInGrid(ordered[i]!, occGrid, cols, rows)) {
+        if (firstClear < 0) firstClear = i;
+        if (reachable.has(ordered[i]!.color)) return i;
+      }
+    }
+    return firstClear;
+  };
+
   // Exact construction-order probe (reachable-first): resolves both unscrambled and scrambled
   // peel-built lots in O(N) states without failing on swapped indices.
-  {
-    probeSand.restoreSolverSnapshot(rootCells, 101, 0, rootMinSandY);
-    const cRem = new Int32Array(rootRemByColor);
-    buildOccupancyGrid(buses, cols, rows, occGrid);
-    alive.fill(1);
-    let remParked = nBuses;
-    const cDocked: DockSimBus[] = [];
-    const cMoves: string[] = [];
-    let cExplored = 0;
-
-    while (remParked > 0 && cDocked.length < dockSlots) {
-      cExplored++;
-      const reachable = probeSand.getReachableColors();
-      let firstClear = -1;
-      let pickIdx = -1;
-      for (let i = 0; i < nBuses; i++) {
-        if (alive[i] === 0) continue;
-        if (isRayClearInGrid(buses[i]!, occGrid, cols, rows)) {
-          if (firstClear < 0) firstClear = i;
-          if (reachable.has(buses[i]!.color)) {
-            pickIdx = i;
-            break;
-          }
-        }
-      }
-      if (firstClear < 0) break;
-      if (pickIdx < 0) pickIdx = firstClear;
-      const picked = buses[pickIdx]!;
-      alive[pickIdx] = 0;
-      remParked--;
-      writeBusOccupancy(occGrid, picked, cols, rows, -1);
-      cDocked.push({ color: picked.color, remaining: picked.capacity });
-      cMoves.push(picked.id);
-      drainDock(probeSand, cDocked, cRem, 1);
-
-      if (isRemZero(cRem) && cDocked.length === 0) {
-        return { solvable: true, moveOrder: cMoves, statesExplored: cExplored };
-      }
-    }
-  }
+  const p1 = runOrderedProbe(buses, pickReachableFirst);
+  if (p1) return p1;
 
   // Strict-index construction-order probe: resolves isChunkOrderSolvable-verified lots in exact N steps
-  {
-    probeSand.restoreSolverSnapshot(rootCells, 101, 0, rootMinSandY);
-    const oRem = new Int32Array(rootRemByColor);
-    buildOccupancyGrid(buses, cols, rows, occGrid);
-    alive.fill(1);
-    let remParked = nBuses;
-    const oDocked: DockSimBus[] = [];
-    const oMoves: string[] = [];
-    let oExplored = 0;
-
-    while (remParked > 0 && oDocked.length < dockSlots) {
-      oExplored++;
-      let pickIdx = -1;
-      for (let i = 0; i < nBuses; i++) {
-        if (alive[i] !== 0 && isRayClearInGrid(buses[i]!, occGrid, cols, rows)) {
-          pickIdx = i;
-          break;
-        }
-      }
-      if (pickIdx < 0) break;
-      const picked = buses[pickIdx]!;
-      alive[pickIdx] = 0;
-      remParked--;
-      writeBusOccupancy(occGrid, picked, cols, rows, -1);
-      oDocked.push({ color: picked.color, remaining: picked.capacity });
-      oMoves.push(picked.id);
-      drainDock(probeSand, oDocked, oRem, 1);
-
-      if (isRemZero(oRem) && oDocked.length === 0) {
-        return { solvable: true, moveOrder: oMoves, statesExplored: oExplored };
-      }
+  const p2 = runOrderedProbe(buses, (ordered) => {
+    for (let i = 0; i < nBuses; i++) {
+      if (alive[i] !== 0 && isRayClearInGrid(ordered[i]!, occGrid, cols, rows)) return i;
     }
-  }
+    return -1;
+  });
+  if (p2) return p2;
 
   // Fast greedy depth-first probe: resolves straightforward routes in O(N) states
-  {
-    probeSand.restoreSolverSnapshot(rootCells, 101, 0, rootMinSandY);
-    const gRem = new Int32Array(rootRemByColor);
-    buildOccupancyGrid(buses, cols, rows, occGrid);
-    alive.fill(1);
-    let remParked = nBuses;
-    const gDocked: DockSimBus[] = [];
-    const gMoves: string[] = [];
-    let gExplored = 0;
-
-    while (remParked > 0 && gDocked.length < dockSlots) {
-      gExplored++;
-      const reachable = probeSand.getReachableColors();
-      let uLen = 0;
-      for (let i = 0; i < nBuses; i++) {
-        if (alive[i] !== 0 && isRayClearInGrid(buses[i]!, occGrid, cols, rows)) {
-          unblockedBuf[uLen++] = i;
-        }
-      }
-      if (uLen === 0) break;
-      let bestIdx = -1;
-      let bestScore = -Infinity;
-
-      for (let u = 0; u < uLen; u++) {
-        const idx = unblockedBuf[u]!;
-        const b = buses[idx]!;
-        const matched = reachable.has(b.color) ? 1 : 0;
-        let freesMatch = 0;
-        if (!matched) {
-          writeBusOccupancy(occGrid, b, cols, rows, -1);
-          for (let j = 0; j < nBuses; j++) {
-            if (alive[j] !== 0 && j !== idx && reachable.has(buses[j]!.color)) {
-              if (isRayClearInGrid(buses[j]!, occGrid, cols, rows)) {
-                freesMatch = 1;
-                break;
-              }
-            }
-          }
-          writeBusOccupancy(occGrid, b, cols, rows, idx);
-        }
-        const s = matched * 1000 + freesMatch * 250 - b.capacity * 0.01;
-        if (s > bestScore) {
-          bestScore = s;
-          bestIdx = idx;
-        }
-      }
-
-      if (bestIdx < 0) break;
-      const bestBus = buses[bestIdx]!;
-      alive[bestIdx] = 0;
-      remParked--;
-      writeBusOccupancy(occGrid, bestBus, cols, rows, -1);
-      gDocked.push({ color: bestBus.color, remaining: bestBus.capacity });
-      gMoves.push(bestBus.id);
-      drainDock(probeSand, gDocked, gRem, 1);
-
-      if (isRemZero(gRem) && gDocked.length === 0) {
-        return { solvable: true, moveOrder: gMoves, statesExplored: gExplored };
+  const p3 = runOrderedProbe(buses, (ordered) => {
+    const reachable = probeSand.getReachableColors();
+    let uLen = 0;
+    for (let i = 0; i < nBuses; i++) {
+      if (alive[i] !== 0 && isRayClearInGrid(ordered[i]!, occGrid, cols, rows)) {
+        unblockedBuf[uLen++] = i;
       }
     }
-  }
+    if (uLen === 0) return -1;
+    let bestIdx = -1;
+    let bestScore = -Infinity;
+
+    for (let u = 0; u < uLen; u++) {
+      const idx = unblockedBuf[u]!;
+      const b = ordered[idx]!;
+      const matched = reachable.has(b.color) ? 1 : 0;
+      let freesMatch = 0;
+      if (!matched) {
+        writeBusOccupancy(occGrid, b, cols, rows, -1);
+        for (let j = 0; j < nBuses; j++) {
+          if (alive[j] !== 0 && j !== idx && reachable.has(ordered[j]!.color)) {
+            if (isRayClearInGrid(ordered[j]!, occGrid, cols, rows)) {
+              freesMatch = 1;
+              break;
+            }
+          }
+        }
+        writeBusOccupancy(occGrid, b, cols, rows, idx);
+      }
+      const s = matched * 1000 + freesMatch * 250 - b.capacity * 0.01;
+      if (s > bestScore) {
+        bestScore = s;
+        bestIdx = idx;
+      }
+    }
+    return bestIdx;
+  });
+  if (p3) return p3;
 
   // Topological peel-order probe: resolves 100% of strict peel-ordered lots in O(N) states.
   // Skip when `buses` is already non-decreasing by wave (identical order to Probe 2 above).
-  {
-    const waveMap = peelParkingLot(buses, cols, rows);
-    if (waveMap) {
-      let alreadyWaveSorted = true;
-      for (let i = 1; i < nBuses; i++) {
-        if ((waveMap.get(buses[i]!.id) ?? 0) < (waveMap.get(buses[i - 1]!.id) ?? 0)) {
-          alreadyWaveSorted = false;
-          break;
-        }
+  const waveMap = peelParkingLot(buses, cols, rows);
+  if (waveMap) {
+    let alreadyWaveSorted = true;
+    for (let i = 1; i < nBuses; i++) {
+      if ((waveMap.get(buses[i]!.id) ?? 0) < (waveMap.get(buses[i - 1]!.id) ?? 0)) {
+        alreadyWaveSorted = false;
+        break;
       }
-      if (!alreadyWaveSorted) {
-        probeSand.restoreSolverSnapshot(rootCells, 101, 0, rootMinSandY);
-        const pRem = new Int32Array(rootRemByColor);
-        const pSorted = [...buses].sort(
-          (a, b) => (waveMap.get(a.id) ?? 0) - (waveMap.get(b.id) ?? 0)
-        );
-        buildOccupancyGrid(pSorted, cols, rows, occGrid);
-        alive.fill(1);
-        let remParked = nBuses;
-        const pDocked: DockSimBus[] = [];
-        const pMoves: string[] = [];
-        let pExplored = 0;
-
-        while (remParked > 0 && pDocked.length < dockSlots) {
-          pExplored++;
-          const reachable = probeSand.getReachableColors();
-          let firstClear = -1;
-          let pickIdx = -1;
-          for (let i = 0; i < nBuses; i++) {
-            if (alive[i] === 0) continue;
-            if (isRayClearInGrid(pSorted[i]!, occGrid, cols, rows)) {
-              if (firstClear < 0) firstClear = i;
-              if (reachable.has(pSorted[i]!.color)) {
-                pickIdx = i;
-                break;
-              }
-            }
-          }
-          if (firstClear < 0) break;
-          if (pickIdx < 0) pickIdx = firstClear;
-          const picked = pSorted[pickIdx]!;
-          alive[pickIdx] = 0;
-          remParked--;
-          writeBusOccupancy(occGrid, picked, cols, rows, -1);
-          pDocked.push({ color: picked.color, remaining: picked.capacity });
-          pMoves.push(picked.id);
-          drainDock(probeSand, pDocked, pRem, 1);
-
-          if (isRemZero(pRem) && pDocked.length === 0) {
-            return { solvable: true, moveOrder: pMoves, statesExplored: pExplored };
-          }
-        }
-      }
+    }
+    if (!alreadyWaveSorted) {
+      const pSorted = [...buses].sort(
+        (a, b) => (waveMap.get(a.id) ?? 0) - (waveMap.get(b.id) ?? 0)
+      );
+      const p4 = runOrderedProbe(pSorted, pickReachableFirst);
+      if (p4) return p4;
     }
   }
 
@@ -776,19 +696,7 @@ export function generateSolvableParkingLot(
         createRng(seed ^ 0x51a7 ^ fallbackWindow)
       );
       if (safeLayout) {
-        const safeOrdered = new Array<LayoutSlot>(safeChunks.length);
-        let ws = 0;
-        while (ws < safeChunks.length) {
-          const wv = safeLayout[ws]!.wave;
-          let we = ws + 1;
-          while (we < safeChunks.length && safeLayout[we]!.wave === wv) we++;
-          const cIds = Array.from({ length: we - ws }, (_, k) => ws + k).sort(
-            (a, b) => safeChunks[b]!.capacity - safeChunks[a]!.capacity
-          );
-          const wSlots = safeLayout.slice(ws, we).sort((a, b) => b.length - a.length);
-          for (let k = 0; k < wSlots.length; k++) safeOrdered[cIds[k]!] = wSlots[k]!;
-          ws = we;
-        }
+        const { orderedLayout: safeOrdered } = pairChunksToWaveLayout(safeLayout, safeChunks);
         const safeBuses: Bus[] = safeOrdered.map((slot, i) => ({
           id: `bus_${i + 1}`,
           x: slot.x,

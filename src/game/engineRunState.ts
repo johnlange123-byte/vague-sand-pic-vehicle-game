@@ -1,18 +1,17 @@
 import {
   type CompactUndoSnapshot,
-  computeMedalTier,
   computeRunSeed,
   ROAD_BASE_SPEED,
   sanitizeNonNegInt,
 } from './engineScoring';
 import { decodeSandRle, encodeSandRle, MAX_SAND_CELLS, MAX_SAND_DIMENSION } from './sandSnapshot';
+import { estimateLevelPar } from './solver';
 import {
   type BoosterCounts,
   type Bus,
-  DATE_KEY_RE,
   type Dir,
   type ExitingVehicle,
-  type GameSnapshot,
+  isValidCalendarDateKey,
   type LevelDef,
   PALETTE_COUNT,
   type RoadVehicle,
@@ -125,7 +124,10 @@ function normalizeRunAssists(raw: unknown, minExtraSlots: number): RunAssists {
  * Single-source structural validator and normalizer for persisted `SavedRunState`
  * payloads (used by both `storage.ts` on load/hydrate and kept aligned with `parseSavedRunState`).
  */
-export function validateSavedRunState(val: unknown): SavedRunState | null {
+export function validateSavedRunState(
+  val: unknown,
+  bounds?: { cols: number; rows: number }
+): SavedRunState | null {
   if (!isPlainObject(val)) return null;
   if (
     typeof val.levelId !== 'number' ||
@@ -155,18 +157,18 @@ export function validateSavedRunState(val: unknown): SavedRunState | null {
 
   const parkedBuses: Bus[] = [];
   for (const b of val.parkedBuses) {
-    if (!isValidBus(b)) return null;
+    if (!isValidBus(b, bounds)) return null;
     parkedBuses.push({ ...b });
   }
   const exitingVehicles: ExitingVehicle[] = [];
   for (const ex of val.exitingVehicles) {
-    const normalized = normalizeExitingVehicle(ex);
+    const normalized = normalizeExitingVehicle(ex, bounds);
     if (!normalized) return null;
     exitingVehicles.push(normalized);
   }
   const roadVehicles: RoadVehicle[] = [];
   for (const rv of val.roadVehicles) {
-    const normalized = normalizeRoadVehicle(rv);
+    const normalized = normalizeRoadVehicle(rv, bounds);
     if (!normalized) return null;
     roadVehicles.push(normalized);
   }
@@ -223,7 +225,7 @@ export function validateSavedRunState(val: unknown): SavedRunState | null {
   if (typeof val.runSeed === 'number' && Number.isFinite(val.runSeed) && val.runSeed !== 0) {
     out.runSeed = val.runSeed >>> 0;
   }
-  if (typeof val.dailyDate === 'string' && DATE_KEY_RE.test(val.dailyDate)) {
+  if (typeof val.dailyDate === 'string' && isValidCalendarDateKey(val.dailyDate)) {
     out.dailyDate = val.dailyDate;
   }
   if (typeof val.boardKey === 'string') {
@@ -349,7 +351,8 @@ export function parseSavedRunState(
   sandHeight: number,
   baseRoadSlots: number
 ): ParsedRestoredRun | null {
-  const normalized = validateSavedRunState(state);
+  const bounds = { cols: level.config.cols, rows: level.config.rows };
+  const normalized = validateSavedRunState(state, bounds);
   if (
     !normalized ||
     normalized.levelId !== level.id ||
@@ -363,25 +366,6 @@ export function parseSavedRunState(
   const cells = decodeSandRle(normalized.sandRle, expectedLen);
   if (!cells) return null;
 
-  const bounds = { cols: level.config.cols, rows: level.config.rows };
-  const parkedBuses: Bus[] = [];
-  for (const b of normalized.parkedBuses) {
-    if (!isValidBus(b, bounds)) return null;
-    parkedBuses.push({ ...b });
-  }
-  const exitingVehicles: ExitingVehicle[] = [];
-  for (const ex of normalized.exitingVehicles) {
-    const ok = normalizeExitingVehicle(ex, bounds);
-    if (!ok) return null;
-    exitingVehicles.push(ok);
-  }
-  const roadVehicles: RoadVehicle[] = [];
-  for (const rv of normalized.roadVehicles) {
-    const ok = normalizeRoadVehicle(rv, bounds);
-    if (!ok) return null;
-    roadVehicles.push(ok);
-  }
-
   const ironman = Boolean(normalized.ironman);
   const minSlots = ironman ? Math.max(3, baseRoadSlots - 1) : baseRoadSlots;
   const maxAllowedSlots = ironman ? minSlots : baseRoadSlots + 2;
@@ -392,9 +376,9 @@ export function parseSavedRunState(
 
   return {
     cells,
-    parkedBuses,
-    exitingVehicles,
-    roadVehicles,
+    parkedBuses: normalized.parkedBuses,
+    exitingVehicles: normalized.exitingVehicles,
+    roadVehicles: normalized.roadVehicles,
     boosters: normalized.boosters,
     maxRoadSlots: Math.max(minSlots, Math.min(maxAllowedSlots, normalized.maxRoadSlots)),
     extraSlotsUsed: normalized.extraSlotsUsed,
@@ -412,80 +396,38 @@ export function parseSavedRunState(
   };
 }
 
+function countHiddenBuses(buses: readonly Bus[]): number {
+  let count = 0;
+  for (const b of buses) {
+    if (b.hidden) count++;
+  }
+  return count;
+}
+
 export function computeLevelParWraps(level: LevelDef): number {
   if (typeof level.parWraps === 'number' && Number.isFinite(level.parWraps)) {
     return Math.max(0, Math.floor(level.parWraps));
   }
-  return Math.max(1, Math.round(level.buses.length * 0.1));
+  return estimateLevelPar(
+    level.width * level.height,
+    level.buses.length,
+    level.config.maxDockSlots,
+    level.config.rows,
+    countHiddenBuses(level.buses)
+  ).parWraps;
 }
 
 export function computeLevelParTimeSec(level: LevelDef, initialGrains: number): number {
   if (typeof level.parTimeSec === 'number' && Number.isFinite(level.parTimeSec)) {
     return Math.max(10, Math.round(level.parTimeSec));
   }
-  const resScale = Math.max(1, (level.width * level.height) / (160 * 124));
-  const maxPopPerSec = Math.max(1, Math.round(17 * resScale)) * 120;
-  return Math.max(
-    15,
-    Math.round(initialGrains / Math.max(1, maxPopPerSec * 1.4) + level.buses.length * 1.5)
-  );
-}
-
-export interface SnapshotSource {
-  sandCells: Uint8Array;
-  sandShade: Int8Array;
-  parkedBuses: Bus[];
-  exitingVehicles: ExitingVehicle[];
-  roadVehicles: RoadVehicle[];
-  boosters: BoosterCounts;
-  maxRoadSlots: number;
-  extraSlotsUsed: number;
-  moves: number;
-  elapsedSeconds: number;
-  liftMode: boolean;
-  blockedTaps: number;
-  roadFullTaps: number;
-  roadWraps: number;
-  assists: RunAssists;
-  combo: number;
-  comboMax: number;
-  ironman: boolean;
-  parWraps: number;
-  parTimeSec: number;
-  dailyDate?: string;
-  boardKey?: string;
-  isBoardCleared: boolean;
-  hasWonCommitted: boolean;
-}
-
-export function buildGameSnapshot(src: SnapshotSource): GameSnapshot {
-  return {
-    sandCells: src.sandCells,
-    sandShade: src.sandShade,
-    parkedBuses: src.parkedBuses.map((b) => ({ ...b })),
-    exitingVehicles: src.exitingVehicles.map((e) => ({ ...e, bus: { ...e.bus } })),
-    roadVehicles: src.roadVehicles.map((v) => ({ ...v, bus: { ...v.bus } })),
-    boosters: { ...src.boosters },
-    maxRoadSlots: src.maxRoadSlots,
-    extraSlotsUsed: src.extraSlotsUsed,
-    moves: src.moves,
-    elapsedSeconds: src.elapsedSeconds,
-    liftMode: src.liftMode,
-    blockedTaps: src.blockedTaps,
-    roadFullTaps: src.roadFullTaps,
-    roadWraps: src.roadWraps,
-    assists: { ...src.assists },
-    medal: computeMedalTier(src.assists, src.blockedTaps),
-    combo: src.combo,
-    comboMax: src.comboMax,
-    ironman: src.ironman,
-    parWraps: src.parWraps,
-    parTimeSec: src.parTimeSec,
-    dailyDate: src.dailyDate,
-    boardKey: src.boardKey,
-    isBoardCleared: src.isBoardCleared,
-    hasWonCommitted: src.hasWonCommitted,
-  };
+  return estimateLevelPar(
+    initialGrains,
+    level.buses.length,
+    level.config.maxDockSlots,
+    level.config.rows,
+    countHiddenBuses(level.buses)
+  ).parTimeSec;
 }
 
 export function createUndoSnapshot(

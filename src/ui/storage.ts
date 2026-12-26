@@ -1,8 +1,7 @@
 import { isPlainObject, validateSavedRunState } from '../game/engineRunState';
-import { CAMPAIGN_LEVEL_COUNT } from '../game/levels';
+import { CAMPAIGN_LEVEL_COUNT, isValidCalendarDateKey } from '../game/levels';
 import {
   DAILY_LEVEL_ID_BASE,
-  DATE_KEY_RE,
   SAVE_SCHEMA_VERSION,
   type DailyBestEntry,
   type DailyStreakState,
@@ -69,13 +68,6 @@ export function getActiveDailyStreakCount(
   return streak.lastDate === todayKey || streak.lastDate === yesterdayKey ? streak.count : 0;
 }
 
-function isValidDailyDateKey(dateKey: string): boolean {
-  if (!DATE_KEY_RE.test(dateKey) || dateKey < '2026-01-01') return false;
-  const [y, m, d] = dateKey.split('-').map(Number);
-  const dt = new Date(Date.UTC(y!, m! - 1, d!));
-  return dt.getUTCFullYear() === y && dt.getUTCMonth() === m! - 1 && dt.getUTCDate() === d;
-}
-
 function computeInferredEndless(completedLevels: readonly number[]): number {
   return completedLevels.reduce(
     (m, id) => (id > CAMPAIGN_LEVEL_COUNT && id < DAILY_LEVEL_ID_BASE && id > m ? id : m),
@@ -135,7 +127,7 @@ function sanitizeDailyBestRecord(val: unknown): Record<string, DailyBestEntry> {
   const out: Record<string, DailyBestEntry> = {};
   if (!isPlainObject(val)) return out;
   for (const [dateKey, rawEntry] of Object.entries(val)) {
-    if (!isValidDailyDateKey(dateKey) || !isPlainObject(rawEntry)) continue;
+    if (!isValidCalendarDateKey(dateKey) || !isPlainObject(rawEntry)) continue;
     const score =
       typeof rawEntry.score === 'number' && Number.isFinite(rawEntry.score)
         ? Math.max(0, Math.min(MAX_SCORE, Math.round(rawEntry.score)))
@@ -166,7 +158,7 @@ function sanitizeDailyBestRecord(val: unknown): Record<string, DailyBestEntry> {
 
 function sanitizeDailyStreak(val: unknown): DailyStreakState | undefined {
   if (!isPlainObject(val)) return undefined;
-  if (typeof val.lastDate !== 'string' || !DATE_KEY_RE.test(val.lastDate)) return undefined;
+  if (typeof val.lastDate !== 'string' || !isValidCalendarDateKey(val.lastDate)) return undefined;
   if (typeof val.count !== 'number' || !Number.isInteger(val.count) || val.count < 0) {
     return undefined;
   }

@@ -18,6 +18,17 @@ export const DAILY_LEVEL_ID_BASE = 1_000_000;
 
 export const DATE_KEY_RE = /^\d{4}-\d{2}-\d{2}$/;
 
+export function isValidCalendarDateKey(dateKey: string): boolean {
+  if (!DATE_KEY_RE.test(dateKey) || dateKey < '2026-01-01') return false;
+  const [y, m, d] = dateKey.split('-').map(Number);
+  const dt = new Date(Date.UTC(y!, m! - 1, d!));
+  return (
+    dt.getUTCFullYear() === y &&
+    dt.getUTCMonth() === m! - 1 &&
+    dt.getUTCDate() === d
+  );
+}
+
 export type MedalTier = 'none' | 'bronze' | 'silver' | 'gold';
 
 export type BoardKey = string;
@@ -263,34 +274,6 @@ export interface BoosterCounts {
   lift: number;
   extraSlot: number;
   shuffle: number;
-}
-
-export interface GameSnapshot {
-  sandCells: Uint8Array;
-  sandShade: Int8Array;
-  parkedBuses: Bus[];
-  exitingVehicles: ExitingVehicle[];
-  roadVehicles: RoadVehicle[];
-  boosters: BoosterCounts;
-  maxRoadSlots: number;
-  extraSlotsUsed: number;
-  moves: number;
-  elapsedSeconds: number;
-  liftMode: boolean;
-  blockedTaps: number;
-  roadFullTaps: number;
-  roadWraps: number;
-  assists: RunAssists;
-  medal: MedalTier;
-  combo: number;
-  comboMax: number;
-  ironman: boolean;
-  parWraps: number;
-  parTimeSec: number;
-  dailyDate?: string;
-  boardKey?: BoardKey;
-  isBoardCleared: boolean;
-  hasWonCommitted: boolean;
 }
 
 export interface SavedRunState {
