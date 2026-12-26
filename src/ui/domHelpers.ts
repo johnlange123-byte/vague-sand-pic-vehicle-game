@@ -77,12 +77,6 @@ export function formatMedalLabel(medal: MedalTier): string {
   return 'Clear';
 }
 
-export function formatMedalShort(medal: string): string {
-  if (medal === 'gold') return 'G';
-  if (medal === 'silver') return 'S';
-  return 'B';
-}
-
 export function formatLevelTitle(level: LevelDef): string {
   if (level.dailyDate) return `Daily · ${level.dailyDate}`;
   return level.isCustom ? level.name : `Level ${level.id} · ${level.name}`;

@@ -375,3 +375,40 @@
   border-color: #165e39;
   color: var(--accent-ink);
 }
+
+@media (max-width: 360px) {
+  .top-bar {
+    padding: 0 8px;
+    gap: 6px;
+  }
+
+  .level-trigger {
+    padding: 0 8px;
+    font-size: 12.5px;
+  }
+
+  .progress-pill {
+    padding: 0 8px;
+    gap: 4px;
+  }
+
+  .booster-bar {
+    padding: 6px 8px 10px;
+    gap: 6px;
+  }
+}
+
+@media (max-height: 540px) {
+  .top-bar {
+    height: 44px;
+  }
+
+  .booster-bar {
+    height: 56px;
+    padding: 4px 10px 6px;
+  }
+
+  .booster-btn {
+    height: 44px;
+  }
+}

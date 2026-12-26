@@ -68,7 +68,7 @@ export function buildAppShellHtml(campaignLevelCount: number): string {
       <div class="menu-top">
         <div class="menu-brand">
           <div class="menu-brand-row">
-            <img class="menu-brand-mark" src="./icon.svg" alt="" width="24" height="24" />
+            <img class="menu-brand-mark" src="./icon.svg" alt="" width="28" height="28" />
             <h1 class="menu-title">Sand Pic</h1>
           </div>
           <p class="menu-tagline">Vague falling-sand traffic puzzle</p>
