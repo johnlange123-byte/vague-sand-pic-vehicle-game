@@ -68,7 +68,7 @@ export class SandGrid {
       initVisuals: this.initVisuals,
       tickCount: this.tickCount,
       minSandY: this.minSandY,
-      nextRand: () => this.nextRand(),
+      rngState: this.rngState,
     };
 
     if (initialCells) {
@@ -78,13 +78,6 @@ export class SandGrid {
     if (initVisuals) {
       this.initShade();
     }
-  }
-
-  private nextRand(): number {
-    let t = (this.rngState += 0x6d2b79f5);
-    t = Math.imul(t ^ (t >>> 15), t | 1);
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   }
 
   private initShade(): void {
@@ -242,9 +235,11 @@ export class SandGrid {
   stepPhysics(substeps = 2, visual = this.initVisuals): number {
     this._stepState.tickCount = this.tickCount;
     this._stepState.minSandY = this.minSandY;
+    this._stepState.rngState = this.rngState;
     const totalMoved = stepSandPhysics(this._stepState, substeps, visual);
     this.tickCount = this._stepState.tickCount;
     this.minSandY = this._stepState.minSandY;
+    this.rngState = this._stepState.rngState >>> 0 || 1;
     if (totalMoved > 0) {
       this.renderDirty = true;
       this.dirtyColSpan[0] = 0;
@@ -262,7 +257,7 @@ export class SandGrid {
     initVisuals: boolean;
     tickCount: number;
     minSandY: number;
-    nextRand: () => number;
+    rngState: number;
   };
 
   /**

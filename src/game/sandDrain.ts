@@ -197,7 +197,7 @@ export function popReachableGrainsNearXIntoGrid(
       if (cells[idx] === color) {
         const normDx = Math.abs(x - centerX) * invRadius;
         // Crisp parabolic suction funnel: carves a defined trench centered over the hopper while keeping the floor lip clean
-        const score = rowFromFloor * 11.4 + normDx * 2.3 + normDx * normDx * 6.5;
+        const score = rowFromFloor * 11.0 + normDx * 2.0 + normDx * normDx * 5.6;
         candIdx[candCount] = idx;
         candScore[candCount] = score;
         candCount++;

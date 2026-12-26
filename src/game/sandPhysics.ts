@@ -6,7 +6,14 @@ export interface SandStepState {
   initVisuals: boolean;
   tickCount: number;
   minSandY: number;
-  nextRand: () => number;
+  rngState: number;
+}
+
+function nextStepRand(state: SandStepState): number {
+  let t = (state.rngState += 0x6d2b79f5);
+  t = Math.imul(t ^ (t >>> 15), t | 1);
+  t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+  return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
 }
 
 function swapSandCells(
@@ -27,18 +34,18 @@ function swapSandCells(
   shade[b] = tmpShade;
 
   // Zero-mean quartz facet rotation on rolling grains (alive sparkle without bright diagonal streaks)
-  if (tumbleFacet && cells[b] !== 0 && state.nextRand() < 0.30) {
-    const nudge = state.nextRand() < 0.5 ? 6 : -6;
+  if (tumbleFacet && cells[b] !== 0 && nextStepRand(state) < 0.30) {
+    const nudge = nextStepRand(state) < 0.5 ? 6 : -6;
     const nextShade = shade[b]! + nudge;
     shade[b] = nextShade < -34 ? -34 : nextShade > 34 ? 34 : nextShade;
   }
 }
 
 function computeStickySlideProb(cling: number, boundaryFriction: boolean): number {
-  if (cling >= 3) return 0.64;
-  if (cling === 2) return boundaryFriction ? 0.66 : 0.80;
-  if (cling === 1) return boundaryFriction ? 0.80 : 0.92;
-  return boundaryFriction ? 0.90 : 0.98;
+  if (cling >= 3) return 0.72;
+  if (cling === 2) return boundaryFriction ? 0.76 : 0.86;
+  if (cling === 1) return boundaryFriction ? 0.88 : 0.95;
+  return boundaryFriction ? 0.94 : 0.99;
 }
 
 /**
@@ -131,14 +138,14 @@ export function stepSandPhysics(
                   const rightMatch =
                     cells[belowIdx + 1] === c || (y + 2 < h && cells[belowIdx + w + 2] === c);
                   if (leftMatch && !rightMatch) {
-                    goLeft = state.nextRand() < 0.88;
+                    goLeft = nextStepRand(state) < 0.88;
                   } else if (rightMatch && !leftMatch) {
-                    goLeft = state.nextRand() >= 0.88;
+                    goLeft = nextStepRand(state) >= 0.88;
                   } else {
-                    goLeft = state.nextRand() < 0.5;
+                    goLeft = nextStepRand(state) < 0.5;
                   }
                 } else {
-                  goLeft = state.nextRand() < 0.5;
+                  goLeft = nextStepRand(state) < 0.5;
                 }
               } else {
                 goLeft = rollLeft;
@@ -161,7 +168,7 @@ export function stepSandPhysics(
 
         if (!trackVisual) {
           if (canLeft && canRight) {
-            const targetIdx = belowIdx + (state.nextRand() < 0.5 ? -1 : 1);
+            const targetIdx = belowIdx + (nextStepRand(state) < 0.5 ? -1 : 1);
             swapSandCells(state, idx, targetIdx, false);
             moved++;
           } else if (canLeft) {
@@ -204,13 +211,13 @@ export function stepSandPhysics(
             } else if (rightMatch && !leftMatch) {
               goLeft = false;
             } else {
-              goLeft = state.nextRand() < 0.5;
+              goLeft = nextStepRand(state) < 0.5;
             }
           } else {
-            goLeft = state.nextRand() < 0.5;
+            goLeft = nextStepRand(state) < 0.5;
           }
           const targetIdx = belowIdx + (goLeft ? -1 : 1);
-          if (!trackVisual || state.nextRand() < slideProb) {
+          if (!trackVisual || nextStepRand(state) < slideProb) {
             swapSandCells(state, idx, targetIdx, trackVisual);
             moved++;
           } else if (deferredFrom < 0) {
@@ -220,7 +227,7 @@ export function stepSandPhysics(
         } else if (canLeft) {
           const slideProb = computeStickySlideProb(clingLeft, boundaryFriction);
           const targetIdx = belowIdx - 1;
-          if (!trackVisual || state.nextRand() < slideProb) {
+          if (!trackVisual || nextStepRand(state) < slideProb) {
             swapSandCells(state, idx, targetIdx, trackVisual);
             moved++;
           } else if (deferredFrom < 0) {
@@ -230,7 +237,7 @@ export function stepSandPhysics(
         } else if (canRight) {
           const slideProb = computeStickySlideProb(clingRight, boundaryFriction);
           const targetIdx = belowIdx + 1;
-          if (!trackVisual || state.nextRand() < slideProb) {
+          if (!trackVisual || nextStepRand(state) < slideProb) {
             swapSandCells(state, idx, targetIdx, trackVisual);
             moved++;
           } else if (deferredFrom < 0) {
