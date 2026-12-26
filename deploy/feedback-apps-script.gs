@@ -64,17 +64,17 @@ function doPost(e) {
 
   try {
     var cache = CacheService.getScriptCache();
+    var dedupeKey = 'dup_' + category + '_' + message.slice(0, 80);
+    if (cache.get(dedupeKey)) {
+      return jsonResponse({ ok: false, error: 'duplicate' });
+    }
+
     var minuteBucket = 'fb_' + Math.floor(Date.now() / 60000);
     var count = Number(cache.get(minuteBucket) || '0');
     if (count >= MAX_REQUESTS_PER_MIN) {
       return jsonResponse({ ok: false, error: 'rate_limited' });
     }
     cache.put(minuteBucket, String(count + 1), 120);
-
-    var dedupeKey = 'dup_' + category + '_' + message.slice(0, 80);
-    if (cache.get(dedupeKey)) {
-      return jsonResponse({ ok: false, error: 'duplicate' });
-    }
     cache.put(dedupeKey, '1', 30);
 
     var ss = SpreadsheetApp.getActiveSpreadsheet();

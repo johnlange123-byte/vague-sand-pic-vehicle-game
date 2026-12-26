@@ -7,15 +7,27 @@ import json
 import mimetypes
 import os
 import sys
+import threading
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
-HOST = os.environ.get("HOST", "0.0.0.0")
+HOST = os.environ.get("HOST", "127.0.0.1")
 PORT = int(os.environ.get("PORT", "8097"))
+MAX_CONCURRENT_REQUESTS = max(1, int(os.environ.get("MAX_CONCURRENT_REQUESTS", "32")))
 DIST_DIR = Path(__file__).resolve().parent / "dist"
 DIST_ROOT = DIST_DIR.resolve(strict=False)
 HEALTH_PAYLOAD = json.dumps({"ok": True, "service": "vspvg"}).encode("utf-8")
+BUSY_RESPONSE = (
+    b"HTTP/1.1 503 Service Unavailable\r\n"
+    b"Content-Type: text/plain; charset=utf-8\r\n"
+    b"Content-Length: 19\r\n"
+    b"Retry-After: 1\r\n"
+    b"X-Content-Type-Options: nosniff\r\n"
+    b"Connection: close\r\n"
+    b"\r\n"
+    b"Service Unavailable"
+)
 
 CSP_POLICY = (
     "default-src 'self'; "
@@ -42,29 +54,85 @@ mimetypes.add_type("font/woff2", ".woff2")
 class BoundedPwaServer(ThreadingHTTPServer):
     daemon_threads = True
     allow_reuse_address = True
+    request_queue_size = 16
+
+    def __init__(
+        self,
+        server_address,
+        RequestHandlerClass,
+        bind_and_activate: bool = True,
+        max_concurrent_requests: int = MAX_CONCURRENT_REQUESTS,
+    ) -> None:
+        self.max_concurrent_requests = max(1, int(max_concurrent_requests))
+        self._request_semaphore = threading.BoundedSemaphore(self.max_concurrent_requests)
+        super().__init__(
+            server_address,
+            RequestHandlerClass,
+            bind_and_activate=bind_and_activate,
+        )
+
+    def process_request(self, request, client_address) -> None:
+        if not self._request_semaphore.acquire(blocking=False):
+            try:
+                request.settimeout(0.25)
+                request.sendall(BUSY_RESPONSE)
+            except OSError:
+                pass
+            finally:
+                self.shutdown_request(request)
+            return
+        try:
+            super().process_request(request, client_address)
+        except BaseException:
+            self._request_semaphore.release()
+            raise
+
+    def process_request_thread(self, request, client_address) -> None:
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self._request_semaphore.release()
 
 
 class StaticPwaHandler(SimpleHTTPRequestHandler):
     timeout = 15
 
     def __init__(self, *args, **kwargs) -> None:
-        super().__init__(*args, directory=str(DIST_DIR), **kwargs)
+        kwargs.setdefault("directory", str(DIST_DIR))
+        super().__init__(*args, **kwargs)
+
+    def _raw_request_target(self) -> str:
+        requestline = getattr(self, "requestline", "") or ""
+        parts = requestline.split()
+        if len(parts) >= 2:
+            return parts[1]
+        return self.path
 
     def _clean_path(self) -> str:
         return urlsplit(self.path).path
 
-    def _is_safe_path(self, clean_path: str) -> bool:
-        rel = unquote(clean_path).lstrip("/")
+    def _is_safe_path(self, raw_path: str) -> bool:
+        if not raw_path.startswith("/") or raw_path.startswith("//"):
+            return False
+        parsed = urlsplit(raw_path)
+        if parsed.scheme or parsed.netloc:
+            return False
+        clean_path = parsed.path
+        if clean_path.startswith("//"):
+            return False
+        unquoted = unquote(clean_path)
+        if unquoted.startswith("//") or "\\" in unquoted or "\x00" in unquoted:
+            return False
+        rel = unquoted.lstrip("/")
         if not rel:
             return True
-        if "\\" in rel or "\x00" in rel:
-            return False
         parts = [p for p in rel.split("/") if p]
         if any(p.startswith(".") or p == ".." for p in parts):
             return False
         try:
-            resolved = (DIST_ROOT / "/".join(parts)).resolve(strict=False)
-            resolved.relative_to(DIST_ROOT)
+            root = Path(getattr(self, "directory", DIST_ROOT)).resolve(strict=False)
+            resolved = (root / "/".join(parts)).resolve(strict=False)
+            resolved.relative_to(root)
         except (OSError, ValueError):
             return False
         return True
@@ -81,8 +149,9 @@ class StaticPwaHandler(SimpleHTTPRequestHandler):
         self.send_error(403, "Directory listing disabled")
 
     def end_headers(self) -> None:
+        raw_target = self._raw_request_target()
         clean_path = self._clean_path()
-        if clean_path.startswith("/assets/"):
+        if self._is_safe_path(raw_target) and clean_path.startswith("/assets/"):
             self.send_header("Cache-Control", "public, max-age=31536000, immutable")
         else:
             self.send_header("Cache-Control", "no-cache")
@@ -93,22 +162,22 @@ class StaticPwaHandler(SimpleHTTPRequestHandler):
         super().end_headers()
 
     def do_GET(self) -> None:
+        if not self._is_safe_path(self._raw_request_target()) or not self._is_safe_path(self.path):
+            self.send_error(403, "Forbidden")
+            return
         clean_path = self._clean_path()
         if clean_path == "/health":
             self._send_health(head_only=False)
             return
-        if not self._is_safe_path(clean_path):
-            self.send_error(403, "Forbidden")
-            return
         super().do_GET()
 
     def do_HEAD(self) -> None:
+        if not self._is_safe_path(self._raw_request_target()) or not self._is_safe_path(self.path):
+            self.send_error(403, "Forbidden")
+            return
         clean_path = self._clean_path()
         if clean_path == "/health":
             self._send_health(head_only=True)
-            return
-        if not self._is_safe_path(clean_path):
-            self.send_error(403, "Forbidden")
             return
         super().do_HEAD()
 

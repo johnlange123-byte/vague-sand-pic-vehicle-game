@@ -6,6 +6,7 @@ After=network.target
 Type=simple
 User=__USER__
 WorkingDirectory=__WORKDIR__
+Environment=HOST=127.0.0.1
 Environment=PORT=__PORT__
 Environment=PYTHONDONTWRITEBYTECODE=1
 ExecStart=/usr/bin/python3 __WORKDIR__/server.py
@@ -15,6 +16,9 @@ NoNewPrivileges=true
 PrivateTmp=true
 ProtectSystem=strict
 ProtectHome=read-only
+TasksMax=64
+MemoryMax=128M
+LimitNOFILE=256
 
 [Install]
 WantedBy=multi-user.target

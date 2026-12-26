@@ -84,14 +84,14 @@ $ServiceContent = (Get-Content -Raw "$RootDir\deploy\vspvg.service") `
 $TempService = Join-Path $env:TEMP "$ServiceName.rendered"
 [System.IO.File]::WriteAllText($TempService, ($ServiceContent -replace "`r`n", "`n"))
 try {
-  scp $TempService "${SshHost}:/tmp/$ServiceName"
+  scp $TempService "${SshHost}:${RemoteDir}/${ServiceName}.new"
   if ($LASTEXITCODE -ne 0) { throw 'Failed to upload systemd unit.' }
 } finally {
   Remove-Item -Force -ErrorAction SilentlyContinue $TempService
 }
 
 Write-Host "[4/5] Atomically swapping dist/, restarting $ServiceName, and exposing Tailscale :$TailscaleHttpsPort..."
-$InstallCmd = "set -e; test -f '$RemoteDir/dist.new/index.html'; rm -rf '$RemoteDir/dist.old'; if [ -d '$RemoteDir/dist' ]; then mv '$RemoteDir/dist' '$RemoteDir/dist.old'; fi; mv '$RemoteDir/dist.new' '$RemoteDir/dist'; rm -rf '$RemoteDir/dist.old'; tr -d '\r' < '$RemoteDir/server.py.new' > '$RemoteDir/server.py.tmp' && mv '$RemoteDir/server.py.tmp' '$RemoteDir/server.py' && rm -f '$RemoteDir/server.py.new' && chmod +x '$RemoteDir/server.py' && sudo mv '/tmp/$ServiceName' '/etc/systemd/system/$ServiceName' && sudo systemctl daemon-reload && sudo systemctl enable --now '$ServiceName' && sudo systemctl restart '$ServiceName' && sudo tailscale serve --bg --https=$TailscaleHttpsPort http://127.0.0.1:$Port"
+$InstallCmd = "set -e; test -f '$RemoteDir/dist.new/index.html'; rm -rf '$RemoteDir/dist.old'; if [ -d '$RemoteDir/dist' ]; then mv '$RemoteDir/dist' '$RemoteDir/dist.old'; fi; mv '$RemoteDir/dist.new' '$RemoteDir/dist'; rm -rf '$RemoteDir/dist.old'; tr -d '\r' < '$RemoteDir/server.py.new' > '$RemoteDir/server.py.tmp' && mv '$RemoteDir/server.py.tmp' '$RemoteDir/server.py' && rm -f '$RemoteDir/server.py.new' && chmod +x '$RemoteDir/server.py' && sudo mv '${RemoteDir}/${ServiceName}.new' '/etc/systemd/system/$ServiceName' && sudo chown root:root '/etc/systemd/system/$ServiceName' && sudo chmod 0644 '/etc/systemd/system/$ServiceName' && sudo systemctl daemon-reload && sudo systemctl enable --now '$ServiceName' && sudo systemctl restart '$ServiceName' && sudo tailscale serve --bg --https=$TailscaleHttpsPort http://127.0.0.1:$Port"
 ssh $SshHost $InstallCmd
 if ($LASTEXITCODE -ne 0) {
   throw "Failed to activate $ServiceName or Tailscale Serve on :$TailscaleHttpsPort."

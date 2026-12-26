@@ -22,6 +22,49 @@ import {
 } from './feedback';
 import { ICONS } from './icons';
 
+export const MAX_PHOTO_IMPORT_BYTES = 20 * 1024 * 1024;
+
+export interface PhotoImportFileLike {
+  name: string;
+  type: string;
+  size: number;
+}
+
+export type PhotoImportValidationResult =
+  | { ok: true }
+  | { ok: false; reason: 'svg' | 'too_large' | 'unsupported_type'; message: string };
+
+export function validatePhotoImportFile(file: PhotoImportFileLike): PhotoImportValidationResult {
+  const name = (file.name || '').trim();
+  const mime = (file.type || '').trim().toLowerCase().split(';')[0]!.trim();
+
+  if (mime === 'image/svg+xml' || mime === 'image/svg' || /\.svgz?$/i.test(name)) {
+    return {
+      ok: false,
+      reason: 'svg',
+      message: 'SVG files are not supported — choose a PNG, JPEG, or WebP image',
+    };
+  }
+
+  if (mime && !mime.startsWith('image/')) {
+    return {
+      ok: false,
+      reason: 'unsupported_type',
+      message: 'Please choose an image file (PNG, JPEG, or WebP)',
+    };
+  }
+
+  if (!Number.isFinite(file.size) || file.size < 0 || file.size > MAX_PHOTO_IMPORT_BYTES) {
+    return {
+      ok: false,
+      reason: 'too_large',
+      message: 'Image is too large (max 20 MB)',
+    };
+  }
+
+  return { ok: true };
+}
+
 export interface UtilityModalsDeps {
   engine: GameEngine;
   haptics: HapticsEngine;
@@ -179,6 +222,12 @@ export function createUtilityModalsController(deps: UtilityModalsDeps) {
   photoFileInput.addEventListener('change', () => {
     const file = photoFileInput.files?.[0];
     if (!file) return;
+    const validation = validatePhotoImportFile(file);
+    if (!validation.ok) {
+      photoFileInput.value = '';
+      deps.showToast(validation.message);
+      return;
+    }
     photoName = file.name.replace(/\.[^.]+$/, '').slice(0, 20) || 'Custom Photo';
     const url = URL.createObjectURL(file);
     const img = new Image();
