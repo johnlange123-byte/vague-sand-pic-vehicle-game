@@ -13,7 +13,7 @@ See [ARCHITECTURE.md](ARCHITECTURE.md) for the full module catalog. Note: Wave 3
 5. **Provable 0-booster solvability:** Every campaign stage (`1..81`), Endless stage (`82+`), Daily Seed, and custom photo stage must satisfy exact capacity-to-grain equality, `car <= pickup <= bus` bands, and pass `verifyLevelSolvable(..., maxDockSlots)`.
 6. **Relative PWA asset paths:** Keep Vite `base: './'` and relative `./` paths in HTML, manifest, and `sw.js` so GitHub Pages subpath hosting and root hosting both work identically.
 7. **Self-hosting isolation:** Never call `tailscale serve reset` or modify unrelated co-hosted services. Keep hostnames/credentials in gitignored `.deploy.local.json`. Never expose the Beelink to public untrusted leaderboard writes.
-8. **Full-engine fixed `120Hz` parity & mid-pull visual checks:** Keep the entire simulation (drain, sand, road, exits, smoothers, particles) on the fixed `120Hz` accumulator (`60Hz`/`120Hz`/`144Hz` exact parity), keep Mullins diffusion same-color only, and verify sand/renderer edits with mid-pull `390×844` screenshots.
+8. **Full-engine fixed `120Hz` parity & mid-pull visual checks:** Keep the entire simulation (drain, sand, road, exits, smoothers, particles) on the fixed `120Hz` accumulator (`60Hz`/`120Hz`/`144Hz` exact parity), keep Mullins diffusion same-color only, verify sand/renderer edits with mid-pull `390×844` screenshots, and split heavy `120Hz` campaign replay tests per stage with periodic `setTimeout(0)` yields so 2-vCPU GitHub Actions runners don't starve Vitest worker RPC or time out Pages deploys.
 
 ## Standard Verification Loop
 ```powershell
