@@ -6,8 +6,10 @@ from __future__ import annotations
 import json
 import mimetypes
 import os
+import socket
 import sys
 import threading
+import time
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
@@ -74,12 +76,27 @@ class BoundedPwaServer(ThreadingHTTPServer):
     def process_request(self, request, client_address) -> None:
         if not self._request_semaphore.acquire(blocking=False):
             try:
-                request.settimeout(0.25)
+                request.settimeout(0.05)
+                try:
+                    request.recv(4096)
+                except (OSError, TimeoutError):
+                    pass
                 request.sendall(BUSY_RESPONSE)
+                try:
+                    request.shutdown(socket.SHUT_WR)
+                except OSError:
+                    pass
+                deadline = time.monotonic() + 0.05
+                while time.monotonic() < deadline:
+                    try:
+                        if not request.recv(4096):
+                            break
+                    except (OSError, TimeoutError):
+                        break
             except OSError:
                 pass
             finally:
-                self.shutdown_request(request)
+                self.close_request(request)
             return
         try:
             super().process_request(request, client_address)

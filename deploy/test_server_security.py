@@ -11,6 +11,8 @@ import sys
 import tempfile
 import threading
 import unittest
+import urllib.error
+import urllib.request
 from pathlib import Path
 
 DEPLOY_DIR = Path(__file__).resolve().parent
@@ -235,6 +237,13 @@ class ServerSecurityTests(unittest.TestCase):
                 self.assertTrue(two_entered.wait(timeout=3.0), "Two slow handlers did not enter concurrently")
 
                 # 3rd concurrent request while semaphore (2) is full must fail fast with 503
+                # Repeat burst with urllib to catch TCP RST races when client request bytes remain unread
+                for _ in range(40):
+                    with self.assertRaises(urllib.error.HTTPError) as ctx:
+                        urllib.request.urlopen(f"http://{host}:{port}/health", timeout=1.5)
+                    self.assertEqual(ctx.exception.code, 503)
+                    ctx.exception.close()
+
                 status_3, _, _ = send_raw_http(
                     host,
                     port,
