@@ -566,4 +566,55 @@ describe('Road spacing, exits, layout bounds, and speed-up', () => {
     }
   });
 
+  it('prioritizes exact-cell hits over earlier neighbor 4px halos in hitTestParkedBus', () => {
+    const mkCtx = () =>
+      new Proxy(
+        {
+          createImageData: (w: number, h: number) => ({
+            data: new Uint8ClampedArray(w * h * 4),
+            width: w,
+            height: h,
+          }),
+          createLinearGradient: () => ({ addColorStop: () => {} }),
+          createRadialGradient: () => ({ addColorStop: () => {} }),
+          createPattern: () => ({}),
+          measureText: () => ({ width: 0 }),
+          imageSmoothingEnabled: true,
+          imageSmoothingQuality: 'high',
+        },
+        { get: (o, k) => (k in o ? o[k as keyof typeof o] : () => {}) }
+      ) as unknown as CanvasRenderingContext2D;
+
+    const origDocument = (globalThis as { document?: unknown }).document;
+    (globalThis as { document?: unknown }).document = {
+      createElement: () => ({ width: 0, height: 0, getContext: () => mkCtx() }),
+    };
+    try {
+      const lv = getLevel(81);
+      const customLv = {
+        ...lv,
+        config: { cols: 6, rows: 4, colorCount: 2, maxDockSlots: 5 },
+        buses: [
+          { id: 'left_car', x: 0, y: 0, length: 2 as const, dir: 'E' as const, color: 1, capacity: 100, kind: 'car' as const },
+          { id: 'right_car', x: 2, y: 0, length: 2 as const, dir: 'E' as const, color: 2, capacity: 100, kind: 'car' as const },
+        ],
+      };
+      const eng = new GameEngine(customLv, new HapticsEngine(false));
+      const renderer = new GameRenderer();
+      renderer.render(mkCtx(), 390, 724, 1, eng, 0);
+      const layout = renderer.getLayout()!;
+
+      // Tap 1px inside right_car's left edge (well within left_car's 4px halo!)
+      const tapX = layout.lotGridOrigin.x + 2 * layout.cellSize + 1;
+      const tapY = layout.lotGridOrigin.y + 0.5 * layout.cellSize;
+      expect(renderer.hitTestParkedBus(eng, tapX, tapY)?.id).toBe('right_car');
+
+      // Tap 2px outside left_car's outer left edge (padding fallback still catches it)
+      const edgeTapX = layout.lotGridOrigin.x - 2;
+      expect(renderer.hitTestParkedBus(eng, edgeTapX, tapY)?.id).toBe('left_car');
+    } finally {
+      (globalThis as { document?: unknown }).document = origDocument;
+    }
+  });
+
 });

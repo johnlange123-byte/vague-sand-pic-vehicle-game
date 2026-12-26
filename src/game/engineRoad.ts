@@ -14,7 +14,7 @@ import {
   swapPop,
 } from './engineScoring';
 import type { HapticsEngine } from './haptics';
-import { checkBusPath } from './parkingLot';
+import { areAllBusesBlocked } from './parkingLot';
 import type { SandGrid } from './sandGrid';
 import type { Bus, GameStatus, RoadVehicle, RunAssists } from './types';
 
@@ -330,29 +330,27 @@ export function evaluateWinAndGridlock(
     }
   }
 
-  let allParkedBlocked = false;
-  if (!noParkedLeft && !roadIsFull && !anyRoadMatches && !anyPopped && ctx.exitingVehicles.length === 0) {
-    const { cols, rows } = ctx.level.config;
-    allParkedBlocked = ctx.parkedBuses.every(
-      (b) => !checkBusPath(b, ctx.parkedBuses, cols, rows).unblocked
-    );
-  }
-
-  if (
+  const idleReady =
     ctx.exitingVehicles.length === 0 &&
     !anyCompletedExiting &&
     !anyPopped &&
     ctx.particles.length === 0 &&
     ctx.sand.lastMovedCount === 0 &&
-    !anyRoadMatches &&
-    (roadIsFull || noParkedLeft || allParkedBlocked)
-  ) {
-    ctx.idleSettleTimer += dt;
-    if (ctx.idleSettleTimer >= 0.55) {
-      ctx.status = 'gridlocked';
-      ctx.haptics.queueEvent('gridlock');
+    !anyRoadMatches;
+
+  if (idleReady) {
+    const blockedOrFull =
+      roadIsFull ||
+      noParkedLeft ||
+      areAllBusesBlocked(ctx.parkedBuses, ctx.level.config.cols, ctx.level.config.rows);
+    if (blockedOrFull) {
+      ctx.idleSettleTimer += dt;
+      if (ctx.idleSettleTimer >= 0.55) {
+        ctx.status = 'gridlocked';
+        ctx.haptics.queueEvent('gridlock');
+      }
+      return;
     }
-  } else {
-    ctx.idleSettleTimer = 0;
   }
+  ctx.idleSettleTimer = 0;
 }

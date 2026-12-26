@@ -1,7 +1,7 @@
 import type { GameEngine } from './engine';
 import { drawExitingVehicles, drawParkingLot, type LotAnimMaps } from './lotDraw';
 import { getColorDef } from './palette';
-import { checkBusPath } from './parkingLot';
+import { buildOccupancyGrid, isRayClearInGrid } from './parkingLot';
 import { drawCelebrationParticles, drawExhaustPuffs, drawSandPourStreams } from './pourFx';
 import { createAsphaltPattern, drawRoadBadges, drawRoadPill, drawRoadZone } from './roadDraw';
 import { renderSandPreview, writeMineralSandPixels } from './sandShader';
@@ -92,8 +92,9 @@ export class GameRenderer {
     if (sig === this.lastPathSig) return;
     this.lastPathSig = sig;
     this.animMaps.unblocked.clear();
+    const grid = buildOccupancyGrid(buses, cols, rows);
     for (const bus of buses) {
-      this.animMaps.unblocked.set(bus.id, checkBusPath(bus, buses, cols, rows).unblocked);
+      this.animMaps.unblocked.set(bus.id, isRayClearInGrid(bus, grid, cols, rows));
     }
   }
 
@@ -124,6 +125,22 @@ export class GameRenderer {
     const { lotGridOrigin, cellSize } = layout;
     const hitPad = 4;
 
+    // Pass 1: exact cell-bounds hit so adjacent neighbors' touch padding never steals a direct tap
+    for (const bus of engine.parkedBuses) {
+      const vertical = bus.dir === 'N' || bus.dir === 'S';
+      const bx = lotGridOrigin.x + bus.x * cellSize;
+      const by = lotGridOrigin.y + bus.y * cellSize;
+      const bw = (vertical ? 1 : bus.length) * cellSize;
+      const bh = (vertical ? bus.length : 1) * cellSize;
+
+      if (cssX >= bx && cssX <= bx + bw && cssY >= by && cssY <= by + bh) {
+        return bus;
+      }
+    }
+
+    // Pass 2: forgiving outer-gutter fallback, picking the closest vehicle center
+    let best: Bus | null = null;
+    let bestDistSq = Infinity;
     for (const bus of engine.parkedBuses) {
       const vertical = bus.dir === 'N' || bus.dir === 'S';
       const bx = lotGridOrigin.x + bus.x * cellSize;
@@ -137,10 +154,16 @@ export class GameRenderer {
         cssY >= by - hitPad &&
         cssY <= by + bh + hitPad
       ) {
-        return bus;
+        const cx = bx + bw * 0.5;
+        const cy = by + bh * 0.5;
+        const dSq = (cssX - cx) * (cssX - cx) + (cssY - cy) * (cssY - cy);
+        if (dSq < bestDistSq) {
+          bestDistSq = dSq;
+          best = bus;
+        }
       }
     }
-    return null;
+    return best;
   }
 
   render(

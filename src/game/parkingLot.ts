@@ -264,6 +264,24 @@ export function findUnblockedIndices(
   return out;
 }
 
+/**
+ * Returns true when every bus in `buses` is blocked by another bus (single grid build + early exit).
+ */
+export function areAllBusesBlocked(
+  buses: readonly Bus[],
+  cols: number,
+  rows: number
+): boolean {
+  if (buses.length === 0) return false;
+  const grid = buildOccupancyGrid(buses, cols, rows);
+  for (let i = 0; i < buses.length; i++) {
+    if (isRayClearInGrid(buses[i]!, grid, cols, rows)) {
+      return false;
+    }
+  }
+  return true;
+}
+
 function shuffleTier<T>(items: T[], rand: () => number): void {
   for (let i = items.length - 1; i > 0; i--) {
     const j = Math.floor(rand() * (i + 1));
