@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { copyText, createRafScheduler } from '../../ui/domHelpers';
 import { decodeSaveCode, encodeSaveCode, getActiveDailyStreakCount, parseSaveData } from '../../ui/storage';
 import { computeNextDailyStreak } from '../../ui/winController';
+import { GameEngine } from '../engine';
 import {
   computeLevelParTimeSec,
   computeLevelParWraps,
@@ -365,5 +366,82 @@ describe('Inner-quality cleanup behavioral regressions', () => {
       })
     );
     expect(zeroParsed.dailyStreak).toBeUndefined();
+  });
+
+  it('keeps rAF ticking via stepWinFx while win flash and confetti animate behind modalWin', () => {
+    const engine = new GameEngine({
+      id: 99,
+      name: 'Win FX',
+      width: 40,
+      height: 40,
+      palette: [1],
+      sandCells: new Uint8Array(40 * 40),
+      buses: [],
+      config: { cols: 2, rows: 2, dockSlots: 4, vehicles: [] },
+      boardKey: 'test-win-fx',
+      chapter: 1,
+      stageInChapter: 1,
+    } as unknown as LevelDef);
+
+    // Seed win state as evaluateWinAndGridlock does when the last grain clears
+    engine.status = 'won';
+    engine.winFlashTimer = 0.55;
+    engine.celebrationParticles.push({
+      nx: 0.5,
+      ny: 0.36,
+      vx: 0.1,
+      vy: -0.2,
+      color: '#ff6b4a',
+      size: 6,
+      age: 0,
+      maxAge: 1.0,
+      rot: 0,
+      vrot: 2,
+      shape: 'confetti',
+    } as never);
+
+    expect(engine.hasActiveWinFx()).toBe(true);
+
+    const queue: Array<(ts: number) => void> = [];
+    const origRaf = globalThis.requestAnimationFrame;
+    const origCancel = globalThis.cancelAnimationFrame;
+    globalThis.requestAnimationFrame = ((cb: (ts: number) => void) => {
+      queue.push(cb);
+      return queue.length;
+    }) as typeof requestAnimationFrame;
+    globalThis.cancelAnimationFrame = vi.fn() as unknown as typeof cancelAnimationFrame;
+
+    try {
+      const modalWinHidden = false;
+      const shouldKeepTicking = () => !modalWinHidden && engine.hasActiveWinFx();
+      let now = 0;
+      const scheduler = createRafScheduler((ts) => {
+        if (shouldKeepTicking()) {
+          engine.stepWinFx(0.05);
+        }
+        void ts;
+        return shouldKeepTicking();
+      });
+
+      scheduler.schedule();
+      expect(scheduler.isScheduled()).toBe(true);
+
+      let frames = 0;
+      while (queue.length > 0 && frames < 40) {
+        frames++;
+        now += 50;
+        const cb = queue.shift()!;
+        cb(now);
+      }
+
+      expect(frames).toBeGreaterThan(1);
+      expect(engine.winFlashTimer).toBe(0);
+      expect(engine.celebrationParticles.length).toBe(0);
+      expect(engine.hasActiveWinFx()).toBe(false);
+      expect(scheduler.isScheduled()).toBe(false);
+    } finally {
+      globalThis.requestAnimationFrame = origRaf;
+      globalThis.cancelAnimationFrame = origCancel;
+    }
   });
 });

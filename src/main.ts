@@ -91,8 +91,22 @@ let lastTs = performance.now();
 
 const frameLoop = createRafScheduler(frame);
 
+function isWinFxModalOnly(): boolean {
+  return (
+    !menuOpen &&
+    !winCtrl.modalWin.hidden &&
+    winCtrl.modalGridlock.hidden &&
+    utilityCtrl.modalLevels.hidden &&
+    utilityCtrl.modalPhoto.hidden &&
+    scoresCtrl.modalScores.hidden &&
+    settingsCtrl.modalSettings.hidden &&
+    utilityCtrl.modalFeedback.hidden &&
+    engine.hasActiveWinFx()
+  );
+}
+
 function scheduleFrame(): void {
-  if ((menuOpen || anyModalOpen()) && !canvasDirty) return;
+  if ((menuOpen || anyModalOpen()) && !canvasDirty && !isWinFxModalOnly()) return;
   if (!frameLoop.isScheduled()) {
     if (!inFrame) lastTs = performance.now();
     frameLoop.schedule();
@@ -457,6 +471,10 @@ function frame(now: number): boolean {
         lastAutosaveMs = now;
         persistActiveRun();
       }
+    } else if (isWinFxModalOnly()) {
+      engine.stepWinFx(dt);
+      renderer.render(ctx!, cssW, cssH, dpr, engine, now, { colorblindMarks: Boolean(save.colorblindMarks) });
+      canvasDirty = false;
     } else if (canvasDirty) {
       renderer.render(ctx!, cssW, cssH, dpr, engine, now, { colorblindMarks: Boolean(save.colorblindMarks) });
       canvasDirty = false;
@@ -464,7 +482,7 @@ function frame(now: number): boolean {
   } finally {
     inFrame = false;
   }
-  return (!menuOpen && !anyModalOpen()) || canvasDirty;
+  return (!menuOpen && !anyModalOpen()) || isWinFxModalOnly() || canvasDirty;
 }
 
 settingsCtrl.syncSettingsUi();

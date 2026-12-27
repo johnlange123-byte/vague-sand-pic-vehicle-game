@@ -377,6 +377,27 @@ export class GameEngine {
     return this.simTickCount * SIM_DT * 1000;
   }
 
+  hasActiveWinFx(): boolean {
+    return (
+      this.winFlashTimer > 0 ||
+      this.celebrationParticles.length > 0 ||
+      this.completionFlashes.length > 0
+    );
+  }
+
+  stepWinFx(dtRaw: number): void {
+    const dt = Math.min(0.05, Math.max(0, dtRaw));
+    if (dt === 0) return;
+    this.simAccum = Math.min(MAX_SIM_STEPS * SIM_DT, this.simAccum + dt);
+    let steps = 0;
+    while (this.simAccum + 1e-6 >= SIM_DT && steps < MAX_SIM_STEPS) {
+      this.simAccum = Math.max(0, this.simAccum - SIM_DT);
+      updateEngineFxTimers(this, SIM_DT);
+      updateEngineParticles(this, SIM_DT);
+      steps++;
+    }
+  }
+
   /**
    * Advances the entire simulation on a strict fixed 120Hz step so 60Hz, 120Hz,
    * and 144Hz displays execute the exact same sequence of ticks (0% drift).
