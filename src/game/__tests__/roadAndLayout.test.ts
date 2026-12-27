@@ -617,4 +617,59 @@ describe('Road spacing, exits, layout bounds, and speed-up', () => {
     }
   });
 
+  it('selects the nearest vehicle bounding-box point in hitTestParkedBus Pass 2 for an outer-gutter tap 1px from a 3-cell bus', () => {
+    const mkCtx = () =>
+      new Proxy(
+        {
+          createImageData: (w: number, h: number) => ({
+            data: new Uint8ClampedArray(w * h * 4),
+            width: w,
+            height: h,
+          }),
+          createLinearGradient: () => ({ addColorStop: () => {} }),
+          createRadialGradient: () => ({ addColorStop: () => {} }),
+          createPattern: () => ({}),
+          measureText: () => ({ width: 0 }),
+          imageSmoothingEnabled: true,
+          imageSmoothingQuality: 'high',
+        },
+        { get: (o, k) => (k in o ? o[k as keyof typeof o] : () => {}) }
+      ) as unknown as CanvasRenderingContext2D;
+
+    const origDocument = (globalThis as { document?: unknown }).document;
+    (globalThis as { document?: unknown }).document = {
+      createElement: () => ({ width: 0, height: 0, getContext: () => mkCtx() }),
+    };
+    try {
+      const lv = getLevel(81);
+      const customLv = {
+        ...lv,
+        config: { cols: 6, rows: 5, colorCount: 2, maxDockSlots: 5 },
+        buses: [
+          { id: 'bus_3cell', x: 0, y: 0, length: 3 as const, dir: 'E' as const, color: 1, capacity: 150, kind: 'bus' as const },
+          { id: 'car_2cell', x: 3, y: 0, length: 2 as const, dir: 'E' as const, color: 2, capacity: 100, kind: 'car' as const },
+          { id: 'v_bus_3cell', x: 0, y: 1, length: 3 as const, dir: 'N' as const, color: 1, capacity: 150, kind: 'bus' as const },
+          { id: 'v_car_2cell', x: 0, y: 4, length: 2 as const, dir: 'E' as const, color: 2, capacity: 100, kind: 'car' as const },
+        ],
+      };
+      const eng = new GameEngine(customLv, new HapticsEngine(false));
+      const renderer = new GameRenderer();
+      renderer.render(mkCtx(), 390, 724, 1, eng, 0);
+      const layout = renderer.getLayout()!;
+
+      // Horizontal outer-gutter tap: 1px above bus_3cell near its right edge (within car_2cell's 4px pad too,
+      // and closer to car_2cell's center, yet strictly closer to bus_3cell's rect: dSq=1 vs dSq=2).
+      const horizTapX = layout.lotGridOrigin.x + 3 * layout.cellSize - 1;
+      const horizTapY = layout.lotGridOrigin.y - 1;
+      expect(renderer.hitTestParkedBus(eng, horizTapX, horizTapY)?.id).toBe('bus_3cell');
+
+      // Vertical outer-gutter tap: 1px left of v_bus_3cell near its bottom edge (dSq=1 vs dSq=2 to v_car_2cell).
+      const vertTapX = layout.lotGridOrigin.x - 1;
+      const vertTapY = layout.lotGridOrigin.y + 4 * layout.cellSize - 1;
+      expect(renderer.hitTestParkedBus(eng, vertTapX, vertTapY)?.id).toBe('v_bus_3cell');
+    } finally {
+      (globalThis as { document?: unknown }).document = origDocument;
+    }
+  });
+
 });

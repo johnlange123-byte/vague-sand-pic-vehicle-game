@@ -16,12 +16,12 @@ export function computeNextDailyStreak(
   todayKey: string
 ): DailyStreakState {
   const base = prevStreak ?? { count: 0, lastDate: '' };
-  if (dateKey !== todayKey || (base.lastDate && dateKey <= base.lastDate)) {
+  if (dateKey !== todayKey || (base.count > 0 && base.lastDate === dateKey)) {
     return base;
   }
   const yesterday = getPreviousUtcDateKey(dateKey);
   return {
-    count: base.lastDate === yesterday ? base.count + 1 : 1,
+    count: base.count > 0 && base.lastDate === yesterday ? base.count + 1 : 1,
     lastDate: dateKey,
   };
 }

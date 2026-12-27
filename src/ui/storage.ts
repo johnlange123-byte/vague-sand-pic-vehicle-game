@@ -159,7 +159,7 @@ function sanitizeDailyBestRecord(val: unknown): Record<string, DailyBestEntry> {
 function sanitizeDailyStreak(val: unknown): DailyStreakState | undefined {
   if (!isPlainObject(val)) return undefined;
   if (typeof val.lastDate !== 'string' || !isValidCalendarDateKey(val.lastDate)) return undefined;
-  if (typeof val.count !== 'number' || !Number.isInteger(val.count) || val.count < 0) {
+  if (typeof val.count !== 'number' || !Number.isInteger(val.count) || val.count <= 0) {
     return undefined;
   }
   return { count: val.count, lastDate: val.lastDate };

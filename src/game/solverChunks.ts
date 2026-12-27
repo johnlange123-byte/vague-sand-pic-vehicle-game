@@ -60,7 +60,7 @@ export interface DrainChunk {
   capacity: number;
 }
 
-interface ChunkPrefixCheckpoint {
+export interface ChunkPrefixCheckpoint {
   cells: Uint8Array;
   rem: Int32Array;
   docked: DockSimBus[];
@@ -351,7 +351,7 @@ function absorbTinyChunksSafe(
  * (and, if the last 8 chunks total `<5.3%` of board grains, lifts the thinnest tail chunk)
  * by shifting grains from preceding same-color donors using incremental prefix checkpoints.
  */
-function rebalanceTinyTailChunksSafe(
+export function rebalanceTinyTailChunksSafe(
   sandCells: Uint8Array,
   totalGrains: number,
   chunks: DrainChunk[],
@@ -374,7 +374,7 @@ function rebalanceTinyTailChunksSafe(
   );
   if (!hasSliver && computeTail8(chunks) >= minTail8Grains) return chunks;
 
-  let out = chunks.map((c) => ({ ...c }));
+  const out = chunks.map((c) => ({ ...c }));
   let dirtyFrom = checkpoints.length === 0 ? 0 : Math.max(0, (checkpoints.length - 1) * CP_STRIDE);
   let checksUsed = 0;
   const maxChecks = 28;
@@ -417,7 +417,8 @@ function rebalanceTinyTailChunksSafe(
         trial[j]!.capacity -= delta;
         trial[i]!.capacity += delta;
         if (isChunkOrderSolvableFromCheckpoint(trialSim, checkpoints, trial, j, maxDockSlots)) {
-          out = trial;
+          out[j]!.capacity -= delta;
+          out[i]!.capacity += delta;
           dirtyFrom = j;
           shifted = true;
           anyShifted = true;
@@ -427,17 +428,23 @@ function rebalanceTinyTailChunksSafe(
 
       if (!shifted && allowSlide && out[i]!.capacity < 305 && i - j >= 2 && checksUsed < maxChecks) {
         const slideDelta = min315Need > 0 ? min315Need : needForTarget;
-        const slidePositions = [Math.floor((j + i) / 2), Math.max(j + 1, i - 2)];
+        const midPos = Math.floor((j + i) / 2);
+        const nearPos = Math.max(j + 1, i - 2);
+        const slidePositions = midPos === nearPos ? [midPos] : [midPos, nearPos];
         for (const insertPos of slidePositions) {
           if (insertPos >= i || checksUsed >= maxChecks) continue;
           checksUsed++;
           const trial = out.map((c) => ({ ...c }));
           trial[j]!.capacity -= slideDelta;
-          const moved = { color: trial[i]!.color, capacity: trial[i]!.capacity + slideDelta };
+          const movedTrial = { color: trial[i]!.color, capacity: trial[i]!.capacity + slideDelta };
           trial.splice(i, 1);
-          trial.splice(insertPos, 0, moved);
+          trial.splice(insertPos, 0, movedTrial);
           if (isChunkOrderSolvableFromCheckpoint(trialSim, checkpoints, trial, j, maxDockSlots)) {
-            out = trial;
+            out[j]!.capacity -= slideDelta;
+            const moved = out[i]!;
+            moved.capacity += slideDelta;
+            out.splice(i, 1);
+            out.splice(insertPos, 0, moved);
             dirtyFrom = j;
             return true;
           }

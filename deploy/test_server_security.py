@@ -10,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unittest
 import urllib.error
 import urllib.request
@@ -30,7 +31,7 @@ def load_server_module():
     return module
 
 
-def send_raw_http(host: str, port: int, raw_request: bytes, timeout: float = 3.0) -> tuple[int, dict[str, str], bytes]:
+def send_raw_bytes(host: str, port: int, raw_request: bytes, timeout: float = 3.0) -> bytes:
     with socket.create_connection((host, port), timeout=timeout) as sock:
         sock.settimeout(timeout)
         sock.sendall(raw_request)
@@ -38,12 +39,16 @@ def send_raw_http(host: str, port: int, raw_request: bytes, timeout: float = 3.0
         while True:
             try:
                 data = sock.recv(4096)
-            except socket.timeout:
+            except TimeoutError:
                 break
             if not data:
                 break
             chunks.append(data)
-    raw = b"".join(chunks)
+    return b"".join(chunks)
+
+
+def send_raw_http(host: str, port: int, raw_request: bytes, timeout: float = 3.0) -> tuple[int, dict[str, str], bytes]:
+    raw = send_raw_bytes(host, port, raw_request, timeout=timeout)
     header_blob, _, body = raw.partition(b"\r\n\r\n")
     lines = header_blob.decode("iso-8859-1", errors="replace").split("\r\n")
     status_line = lines[0] if lines else ""
@@ -268,6 +273,162 @@ class ServerSecurityTests(unittest.TestCase):
                 self.assertEqual(status_4, 200)
             finally:
                 release_slow.set()
+                httpd.shutdown()
+                httpd.server_close()
+                server_thread.join(timeout=2)
+
+    def test_error_responses_do_not_crash_on_missing_path_or_bad_ipv6_url_and_never_cache_asset_errors(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            dist_dir = Path(tmp) / "dist"
+            assets_dir = dist_dir / "assets"
+            assets_dir.mkdir(parents=True)
+            (dist_dir / "index.html").write_text("<!doctype html><title>ok</title>", encoding="utf-8")
+            (assets_dir / "app.js").write_text("console.log('ok');", encoding="utf-8")
+
+            httpd, thread = self._start_fixture_server(dist_dir)
+            try:
+                host, port = httpd.server_address
+
+                # 400 Bad Request with HTTP/1.1 version (len(words)==4 leaves self.path unset before send_error)
+                status_400, headers_400, _ = send_raw_http(
+                    host, port, b"GET / extra HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n"
+                )
+                self.assertEqual(status_400, 400)
+                self.assertEqual(headers_400.get("cache-control"), "no-cache")
+                self.assertEqual(headers_400.get("x-content-type-options"), "nosniff")
+
+                # Single-token 400, 414 URI Too Long, and 505 Version Not Supported must return
+                # their error responses instead of crashing with AttributeError -> b""
+                raw_400 = send_raw_bytes(host, port, b"GARBAGE\r\n\r\n")
+                self.assertIn(b"400", raw_400)
+
+                long_req = b"GET /" + (b"a" * 70000) + b" HTTP/1.1\r\nHost: localhost\r\n\r\n"
+                raw_414 = send_raw_bytes(host, port, long_req)
+                self.assertIn(b"414", raw_414)
+
+                raw_505 = send_raw_bytes(
+                    host, port, b"GET / HTTP/9.9\r\nHost: localhost\r\nConnection: close\r\n\r\n"
+                )
+                self.assertIn(b"505", raw_505)
+
+                # 403 on invalid IPv6 URL (urlsplit raises ValueError if unguarded in end_headers)
+                status_ipv6, headers_ipv6, _ = send_raw_http(
+                    host, port, b"GET http://[::1/foo HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n"
+                )
+                self.assertEqual(status_ipv6, 403)
+                self.assertEqual(headers_ipv6.get("cache-control"), "no-cache")
+
+                # 200 on /assets/app.js gets immutable caching; 404 and 403 under /assets/ must get no-cache
+                status_ok, headers_ok, _ = send_raw_http(
+                    host, port, b"GET /assets/app.js HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n"
+                )
+                self.assertEqual(status_ok, 200)
+                self.assertEqual(headers_ok.get("cache-control"), "public, max-age=31536000, immutable")
+
+                status_404, headers_404, _ = send_raw_http(
+                    host, port, b"GET /assets/missing.js HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n"
+                )
+                self.assertEqual(status_404, 404)
+                self.assertEqual(headers_404.get("cache-control"), "no-cache")
+
+                status_dir, headers_dir, _ = send_raw_http(
+                    host, port, b"GET /assets/ HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n"
+                )
+                self.assertEqual(status_dir, 403)
+                self.assertEqual(headers_dir.get("cache-control"), "no-cache")
+            finally:
+                httpd.shutdown()
+                httpd.server_close()
+                thread.join(timeout=2)
+
+    def test_silent_excess_connections_do_not_stall_accept_thread_on_503_drains(self) -> None:
+        entered = threading.Event()
+        release = threading.Event()
+        slot_released = threading.Event()
+
+        class OneSlowHandler(self.server_mod.StaticPwaHandler):
+            def do_GET(self) -> None:
+                if self._clean_path() == "/slow":
+                    entered.set()
+                    release.wait(timeout=5.0)
+                    self._send_health(head_only=False)
+                    return
+                super().do_GET()
+
+        class TrackedServer(self.server_mod.BoundedPwaServer):
+            def process_request_thread(self, request, client_address) -> None:
+                try:
+                    super().process_request_thread(request, client_address)
+                finally:
+                    slot_released.set()
+
+        with tempfile.TemporaryDirectory() as tmp:
+            dist_dir = Path(tmp) / "dist"
+            dist_dir.mkdir()
+            (dist_dir / "index.html").write_text("ok", encoding="utf-8")
+
+            class FixtureHandler(OneSlowHandler):
+                def __init__(self, *args, **kwargs):
+                    kwargs["directory"] = str(dist_dir)
+                    super().__init__(*args, **kwargs)
+
+                def log_message(self, format: str, *args) -> None:
+                    pass
+
+            httpd = TrackedServer(("127.0.0.1", 0), FixtureHandler, max_concurrent_requests=1)
+            server_thread = threading.Thread(target=httpd.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
+            server_thread.start()
+            idle_socks: list[socket.socket] = []
+            try:
+                host, port = httpd.server_address
+                slow_thread = threading.Thread(
+                    target=send_raw_http,
+                    args=(host, port, b"GET /slow HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n", 5.0),
+                )
+                slow_thread.start()
+                self.assertTrue(entered.wait(timeout=3.0), "Slow handler did not start")
+
+                # Open 6 silent TCP sockets that send 0 bytes and never close while saturated.
+                # Synchronous 50ms+50ms drain timeouts on the accept thread would stall for >= 600ms
+                # before accepting the 7th request below.
+                for _ in range(6):
+                    s = socket.create_connection((host, port), timeout=1.5)
+                    idle_socks.append(s)
+
+                t0 = time.monotonic()
+                status_busy, _, _ = send_raw_http(
+                    host,
+                    port,
+                    b"GET /health HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n",
+                    timeout=2.0,
+                )
+                elapsed = time.monotonic() - t0
+
+                self.assertEqual(status_busy, 503)
+                self.assertLess(
+                    elapsed,
+                    0.25,
+                    f"Accept thread stalled for {elapsed:.3f}s behind silent 503 connections",
+                )
+
+                # Release the slow worker and verify server recovers to 200 OK
+                release.set()
+                self.assertTrue(slot_released.wait(timeout=3.0), "Slow worker did not release slot")
+                slow_thread.join(timeout=3.0)
+                status_ok, _, _ = send_raw_http(
+                    host,
+                    port,
+                    b"GET /health HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n",
+                    timeout=2.0,
+                )
+                self.assertEqual(status_ok, 200)
+            finally:
+                release.set()
+                for s in idle_socks:
+                    try:
+                        s.close()
+                    except OSError:
+                        pass
                 httpd.shutdown()
                 httpd.server_close()
                 server_thread.join(timeout=2)

@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { copyText, createRafScheduler } from '../../ui/domHelpers';
-import { parseSaveData } from '../../ui/storage';
+import { decodeSaveCode, encodeSaveCode, getActiveDailyStreakCount, parseSaveData } from '../../ui/storage';
 import { computeNextDailyStreak } from '../../ui/winController';
 import {
   computeLevelParTimeSec,
@@ -323,5 +323,47 @@ describe('Inner-quality cleanup behavioral regressions', () => {
     expect(cb.showRearGlass).toBe(false);
     expect(cb.roofTop).toBeCloseTo(cb.wsBot + 2, 6);
     expect(cb.roofBot).toBeCloseTo(Math.max(cb.roofTop + 4, y + vh - 3.8), 6);
+  });
+
+  it('recovers Daily streak to 1d instead of freezing at 0d when dailyStreak.lastDate is in the future', () => {
+    const today = '2026-12-27';
+    const yesterday = '2026-12-26';
+
+    // Simulate clock skew or SAND1- backup imported from a device with a valid future date
+    const skewedSave = parseSaveData(
+      JSON.stringify({
+        highestUnlocked: 3,
+        completedLevels: [1, 2],
+        perfectLevels: [1],
+        dailyStreak: { count: 5, lastDate: '2028-02-29' },
+      })
+    );
+    const roundTripped = decodeSaveCode(encodeSaveCode(skewedSave));
+    expect(roundTripped?.dailyStreak).toEqual({ count: 5, lastDate: '2028-02-29' });
+    expect(getActiveDailyStreakCount(roundTripped?.dailyStreak, today, yesterday)).toBe(0);
+
+    // Completing today's Daily must reset the streak cleanly to 1d instead of remaining frozen at 0d
+    const recovered = computeNextDailyStreak(roundTripped?.dailyStreak, today, today);
+    expect(recovered).toEqual({ count: 1, lastDate: today });
+    expect(getActiveDailyStreakCount(recovered, today, yesterday)).toBe(1);
+
+    // Replaying today's Daily does not double-increment, and replaying a past Daily does not regress
+    expect(computeNextDailyStreak(recovered, today, today)).toEqual({ count: 1, lastDate: today });
+    expect(computeNextDailyStreak(recovered, '2026-12-20', today)).toEqual({ count: 1, lastDate: today });
+
+    // A corrupt zero-count entry for today also recovers cleanly to 1d and is stripped by parseSaveData
+    expect(computeNextDailyStreak({ count: 0, lastDate: today }, today, today)).toEqual({
+      count: 1,
+      lastDate: today,
+    });
+    const zeroParsed = parseSaveData(
+      JSON.stringify({
+        highestUnlocked: 1,
+        completedLevels: [],
+        perfectLevels: [],
+        dailyStreak: { count: 0, lastDate: today },
+      })
+    );
+    expect(zeroParsed.dailyStreak).toBeUndefined();
   });
 });

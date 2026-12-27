@@ -138,7 +138,7 @@ export class GameRenderer {
       }
     }
 
-    // Pass 2: forgiving outer-gutter fallback, picking the closest vehicle center
+    // Pass 2: forgiving outer-gutter fallback, picking the nearest vehicle bounding-box point
     let best: Bus | null = null;
     let bestDistSq = Infinity;
     for (const bus of engine.parkedBuses) {
@@ -154,9 +154,9 @@ export class GameRenderer {
         cssY >= by - hitPad &&
         cssY <= by + bh + hitPad
       ) {
-        const cx = bx + bw * 0.5;
-        const cy = by + bh * 0.5;
-        const dSq = (cssX - cx) * (cssX - cx) + (cssY - cy) * (cssY - cy);
+        const nx = Math.max(bx, Math.min(cssX, bx + bw));
+        const ny = Math.max(by, Math.min(cssY, by + bh));
+        const dSq = (cssX - nx) * (cssX - nx) + (cssY - ny) * (cssY - ny);
         if (dSq < bestDistSq) {
           bestDistSq = dSq;
           best = bus;

@@ -267,7 +267,7 @@ function verifyLevelSolvableCore(
   if (p3) return p3;
 
   // Topological peel-order probe: resolves 100% of strict peel-ordered lots in O(N) states.
-  // Skip when `buses` is already non-decreasing by wave (identical order to Probe 2 above).
+  // Skip when `buses` is already non-decreasing by wave (identical order to Probe 1 above).
   const waveMap = peelParkingLot(buses, cols, rows);
   if (waveMap) {
     let alreadyWaveSorted = true;
