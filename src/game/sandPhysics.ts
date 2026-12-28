@@ -42,18 +42,19 @@ function swapSandCells(
 }
 
 function computeStickySlideProb(cling: number, boundaryFriction: boolean): number {
-  if (cling >= 3) return 0.72;
-  if (cling === 2) return boundaryFriction ? 0.76 : 0.86;
-  if (cling === 1) return boundaryFriction ? 0.88 : 0.95;
-  return boundaryFriction ? 0.94 : 0.99;
+  const base =
+    cling >= 3 ? 0.34 : cling === 2 ? 0.50 : cling === 1 ? 0.72 : 0.90;
+  return boundaryFriction ? base * 0.78 : base;
 }
 
 /**
  * Advances cohesive kinetic-sand cellular automata by `substeps` passes.
- * Enforces 1-row vertical steps (zero mid-air tearing), blocked-side diagonal
- * checks (no corner-tunneling), sweep-safe 1px vertical spike healing,
- * ~42–45° cohesive dunes with sweep-safe 1px needle-tip crest rounding, viscous slump drag
- * with an exact fixed-point guard, and unified geometric rules across substep counts.
+ * Compacts vertical voids cohesively per column before diagonal avalanching
+ * (eliminating stacked-hole sawtooth tearing and 1px barcode shredding),
+ * enforces 1-row diagonal steps with blocked-side checks (no corner-tunneling),
+ * applies unified same-color ~63° cliff cling (higher overall stickiness),
+ * sweep-safe 1px needle-tip crest rounding, and viscous slump drag with an
+ * exact fixed-point guard.
  */
 export function stepSandPhysics(
   state: SandStepState,
@@ -75,6 +76,22 @@ export function stepSandPhysics(
     let deferredTo = -1;
     let highestNonZeroY = h;
 
+    // Cohesive column compaction closes drained pockets as a solid mass before diagonal slump
+    if (trackVisual) {
+      const compactedMoved = compactSandColumnsCount(
+        cells,
+        state.shade,
+        w,
+        h,
+        state.initVisuals,
+        minScanY,
+        0,
+        w - 1
+      );
+      moved += compactedMoved.moved;
+      minScanY = compactedMoved.topY;
+    }
+
     for (let y = h - 2; y >= minScanY; y--) {
       const rowOffset = y * w;
       const belowOffset = rowOffset + w;
@@ -91,25 +108,6 @@ export function stepSandPhysics(
 
         const belowIdx = belowOffset + x;
         if (cells[belowIdx] === 0) {
-          // Sweep-safe 1px vertical spike healer (zero cross-color bleed in resting sand)
-          if (
-            trackVisual &&
-            x > 0 &&
-            x < w - 1 &&
-            y > 0 &&
-            cells[idx - 1] !== 0 &&
-            cells[idx + 1] !== 0 &&
-            cells[idx - w] !== 0
-          ) {
-            const leftC = cells[idx - 1]!;
-            const rightC = cells[idx + 1]!;
-            if (leftC === rightC && leftC !== c) {
-              const nbIdx = leftToRight ? idx - 1 : idx + 1;
-              swapSandCells(state, nbIdx, belowIdx, true);
-              moved++;
-              continue;
-            }
-          }
           swapSandCells(state, idx, belowIdx, false);
           moved++;
           continue;
@@ -119,7 +117,7 @@ export function stepSandPhysics(
         const belowLeftBlocked = x === 0 || cells[belowIdx - 1] !== 0;
         const belowRightBlocked = x === w - 1 || cells[belowIdx + 1] !== 0;
         if (belowLeftBlocked && belowRightBlocked) {
-          // Sweep-safe 1px needle-tip crest rounding into ~42–45° rounded dune crests
+          // Sweep-safe 1px needle-tip crest rounding into smooth rounded dune crests
           if (
             (y === 0 || cells[idx - w] === 0) &&
             x > 0 &&
@@ -138,14 +136,14 @@ export function stepSandPhysics(
                   const rightMatch =
                     cells[belowIdx + 1] === c || (y + 2 < h && cells[belowIdx + w + 2] === c);
                   if (leftMatch && !rightMatch) {
-                    goLeft = nextStepRand(state) < 0.88;
+                    goLeft = true;
                   } else if (rightMatch && !leftMatch) {
-                    goLeft = nextStepRand(state) >= 0.88;
+                    goLeft = false;
                   } else {
-                    goLeft = nextStepRand(state) < 0.5;
+                    goLeft = leftToRight;
                   }
                 } else {
-                  goLeft = nextStepRand(state) < 0.5;
+                  goLeft = leftToRight;
                 }
               } else {
                 goLeft = rollLeft;
@@ -181,23 +179,23 @@ export function stepSandPhysics(
           continue;
         }
 
-        // Cohesive sticky kinetic-sand slump (~42–49° dynamic repose with wall/color-boundary friction)
+        // Live-play stickiness: grains bonded on 3+ sides to their own color hold steeper
+        // cohesive ridges (~63°) while exposed corners/pockets still slump reliably into the drain zone.
         const sameBelow = cells[belowIdx] === c;
         const sameAbove = y > 0 && cells[idx - w] === c;
         const sameRight = x < w - 1 && cells[idx + 1] === c;
         const sameLeft = x > 0 && cells[idx - 1] === c;
-        const clingLeft = (sameBelow ? 1 : 0) + (sameAbove ? 1 : 0) + (sameRight ? 1 : 0);
-        const clingRight = (sameBelow ? 1 : 0) + (sameAbove ? 1 : 0) + (sameLeft ? 1 : 0);
-        const touchesWall = x === 0 || x === w - 1;
-        const touchesForeign =
-          (x > 0 && cells[idx - 1] !== 0 && !sameLeft) ||
-          (x < w - 1 && cells[idx + 1] !== 0 && !sameRight);
-        const boundaryFriction = touchesWall || touchesForeign;
-        const below2EmptyOffset = belowOffset + w;
+        const cling4 =
+          (sameBelow ? 1 : 0) + (sameAbove ? 1 : 0) + (sameLeft ? 1 : 0) + (sameRight ? 1 : 0);
+        if (cling4 >= 3) {
+          const twoDropLeft = canLeft && (y + 2 >= h || cells[belowIdx + w - 1] === 0);
+          const twoDropRight = canRight && (y + 2 >= h || cells[belowIdx + w + 1] === 0);
+          if (!twoDropLeft && !twoDropRight) continue;
+        }
 
+        const below2EmptyOffset = belowOffset + w;
+        let targetIdx: number;
         if (canLeft && canRight) {
-          const clingBoth = (sameBelow ? 1 : 0) + (sameAbove ? 1 : 0);
-          const slideProb = computeStickySlideProb(clingBoth, boundaryFriction);
           const leftMatch =
             (x >= 2 && cells[belowIdx - 2] === c) ||
             (y + 2 < h && cells[below2EmptyOffset + x - 1] === c);
@@ -210,36 +208,25 @@ export function stepSandPhysics(
           } else if (rightMatch && !leftMatch) {
             goLeft = false;
           } else {
-            goLeft = nextStepRand(state) < 0.5;
+            goLeft = leftToRight;
           }
-          const targetIdx = belowIdx + (goLeft ? -1 : 1);
-          if (nextStepRand(state) < slideProb) {
-            swapSandCells(state, idx, targetIdx, true);
-            moved++;
-          } else if (deferredFrom < 0) {
-            deferredFrom = idx;
-            deferredTo = targetIdx;
-          }
-        } else if (canLeft) {
-          const slideProb = computeStickySlideProb(clingLeft, boundaryFriction);
-          const targetIdx = belowIdx - 1;
-          if (nextStepRand(state) < slideProb) {
-            swapSandCells(state, idx, targetIdx, true);
-            moved++;
-          } else if (deferredFrom < 0) {
-            deferredFrom = idx;
-            deferredTo = targetIdx;
-          }
-        } else if (canRight) {
-          const slideProb = computeStickySlideProb(clingRight, boundaryFriction);
-          const targetIdx = belowIdx + 1;
-          if (nextStepRand(state) < slideProb) {
-            swapSandCells(state, idx, targetIdx, true);
-            moved++;
-          } else if (deferredFrom < 0) {
-            deferredFrom = idx;
-            deferredTo = targetIdx;
-          }
+          targetIdx = belowIdx + (goLeft ? -1 : 1);
+        } else {
+          targetIdx = canLeft ? belowIdx - 1 : belowIdx + 1;
+        }
+
+        // Viscous sticky slump drag (moves together in cohesive sheets; exact fixed-point guard below)
+        const touchesWall = x === 0 || x === w - 1;
+        const touchesForeign =
+          (x > 0 && cells[idx - 1] !== 0 && !sameLeft) ||
+          (x < w - 1 && cells[idx + 1] !== 0 && !sameRight);
+        const slideProb = computeStickySlideProb(cling4, touchesWall || touchesForeign);
+        if (nextStepRand(state) < slideProb) {
+          swapSandCells(state, idx, targetIdx, true);
+          moved++;
+        } else if (deferredFrom < 0) {
+          deferredFrom = idx;
+          deferredTo = targetIdx;
         }
       }
       if (rowHasSand) highestNonZeroY = y;
@@ -260,18 +247,29 @@ export function stepSandPhysics(
     if (moved === 0) break;
   }
 
+  // Leave zero single-row lag voids beneath grains when a live-play step finishes
+  if (trackVisual && totalMoved > 0) {
+    const post = compactSandColumnsCount(
+      cells,
+      state.shade,
+      w,
+      h,
+      state.initVisuals,
+      minScanY,
+      0,
+      w - 1
+    );
+    minScanY = post.topY;
+  }
+
   state.minSandY = minScanY;
   return totalMoved;
 }
 
 let compactWriteYBuf = new Int16Array(0);
+const compactResult = { topY: 0, moved: 0 };
 
-/**
- * Compacts vertical gaps in a single cache-friendly row-major O(W*H) pass
- * (bit-for-bit identical to column-wise bottom-up compaction) and returns the
- * new topmost non-empty row (`height - 1` when only floor/empty remains).
- */
-export function compactSandColumns(
+function compactSandColumnsCount(
   cells: Uint8Array,
   shade: Int8Array,
   width: number,
@@ -280,11 +278,15 @@ export function compactSandColumns(
   minScanY = 0,
   minX = 0,
   maxX = width - 1
-): number {
+): { topY: number; moved: number } {
   const startY = height - 1;
   const x0 = Math.max(0, minX);
   const x1 = Math.min(width - 1, maxX);
-  if (x0 > x1) return minScanY;
+  if (x0 > x1) {
+    compactResult.topY = minScanY;
+    compactResult.moved = 0;
+    return compactResult;
+  }
 
   if (compactWriteYBuf.length < width) {
     compactWriteYBuf = new Int16Array(width);
@@ -296,6 +298,7 @@ export function compactSandColumns(
   }
   const fullWidth = x0 === 0 && x1 === width - 1;
   let topWrittenY = fullWidth ? startY : topLimit;
+  let moved = 0;
 
   if (initVisuals) {
     for (let y = startY; y >= topLimit; y--) {
@@ -312,12 +315,15 @@ export function compactSandColumns(
             shade[writeIdx] = shade[readIdx]!;
             shade[readIdx] = 0;
             cells[readIdx] = 0;
+            moved++;
           }
           writeYs[x] = wy - 1;
         }
       }
     }
-    return topWrittenY;
+    compactResult.topY = topWrittenY;
+    compactResult.moved = moved;
+    return compactResult;
   }
 
   for (let y = startY; y >= topLimit; y--) {
@@ -331,10 +337,40 @@ export function compactSandColumns(
         if (wy !== y) {
           cells[wy * width + x] = c;
           cells[readIdx] = 0;
+          moved++;
         }
         writeYs[x] = wy - 1;
       }
     }
   }
-  return topWrittenY;
+  compactResult.topY = topWrittenY;
+  compactResult.moved = moved;
+  return compactResult;
+}
+
+/**
+ * Compacts vertical gaps in a single cache-friendly row-major O(W*H) pass
+ * (bit-for-bit identical to column-wise bottom-up compaction) and returns the
+ * new topmost non-empty row (`height - 1` when only floor/empty remains).
+ */
+export function compactSandColumns(
+  cells: Uint8Array,
+  shade: Int8Array,
+  width: number,
+  height: number,
+  initVisuals: boolean,
+  minScanY = 0,
+  minX = 0,
+  maxX = width - 1
+): number {
+  return compactSandColumnsCount(
+    cells,
+    shade,
+    width,
+    height,
+    initVisuals,
+    minScanY,
+    minX,
+    maxX
+  ).topY;
 }

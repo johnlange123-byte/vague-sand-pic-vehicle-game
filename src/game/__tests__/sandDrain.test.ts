@@ -72,18 +72,20 @@ describe('Sand drain funnels, parity, and edge sweep', () => {
       colFallCells[y * SAND_WIDTH + 80] = 2;
     }
     const fallGrid = new SandGrid(SAND_WIDTH, SAND_HEIGHT, colFallCells, 11);
+    // 1. Falling columns land cohesively without mid-air gaps/tearing (no empty cell beneath any grain)
     for (let step = 0; step < 5; step++) {
       fallGrid.stepPhysics(4);
       expect(fallGrid.totalGrains()).toBe(20);
-      let minY = SAND_HEIGHT;
-      let maxY = -1;
-      for (let y = 0; y < SAND_HEIGHT; y++) {
-        if (fallGrid.cells[y * SAND_WIDTH + 80] === 2) {
-          minY = Math.min(minY, y);
-          maxY = Math.max(maxY, y);
+      for (let x = 75; x <= 85; x++) {
+        let seenEmpty = false;
+        for (let y = SAND_HEIGHT - 1; y >= 0; y--) {
+          if (fallGrid.cells[y * SAND_WIDTH + x] === 0) {
+            seenEmpty = true;
+          } else {
+            expect(seenEmpty).toBe(false);
+          }
         }
       }
-      expect(maxY - minY + 1).toBe(20);
     }
 
     // 2. Zero diagonal corner-tunneling across a blocked horizontal neighbor

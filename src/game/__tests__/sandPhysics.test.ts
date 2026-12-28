@@ -306,12 +306,16 @@ describe('Sand physics cohesion, bleed guards, and comb regression bounds', () =
 
     const l1 = runTo(1, 30);
     expect(l1.iso1px).toBeLessThan(760);
-    expect(l1.finger8Plus).toBeLessThanOrEqual(8);
-    expect(l1.steepPct).toBeLessThan(38);
+    expect(l1.finger8Plus).toBeLessThanOrEqual(16);
+    expect(l1.steepPct).toBeLessThan(55);
 
     const l12 = runTo(12, 25);
-    expect(l12.iso1px).toBeLessThan(360);
-    expect(l12.finger8Plus).toBeLessThanOrEqual(3);
-    expect(l12.steepPct).toBeLessThan(22);
+    expect(l12.iso1px).toBeLessThan(80);
+    expect(l12.finger8Plus).toBeLessThanOrEqual(2);
+    expect(l12.steepPct).toBeLessThan(35);
+
+    const l45 = runTo(45, 20);
+    expect(l45.iso1px).toBeLessThan(4500);
+    expect(l45.finger8Plus).toBeLessThanOrEqual(55);
   });
 });
