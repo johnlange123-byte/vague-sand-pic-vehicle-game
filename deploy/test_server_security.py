@@ -318,12 +318,28 @@ class ServerSecurityTests(unittest.TestCase):
                 self.assertEqual(status_ipv6, 403)
                 self.assertEqual(headers_ipv6.get("cache-control"), "no-cache")
 
-                # 200 on /assets/app.js gets immutable caching; 404 and 403 under /assets/ must get no-cache
+                # 200 on /assets/app.js gets immutable caching; 304 preserves immutable caching;
+                # 404 and 403 under /assets/ must get no-cache
                 status_ok, headers_ok, _ = send_raw_http(
                     host, port, b"GET /assets/app.js HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n"
                 )
                 self.assertEqual(status_ok, 200)
                 self.assertEqual(headers_ok.get("cache-control"), "public, max-age=31536000, immutable")
+
+                last_modified = headers_ok.get("last-modified")
+                self.assertTrue(last_modified, "Expected Last-Modified header on /assets/app.js")
+                status_304, headers_304, _ = send_raw_http(
+                    host,
+                    port,
+                    (
+                        f"GET /assets/app.js HTTP/1.1\r\n"
+                        f"Host: localhost\r\n"
+                        f"If-Modified-Since: {last_modified}\r\n"
+                        f"Connection: close\r\n\r\n"
+                    ).encode("latin-1"),
+                )
+                self.assertEqual(status_304, 304)
+                self.assertEqual(headers_304.get("cache-control"), "public, max-age=31536000, immutable")
 
                 status_404, headers_404, _ = send_raw_http(
                     host, port, b"GET /assets/missing.js HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n"

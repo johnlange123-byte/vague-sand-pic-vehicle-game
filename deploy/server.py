@@ -229,7 +229,7 @@ class StaticPwaHandler(SimpleHTTPRequestHandler):
         raw_target = self._raw_request_target()
         clean_path = self._clean_path()
         if (
-            200 <= status < 300
+            (200 <= status < 300 or status == 304)
             and self._is_safe_path(raw_target)
             and clean_path.startswith("/assets/")
         ):

@@ -318,4 +318,27 @@ describe('Sand physics cohesion, bleed guards, and comb regression bounds', () =
     expect(l45.iso1px).toBeLessThan(4500);
     expect(l45.finger8Plus).toBeLessThanOrEqual(55);
   });
+
+  it('leaves zero vertical air gaps under grains after localized drain and stepPhysics(3, true)', () => {
+    const lv = getLevel(1);
+    const grid = new SandGrid(lv.width, lv.height, lv.sandCells, 42, true);
+    const targetColor =
+      lv.sandCells[(lv.height - 1) * lv.width + Math.floor(lv.width * 0.5)]!;
+    const popped = grid.popReachableGrainsNearX(targetColor, 200, 0.5, 0.12);
+    expect(popped.length).toBeGreaterThan(0);
+
+    grid.stepPhysics(3, true);
+
+    let verticalGaps = 0;
+    for (let y = 0; y < grid.height - 1; y++) {
+      const row = y * grid.width;
+      const below = row + grid.width;
+      for (let x = 0; x < grid.width; x++) {
+        if (grid.cells[row + x]! > 0 && grid.cells[below + x]! === 0) {
+          verticalGaps++;
+        }
+      }
+    }
+    expect(verticalGaps).toBe(0);
+  });
 });

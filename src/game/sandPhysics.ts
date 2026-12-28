@@ -7,6 +7,8 @@ export interface SandStepState {
   tickCount: number;
   minSandY: number;
   rngState: number;
+  dirtyCompactMinX?: number;
+  dirtyCompactMaxX?: number;
 }
 
 function nextStepRand(state: SandStepState): number {
@@ -43,8 +45,8 @@ function swapSandCells(
 
 function computeStickySlideProb(cling: number, boundaryFriction: boolean): number {
   const base =
-    cling >= 3 ? 0.34 : cling === 2 ? 0.50 : cling === 1 ? 0.72 : 0.90;
-  return boundaryFriction ? base * 0.78 : base;
+    cling >= 3 ? 0.48 : cling === 2 ? 0.64 : cling === 1 ? 0.80 : 0.94;
+  return boundaryFriction ? base * 0.84 : base;
 }
 
 /**
@@ -68,6 +70,8 @@ export function stepSandPhysics(
   let totalMoved = 0;
 
   let minScanY = Math.max(0, Math.min(h - 1, state.minSandY));
+  let postCompactMinX = w;
+  let postCompactMaxX = -1;
   for (let s = 0; s < substeps; s++) {
     state.tickCount++;
     const leftToRight = (state.tickCount & 1) === 0;
@@ -76,20 +80,39 @@ export function stepSandPhysics(
     let deferredTo = -1;
     let highestNonZeroY = h;
 
-    // Cohesive column compaction closes drained pockets as a solid mass before diagonal slump
+    // Cohesive column compaction closes drained pockets on substep 0 and any column that received a floating drop
     if (trackVisual) {
-      const compactedMoved = compactSandColumnsCount(
-        cells,
-        state.shade,
-        w,
-        h,
-        state.initVisuals,
-        minScanY,
-        0,
-        w - 1
-      );
-      moved += compactedMoved.moved;
-      minScanY = compactedMoved.topY;
+      let cMinX = postCompactMinX;
+      let cMaxX = postCompactMaxX;
+      if (s === 0) {
+        const hasSpan =
+          state.dirtyCompactMinX !== undefined && state.dirtyCompactMaxX !== undefined;
+        cMinX = hasSpan ? state.dirtyCompactMinX! : 0;
+        cMaxX = hasSpan ? state.dirtyCompactMaxX! : w - 1;
+        if (hasSpan) {
+          state.dirtyCompactMinX = w;
+          state.dirtyCompactMaxX = -1;
+        }
+      }
+      if (cMinX <= cMaxX) {
+        const compactedMoved = compactSandColumnsCount(
+          cells,
+          state.shade,
+          w,
+          h,
+          state.initVisuals,
+          minScanY,
+          cMinX,
+          cMaxX
+        );
+        moved += compactedMoved.moved;
+        minScanY =
+          cMinX === 0 && cMaxX === w - 1
+            ? compactedMoved.topY
+            : Math.min(minScanY, compactedMoved.topY);
+      }
+      postCompactMinX = w;
+      postCompactMaxX = -1;
     }
 
     for (let y = h - 2; y >= minScanY; y--) {
@@ -223,6 +246,11 @@ export function stepSandPhysics(
         const slideProb = computeStickySlideProb(cling4, touchesWall || touchesForeign);
         if (nextStepRand(state) < slideProb) {
           swapSandCells(state, idx, targetIdx, true);
+          if (y + 2 < h && cells[targetIdx + w] === 0) {
+            const tx = targetIdx - belowOffset;
+            if (tx < postCompactMinX) postCompactMinX = tx;
+            if (tx > postCompactMaxX) postCompactMaxX = tx;
+          }
           moved++;
         } else if (deferredFrom < 0) {
           deferredFrom = idx;
@@ -236,6 +264,12 @@ export function stepSandPhysics(
     if (moved === 0 && deferredFrom >= 0) {
       swapSandCells(state, deferredFrom, deferredTo, trackVisual);
       moved = 1;
+      const sx = deferredFrom % w;
+      const tx = deferredTo % w;
+      if (sx < postCompactMinX) postCompactMinX = sx;
+      if (sx > postCompactMaxX) postCompactMaxX = sx;
+      if (tx < postCompactMinX) postCompactMinX = tx;
+      if (tx > postCompactMaxX) postCompactMaxX = tx;
     }
 
     if (highestNonZeroY > minScanY && highestNonZeroY < h) {
@@ -247,8 +281,8 @@ export function stepSandPhysics(
     if (moved === 0) break;
   }
 
-  // Leave zero single-row lag voids beneath grains when a live-play step finishes
-  if (trackVisual && totalMoved > 0) {
+  // Close any floating-drop or deferred-swap gap only in the affected column span
+  if (trackVisual && postCompactMinX <= postCompactMaxX) {
     const post = compactSandColumnsCount(
       cells,
       state.shade,
@@ -256,10 +290,10 @@ export function stepSandPhysics(
       h,
       state.initVisuals,
       minScanY,
-      0,
-      w - 1
+      postCompactMinX,
+      postCompactMaxX
     );
-    minScanY = post.topY;
+    minScanY = Math.min(minScanY, post.topY);
   }
 
   state.minSandY = minScanY;

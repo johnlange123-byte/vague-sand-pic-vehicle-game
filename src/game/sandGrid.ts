@@ -37,6 +37,8 @@ export class SandGrid {
   private tickCount = 0;
   private minSandY = 0;
   private dirtyColSpan = new Int16Array(2);
+  private dirtyCompactMinX = 0;
+  private dirtyCompactMaxX = -1;
   private rngState: number;
   private colorCounts: Int32Array;
   private totalGrainCount = 0;
@@ -69,6 +71,8 @@ export class SandGrid {
       tickCount: this.tickCount,
       minSandY: this.minSandY,
       rngState: this.rngState,
+      dirtyCompactMinX: 0,
+      dirtyCompactMaxX: this.width - 1,
     };
 
     if (initialCells) {
@@ -115,6 +119,8 @@ export class SandGrid {
       firstNonZeroIdx >= 0 ? Math.floor(firstNonZeroIdx / this.width) : Math.max(0, this.height - 1);
     this.dirtyColSpan[0] = 0;
     this.dirtyColSpan[1] = this.width - 1;
+    this.dirtyCompactMinX = 0;
+    this.dirtyCompactMaxX = this.width - 1;
   }
 
   private decrementColor(color: number): void {
@@ -134,6 +140,8 @@ export class SandGrid {
     this.minSandY = Math.max(0, this.height - 1);
     this.dirtyColSpan[0] = this.width;
     this.dirtyColSpan[1] = -1;
+    this.dirtyCompactMinX = this.width;
+    this.dirtyCompactMaxX = -1;
     this.lastMovedCount = 0;
     this.renderDirty = true;
   }
@@ -182,6 +190,8 @@ export class SandGrid {
     this.minSandY = Math.max(0, Math.min(this.height - 1, minSandY));
     this.dirtyColSpan[0] = 0;
     this.dirtyColSpan[1] = this.width - 1;
+    this.dirtyCompactMinX = 0;
+    this.dirtyCompactMaxX = this.width - 1;
     this.lastMovedCount = 0;
   }
 
@@ -215,10 +225,14 @@ export class SandGrid {
     this._stepState.tickCount = this.tickCount;
     this._stepState.minSandY = this.minSandY;
     this._stepState.rngState = this.rngState;
+    this._stepState.dirtyCompactMinX = this.dirtyCompactMinX;
+    this._stepState.dirtyCompactMaxX = this.dirtyCompactMaxX;
     const totalMoved = stepSandPhysics(this._stepState, substeps, visual);
     this.tickCount = this._stepState.tickCount;
     this.minSandY = this._stepState.minSandY;
     this.rngState = this._stepState.rngState >>> 0 || 1;
+    this.dirtyCompactMinX = this._stepState.dirtyCompactMinX ?? this.width;
+    this.dirtyCompactMaxX = this._stepState.dirtyCompactMaxX ?? -1;
     if (totalMoved > 0) {
       this.renderDirty = true;
       this.dirtyColSpan[0] = 0;
@@ -237,6 +251,8 @@ export class SandGrid {
     tickCount: number;
     minSandY: number;
     rngState: number;
+    dirtyCompactMinX: number;
+    dirtyCompactMaxX: number;
   };
 
   /**
@@ -266,6 +282,8 @@ export class SandGrid {
       );
       this.dirtyColSpan[0] = this.width;
       this.dirtyColSpan[1] = -1;
+      this.dirtyCompactMinX = this.width;
+      this.dirtyCompactMaxX = -1;
     }
     for (let i = 0; i < slideSteps; i++) {
       if (this.stepPhysics(1, this.initVisuals) === 0) break;
@@ -292,7 +310,15 @@ export class SandGrid {
       (c) => this.decrementColor(c),
       this.dirtyColSpan
     );
-    if (popped > 0) this.renderDirty = true;
+    if (popped > 0) {
+      this.renderDirty = true;
+      if (this.dirtyColSpan[0]! < this.dirtyCompactMinX) {
+        this.dirtyCompactMinX = this.dirtyColSpan[0]!;
+      }
+      if (this.dirtyColSpan[1]! > this.dirtyCompactMaxX) {
+        this.dirtyCompactMaxX = this.dirtyColSpan[1]!;
+      }
+    }
     return popped;
   }
 
@@ -367,6 +393,15 @@ export class SandGrid {
       this.renderDirty = true;
       this.dirtyColSpan[0] = 0;
       this.dirtyColSpan[1] = this.width - 1;
+      let pMinX = this.width - 1;
+      let pMaxX = 0;
+      for (let i = 0; i < popped; i++) {
+        const px = outX[i]!;
+        if (px < pMinX) pMinX = px;
+        if (px > pMaxX) pMaxX = px;
+      }
+      if (pMinX < this.dirtyCompactMinX) this.dirtyCompactMinX = pMinX;
+      if (pMaxX > this.dirtyCompactMaxX) this.dirtyCompactMaxX = pMaxX;
     }
     return popped;
   }
