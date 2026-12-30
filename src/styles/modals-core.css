@@ -33,10 +33,6 @@
   animation: modalFadeIn 150ms var(--ease-ui) both;
 }
 
-.modal-backdrop[hidden] {
-  display: none;
-}
-
 .modal-backdrop.is-centered {
   align-items: center;
 }
@@ -81,10 +77,6 @@
   display: flex;
   flex-direction: column;
   gap: 12px;
-}
-
-.modal-tab-pane[hidden] {
-  display: none;
 }
 
 .modal-header {
@@ -196,10 +188,6 @@
   color: var(--ink-secondary);
 }
 
-.win-delta-row[hidden] {
-  display: none;
-}
-
 .stats-row.is-triple {
   grid-template-columns: repeat(3, 1fr);
 }
@@ -254,10 +242,6 @@
   font-size: 11px;
   font-weight: 600;
   white-space: nowrap;
-}
-
-.perfect-pill[hidden] {
-  display: none;
 }
 
 .perfect-pill.is-compact {

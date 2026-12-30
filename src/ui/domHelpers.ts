@@ -6,7 +6,7 @@ export const el = <T extends HTMLElement>(id: string) => document.getElementById
 
 export async function copyText(text: string): Promise<boolean> {
   try {
-    if (navigator.clipboard?.writeText) {
+    if (typeof window !== 'undefined' && window.isSecureContext && navigator.clipboard?.writeText) {
       await navigator.clipboard.writeText(text);
       return true;
     }
@@ -23,7 +23,7 @@ export async function copyText(text: string): Promise<boolean> {
   ta.style.opacity = '0';
   document.body.appendChild(ta);
   try {
-    ta.focus();
+    ta.focus({ preventScroll: true });
     ta.select();
     ta.setSelectionRange?.(0, text.length);
     return typeof document.execCommand === 'function' && document.execCommand('copy');

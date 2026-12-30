@@ -73,10 +73,6 @@
   flex-shrink: 0;
 }
 
-.hud-ironman-tag[hidden] {
-  display: none;
-}
-
 .top-right {
   display: flex;
   align-items: center;
@@ -136,10 +132,6 @@
   display: inline-flex;
   align-items: center;
   white-space: nowrap;
-}
-
-.hud-combo-chip[hidden] {
-  display: none;
 }
 
 .icon-btn {
@@ -321,10 +313,6 @@
   box-shadow: 0 4px 14px rgba(31, 28, 24, 0.18);
 }
 
-.lift-banner[hidden] {
-  display: none;
-}
-
 .road-speed-btn {
   position: absolute;
   z-index: 6;
@@ -355,10 +343,6 @@
   width: 13px;
   height: 13px;
   flex-shrink: 0;
-}
-
-.road-speed-btn[hidden] {
-  display: none;
 }
 
 .road-speed-btn.is-holding,

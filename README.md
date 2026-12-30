@@ -13,7 +13,7 @@ Paywall-free, ad-free, haptic-feedback-only mobile web falling-sand and traffic 
   - **Optional Ironman Mode:** `-1` road slot (floor `3`), `0` Undo, and `0` boosters for tight purist runs.
   - **Photo Mode (`320×248`):** Client-side k-means++ photo-to-sand converter (`casual 6×5`, `standard 8×6`, `tricky 10×8` 4-slot) with transparency-safe color matching and local speckle smoothing.
 - **Honest Mastery Scoring & Free Assists:** All boosters (`Undo`, `Lift`, `+1 Slot`, `Shuffle`) remain 100% free. Runs grade mastery transparently with `SCORE_PENALTIES` (`100` base, `-25` extra slot, `-15` Lift, `-10` Shuffle, `-5` Undo, floor `10`), **Bronze / Silver / Gold** medals, `roadWraps` / `blockedTaps` / `comboMax` tracking, non-laundering Undo (locked once the board clears), and a local **Copy challenge** summary.
-- **Accessibility, Silent Haptics & Resilient Saves:** Optional **7-shape Colorblind Marks** (sand weave + vehicle rear-deck & badge shapes), WCAG AA UI contrast, zero audio (`navigator.vibrate` + optional experimental iOS 18+ Safari switch tap fallback with priority event coalescing), `schemaVersion: 2` dual `localStorage` + cached `IndexedDB` mirror with FIFO write queueing, RLE mid-run autosave, UTF-8 FNV-1a checksummed `SAND1-` backup codes (imports legacy v1 codes), and offline service worker (`vspvg-v2`).
+- **Accessibility, Silent Haptics & Resilient Saves:** Optional **7-shape Colorblind Marks** (sand weave + vehicle rear-deck & badge shapes), WCAG AA UI contrast, zero audio (`navigator.vibrate` + optional experimental iOS 18+ Safari switch tap fallback with priority event coalescing), `schemaVersion: 2` dual `localStorage` + cached `IndexedDB` mirror with FIFO write queueing, RLE mid-run autosave, UTF-8 FNV-1a checksummed `SAND1-` backup codes (imports legacy v1 codes), and offline service worker (`vspvg-v3` with `asset-manifest.json` hashed-asset precaching).
 
 ## Local Development
 
@@ -21,7 +21,7 @@ Paywall-free, ad-free, haptic-feedback-only mobile web falling-sand and traffic 
 npm install
 npm run dev        # Start Vite dev server with --host for LAN testing
 npm run typecheck  # Strict TypeScript check
-npm test           # Run Vitest unit, parity, solvability & regression suite (67 tests)
+npm test           # Run Vitest unit, parity, solvability & regression suites (108 tests across 13 files)
 npm run build      # Typecheck + production bundle in dist/
 ```
 
@@ -37,9 +37,9 @@ The in-app **Feedback** modal works out of the box with **Copy report** and pre-
 
 All scores, Daily streaks, and mastery medals are stored strictly locally (`localStorage` + `IndexedDB` + `SAND1-` backup codes). The previously experimental Wave 3 Cloudflare Global Leaderboard (`leaderboard-worker/`) was cut on `2026-12-24` under the 14-day kill rule.
 
-## Optional Self-Hosting (Static PWA + Tailscale Serve)
+## Optional Self-Hosting Reference (Retired on Beelink `:8097`)
 
-Copy `deploy/deploy.example.json` to `.deploy.local.json` (gitignored), fill in your SSH host, user, and ports, and deploy atomically with:
+GitHub Pages is the sole live host (`AGENTS.md`). The optional `deploy/server.py`, `deploy/vspvg.service`, and `deploy-beelink.ps1` files remain in-repo (verified by `deploy/test_server_security.py`) as a hardened self-hosting reference. Copy `deploy/deploy.example.json` to `.deploy.local.json` (gitignored), fill in your SSH host, user, and ports, and deploy atomically with:
 
 ```powershell
 .\deploy-beelink.ps1

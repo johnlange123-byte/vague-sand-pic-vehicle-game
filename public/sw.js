@@ -1,4 +1,4 @@
-const CACHE_NAME = 'vspvg-v2';
+const CACHE_NAME = 'vspvg-v3';
 const MAX_ASSET_CACHE_ENTRIES = 48;
 
 function scopedUrls() {
@@ -6,6 +6,37 @@ function scopedUrls() {
   return ['./', './index.html', './manifest.webmanifest', './icon.svg', './apple-touch-icon.png'].map(
     (rel) => new URL(rel, base).href
   );
+}
+
+async function loadPrecacheAssetUrls() {
+  const base = self.registration.scope;
+  const manifestUrl = new URL('./asset-manifest.json', base).href;
+  try {
+    const res = await fetch(manifestUrl, { cache: 'no-cache' });
+    if (!res || !res.ok) return [];
+    const data = await res.json();
+    const raw = Array.isArray(data) ? data : Array.isArray(data?.assets) ? data.assets : [];
+    const seen = new Set();
+    const urls = [];
+    for (const item of raw) {
+      if (typeof item !== 'string' || !item.trim()) continue;
+      let resolved;
+      try {
+        resolved = new URL(item, base);
+      } catch {
+        continue;
+      }
+      if (resolved.origin !== self.location.origin) continue;
+      if (!resolved.pathname.includes('/assets/')) continue;
+      if (!seen.has(resolved.href)) {
+        seen.add(resolved.href);
+        urls.push(resolved.href);
+      }
+    }
+    return urls;
+  } catch {
+    return [];
+  }
 }
 
 async function trimAssetCache(cache) {
@@ -18,7 +49,10 @@ async function trimAssetCache(cache) {
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => cache.addAll(scopedUrls()))
+    caches.open(CACHE_NAME).then(async (cache) => {
+      const assetUrls = await loadPrecacheAssetUrls();
+      await cache.addAll([...scopedUrls(), ...assetUrls]);
+    })
   );
   self.skipWaiting();
 });
@@ -100,18 +134,20 @@ self.addEventListener('fetch', (event) => {
   event.respondWith(
     caches.match(req).then((cached) => {
       if (cached) return cached;
-      return fetch(req).then((res) => {
-        if (res && res.status === 200) {
-          const clone = res.clone();
-          event.waitUntil(
-            caches
-              .open(CACHE_NAME)
-              .then((cache) => cache.put(req, clone).then(() => trimAssetCache(cache)))
-              .catch(() => {})
-          );
-        }
-        return res;
-      });
+      return fetch(req)
+        .then((res) => {
+          if (res && res.status === 200) {
+            const clone = res.clone();
+            event.waitUntil(
+              caches
+                .open(CACHE_NAME)
+                .then((cache) => cache.put(req, clone).then(() => trimAssetCache(cache)))
+                .catch(() => {})
+            );
+          }
+          return res;
+        })
+        .catch(() => Response.error());
     })
   );
 });

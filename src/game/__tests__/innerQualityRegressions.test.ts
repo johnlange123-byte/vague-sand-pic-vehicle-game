@@ -85,13 +85,16 @@ describe('Inner-quality cleanup behavioral regressions', () => {
     }
   });
 
-  it('copyText falls back to an offscreen textarea execCommand("copy") and always cleans up', async () => {
+  it('copyText gates navigator.clipboard on window.isSecureContext, uses preventScroll fallback, and always cleans up', async () => {
+    const prevWinDesc = Object.getOwnPropertyDescriptor(globalThis, 'window');
     const prevNavDesc = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
     const prevDocDesc = Object.getOwnPropertyDescriptor(globalThis, 'document');
 
     let appendedNode: Record<string, unknown> | null = null;
     let removedCount = 0;
     let selected = false;
+    const focusCalls: unknown[][] = [];
+    const writeText = vi.fn().mockRejectedValue(new Error('Clipboard denied'));
     const execCommand = vi.fn().mockReturnValue(true);
 
     const mockBody = {
@@ -108,11 +111,15 @@ describe('Inner-quality cleanup behavioral regressions', () => {
       },
     };
 
+    Object.defineProperty(globalThis, 'window', {
+      configurable: true,
+      value: { isSecureContext: false },
+    });
     Object.defineProperty(globalThis, 'navigator', {
       configurable: true,
       value: {
         clipboard: {
-          writeText: vi.fn().mockRejectedValue(new Error('Clipboard denied')),
+          writeText,
         },
       },
     });
@@ -130,7 +137,9 @@ describe('Inner-quality cleanup behavioral regressions', () => {
           setAttribute(k: string, v: string) {
             this.attrs[k] = v;
           },
-          focus() {},
+          focus(...args: unknown[]) {
+            focusCalls.push(args);
+          },
           select() {
             selected = true;
           },
@@ -143,22 +152,29 @@ describe('Inner-quality cleanup behavioral regressions', () => {
     });
 
     try {
+      // Insecure context skips navigator.clipboard.writeText and uses preventScroll textarea fallback
       const ok = await copyText('SAND1-TEST-PAYLOAD');
       expect(ok).toBe(true);
+      expect(writeText).not.toHaveBeenCalled();
       expect(execCommand).toHaveBeenCalledWith('copy');
+      expect(focusCalls[0]).toEqual([{ preventScroll: true }]);
       expect(selected).toBe(true);
       expect(appendedNode).toBeNull();
       expect(removedCount).toBe(1);
 
-      // Even if execCommand throws, textarea is still cleaned up in finally
+      // Secure context attempts navigator.clipboard.writeText first, then falls back cleanly on rejection
+      (globalThis as { window: { isSecureContext: boolean } }).window.isSecureContext = true;
       execCommand.mockImplementationOnce(() => {
         throw new Error('execCommand blocked');
       });
       const failed = await copyText('SAND1-FAIL-PAYLOAD');
+      expect(writeText).toHaveBeenCalledWith('SAND1-FAIL-PAYLOAD');
       expect(failed).toBe(false);
       expect(appendedNode).toBeNull();
       expect(removedCount).toBe(2);
     } finally {
+      if (prevWinDesc) Object.defineProperty(globalThis, 'window', prevWinDesc);
+      else delete (globalThis as { window?: unknown }).window;
       if (prevNavDesc) Object.defineProperty(globalThis, 'navigator', prevNavDesc);
       else delete (globalThis as { navigator?: unknown }).navigator;
       if (prevDocDesc) Object.defineProperty(globalThis, 'document', prevDocDesc);

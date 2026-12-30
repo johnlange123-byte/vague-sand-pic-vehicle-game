@@ -187,10 +187,6 @@
   padding-top: 10px;
 }
 
-.feedback-history[hidden] {
-  display: none;
-}
-
 .feedback-history-title {
   font-size: 12px;
   font-weight: 600;
@@ -218,10 +214,6 @@
   border: 1px solid var(--accent-border);
   background: var(--accent-soft);
   color: var(--ink-primary);
-}
-
-.storage-notice[hidden] {
-  display: none;
 }
 
 .storage-notice-text {
