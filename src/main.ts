@@ -2,6 +2,7 @@ import './styles.css';
 import { GameEngine } from './game/engine';
 import { HapticsEngine } from './game/haptics';
 import { CAMPAIGN_LEVEL_COUNT, getLevel } from './game/levels';
+import { buildOccupancyGrid, isRayClearInGrid } from './game/parkingLot';
 import {
   computeRoadCellNorm,
   computeStageExitPads,
@@ -488,6 +489,40 @@ function frame(now: number): boolean {
 settingsCtrl.syncSettingsUi();
 syncHud();
 menuCtrl.syncMenuScreen();
+
+window.__sandTest = {
+  getStageInfo: () => {
+    const layout = renderer.getLayout();
+    let firstUnblockedBusPos: { x: number; y: number } | null = null;
+    if (layout && engine.parkedBuses.length > 0) {
+      const { cols, rows } = engine.level.config;
+      const grid = buildOccupancyGrid(engine.parkedBuses, cols, rows);
+      const unblocked = engine.parkedBuses.filter((b) => isRayClearInGrid(b, grid, cols, rows));
+      const targetBus =
+        unblocked.find((b) => engine.sand.hasReachableColor(b.color)) ?? unblocked[0] ?? null;
+      if (targetBus) {
+        const rect = canvas.getBoundingClientRect();
+        const vertical = targetBus.dir === 'N' || targetBus.dir === 'S';
+        firstUnblockedBusPos = {
+          x:
+            rect.left +
+            layout.lotGridOrigin.x +
+            (targetBus.x + (vertical ? 0.5 : targetBus.length * 0.5)) * layout.cellSize,
+          y:
+            rect.top +
+            layout.lotGridOrigin.y +
+            (targetBus.y + (vertical ? targetBus.length * 0.5 : 0.5)) * layout.cellSize,
+        };
+      }
+    }
+    return {
+      lotIntroTimer: engine.lotIntroTimer,
+      clearedPercent: engine.getClearedPercent(),
+      roadVehicleCount: engine.roadVehicles.length,
+      firstUnblockedBusPos,
+    };
+  },
+};
 void (async () => {
   const [idbSave, idbRun] = await Promise.all([
     hydrateSaveFromIdb(), hydrateRunFromIdb(),

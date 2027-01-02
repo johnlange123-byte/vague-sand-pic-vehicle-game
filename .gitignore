@@ -11,3 +11,5 @@ coverage/
 __pycache__/
 *.py[cod]
 .vitest/
+playwright-report/
+test-results/
