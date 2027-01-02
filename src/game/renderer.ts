@@ -102,6 +102,11 @@ export class GameRenderer {
     return this.lastLayout;
   }
 
+  setLayout(layout: StageLayout, layoutKey = ''): void {
+    this.lastLayout = layout;
+    this.lastLayoutKey = layoutKey;
+  }
+
   hitTestExtraSlotPill(cssX: number, cssY: number): boolean {
     const r = this.lastLayout?.extraSlotBtnRect;
     const lotTop = this.lastLayout?.lotFrame.y ?? Infinity;

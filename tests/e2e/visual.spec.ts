@@ -1,18 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-
-const FIXED_NOW = new Date('2026-06-15T12:00:00Z');
-
-async function setupDeterministicPage(page: Page): Promise<void> {
-  await page.clock.install({ time: FIXED_NOW });
-  await page.clock.pauseAt(FIXED_NOW);
-  await page.addInitScript(() => {
-    localStorage.removeItem('vspvg-save-v1');
-    localStorage.removeItem('vspvg-run-v1');
-  });
-  await page.goto('/', { waitUntil: 'domcontentloaded' });
-  await page.evaluate(() => document.fonts.ready);
-  await page.clock.runFor(100);
-}
+import { setupDeterministicPage } from './helpers';
 
 async function assertCanvasNonEmpty(page: Page, selector: string): Promise<void> {
   const stats = await page.evaluate((sel) => {
@@ -46,11 +33,13 @@ test.describe('Sand Game visual baselines @ 390x844', () => {
     await expect(page.locator('#menu-daily-label')).toHaveText('Daily · 2026-06-15');
     await assertCanvasNonEmpty(page, '#menu-preview-canvas');
 
-    if (process.platform === 'win32') {
-      await expect(page).toHaveScreenshot('sand-game-start-menu.png', {
-        animations: 'disabled',
-      });
-    }
+    test.skip(
+      process.platform !== 'win32',
+      'Visual baseline PNGs are captured on win32; skipping screenshot assertion on non-Windows hosts'
+    );
+    await expect(page).toHaveScreenshot('sand-game-start-menu.png', {
+      animations: 'disabled',
+    });
   });
 
   test('stage 1 initial HUD and settled lot canvas', async ({ page }) => {
@@ -64,11 +53,13 @@ test.describe('Sand Game visual baselines @ 390x844', () => {
     await page.clock.runFor(800);
     await assertCanvasNonEmpty(page, '#stage-canvas');
 
-    if (process.platform === 'win32') {
-      await expect(page).toHaveScreenshot('sand-game-stage1-hud.png', {
-        animations: 'disabled',
-      });
-    }
+    test.skip(
+      process.platform !== 'win32',
+      'Visual baseline PNGs are captured on win32; skipping screenshot assertion on non-Windows hosts'
+    );
+    await expect(page).toHaveScreenshot('sand-game-stage1-hud.png', {
+      animations: 'disabled',
+    });
   });
 
   test('stage 1 active mid-pull drains sand and updates HUD', async ({ page }) => {
@@ -87,10 +78,12 @@ test.describe('Sand Game visual baselines @ 390x844', () => {
     await assertCanvasNonEmpty(page, '#stage-canvas');
     await expect(page.locator('#hud-pct')).not.toHaveText('0%');
 
-    if (process.platform === 'win32') {
-      await expect(page).toHaveScreenshot('sand-game-stage1-midpull.png', {
-        animations: 'disabled',
-      });
-    }
+    test.skip(
+      process.platform !== 'win32',
+      'Visual baseline PNGs are captured on win32; skipping screenshot assertion on non-Windows hosts'
+    );
+    await expect(page).toHaveScreenshot('sand-game-stage1-midpull.png', {
+      animations: 'disabled',
+    });
   });
 });

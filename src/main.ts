@@ -183,21 +183,14 @@ function closeModal(modal: HTMLElement): void {
 
 function syncStageMetrics(): void {
   const canAddSlot = engine.canAddExtraSlot();
-  const layout = computeStageLayout(
-    cssW,
-    cssH,
-    engine.level.config.cols,
-    engine.level.config.rows,
-    canAddSlot,
-    engine.level.width,
-    engine.level.height
-  );
+  const { cols, rows } = engine.level.config;
+  const sw = engine.level.width;
+  const sh = engine.level.height;
+  const layout = computeStageLayout(cssW, cssH, cols, rows, canAddSlot, sw, sh);
+  const layoutKey = `${cssW}|${cssH}|${cols}|${rows}|${canAddSlot ? 1 : 0}|${sw}|${sh}`;
+  renderer.setLayout(layout, layoutKey);
   const roadCellNorm = computeRoadCellNorm(layout);
-  const exitPads = computeStageExitPads(
-    layout,
-    engine.level.config.cols,
-    engine.level.config.rows
-  );
+  const exitPads = computeStageExitPads(layout, cols, rows);
   const gutterCells = layout.gutter / Math.max(1, layout.cellSize);
   engine.setStageMetrics(roadCellNorm, exitPads, gutterCells);
   stageControls.layoutSpeedButton(layout.speedBtnRect);
@@ -494,7 +487,7 @@ window.__sandTest = {
   getStageInfo: () => {
     const layout = renderer.getLayout();
     let firstUnblockedBusPos: { x: number; y: number } | null = null;
-    if (layout && engine.parkedBuses.length > 0) {
+    if (!menuOpen && !anyModalOpen() && layout && engine.parkedBuses.length > 0) {
       const { cols, rows } = engine.level.config;
       const grid = buildOccupancyGrid(engine.parkedBuses, cols, rows);
       const unblocked = engine.parkedBuses.filter((b) => isRayClearInGrid(b, grid, cols, rows));

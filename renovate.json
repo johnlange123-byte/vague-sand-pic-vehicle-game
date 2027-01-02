@@ -39,6 +39,16 @@
       "minimumReleaseAge": "3 days"
     },
     {
+      "matchManagers": [
+        "npm"
+      ],
+      "matchPackageNames": [
+        "@playwright/test",
+        "vite"
+      ],
+      "automerge": false
+    },
+    {
       "matchUpdateTypes": [
         "major"
       ],
